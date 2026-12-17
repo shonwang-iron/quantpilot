@@ -1,0 +1,183 @@
+"""Research CLI with local snapshots and explicit thesis approval."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import ai
+from .providers import Client, collect, resolve
+from .render import write_report
+from .report import build
+
+
+def read_json(path, default):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+
+
+def save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def asset_key(asset):
+    key = asset["market"] + "-" + asset["symbol"]
+    if not re.fullmatch(r"[A-Z0-9.\-]+", key) or ".." in key:
+        raise ValueError("標的代號無效")
+    return key
+
+
+def pending_thesis(state, asset, research, supplement, l3):
+    if not research or not research.get("thesis"):
+        return
+    claims = [c for section in research.get("sections", []) if section["section"] == 16
+              for c in section["claims"]]
+    if not claims:
+        return
+    thesis = research["thesis"]
+    if thesis == state.get("formal_thesis") and not l3:
+        state.pop("pending", None)
+        return
+    reviewed = set()
+    for review in (supplement or {}).get("reviews", []):
+        def domain(url):
+            host = (urlsplit(url).hostname or "").lower().split(".")
+            return ".".join(host[-3:] if len(host) >= 3 and host[-2:] in
+                            (["gov", "tw"], ["com", "tw"], ["co", "uk"]) else host[-2:])
+        hosts = {domain(u) for u in review["urls"] if domain(u)}
+        if len(hosts) >= 2 and review.get("findings"):
+            reviewed.add(review["title"].strip().casefold())
+    complete = all(t.strip().casefold() in reviewed for t in l3)
+    token = hashlib.sha256((asset_key(asset) + thesis + json.dumps(l3, ensure_ascii=False) +
+                            datetime.now(timezone.utc).isoformat()).encode("utf-8")).hexdigest()[:12]
+    state["pending"] = {"id": token, "thesis": thesis, "review_required": bool(l3),
+                        "review_complete": complete, "events": l3, "reviews": (supplement or {}).get("reviews", []),
+                        "status": ("補充研究不足，暫停確認" if l3 and not complete else "待使用者確認")}
+
+
+def approve(root, query, token):
+    key = None
+    if query:
+        upper = query.strip().upper().replace(".TW", "")
+        candidates = ["TW-" + upper, "US-" + upper]
+        key = next((k for k in candidates if re.fullmatch(r"[A-Z0-9.\-]+", k)
+                    and ".." not in k and (root / k / "state.json").exists()), None)
+    if not key:
+        key = read_json(root / "last.json", {}).get("key") if not query else None
+    if not key or not re.fullmatch(r"[A-Z0-9.\-]+", key) or ".." in key:
+        raise ValueError("找不到研究狀態，請指定股票代號")
+    path = root / key / "state.json"
+    state = read_json(path, {})
+    pending = state.get("pending") or {}
+    if pending.get("id") != token:
+        raise ValueError("確認代碼不存在或已過期")
+    if pending.get("review_required") and not pending.get("review_complete"):
+        raise ValueError("L3 補充研究尚未完成，無法修改正式論點")
+    if set(state.get("open_l3", [])) - set(pending.get("events", [])):
+        raise ValueError("有尚未完成補充研究的 L3 事件，無法修改正式論點")
+    previous = state.get("formal_thesis")
+    state["formal_thesis"] = pending["thesis"]
+    state.setdefault("approvals", []).append({"id": token, "at": datetime.now(timezone.utc).isoformat(),
+                                             "previous": previous})
+    state.pop("pending", None)
+    state.pop("open_l3", None)
+    save_json(path, state)
+    print("已確認本機正式投資論點。")
+
+
+def run(query, root, no_ai=False):
+    client = Client()
+    asset = resolve(query, client)
+    key = asset_key(asset)
+    state_path = root / key / "state.json"
+    state = read_json(state_path, {})
+    previous = state.get("latest")
+    print("正在更新公開資料及新聞…", flush=True)
+    data = collect(asset, client)
+    result = supplement = None
+    if not no_ai and os.environ.get("OPENAI_API_KEY"):
+        print("正在進行網路 AI 研究…", flush=True)
+        result = client.attempt("AI 網路研究", lambda: ai.research(
+            asset, data, since=(previous or {}).get("date")))
+    elif not no_ai:
+        client.errors.append("未設定 OPENAI_API_KEY，產業與質化研究需設定後執行。")
+    l3 = list(dict.fromkeys(state.get("open_l3", []) + [
+        e["title"] for e in (result or {}).get("events", []) if e.get("level") == "L3"]))
+    if l3:
+        state["open_l3"] = l3
+    if l3 and result:
+        print("正在補充研究 L3 事件…", flush=True)
+        supplement = client.attempt("L3 補充研究", lambda: ai.research(asset, data, review=l3))
+    pending_thesis(state, asset, result, supplement, l3)
+    if supplement and result:
+        result["sources"] += supplement.get("sources", [])
+    report = build(asset, data, result, client.errors, previous, state)
+    for review in (supplement or {}).get("reviews", []):
+        report["sections"][15]["blocks"].append({"type": "text", "kind": "L3 補充研究",
+            "text": review["title"] + "　" + review["findings"] + "\n" + " ".join(review["urls"])})
+    if l3 and not (state.get("pending") or {}).get("review_complete"):
+        report["sections"][15]["blocks"].append({
+            "type": "text", "kind": "L3 補充研究",
+            "text": "部分事件尚未取得兩個獨立來源，正式論點維持不變。"})
+    report["research"] = {"data": data, "ai": result, "supplement": supplement,
+                          "formal_thesis": state.get("formal_thesis"), "pending": state.get("pending")}
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    folder = root / key / stamp
+    write_report(report, folder)
+    state["latest"] = report["snapshot"]
+    state["history"] = (state.get("history", []) + [report["snapshot"]])[-1000:]
+    save_json(state_path, state)
+    save_json(root / "last.json", {"key": key})
+    print("研究報告已儲存 " + str(folder / "dashboard.html"))
+    print("研究評分 " + report["rating"]["label"])
+    if state.get("pending"):
+        print("待確認論點代碼 " + state["pending"]["id"] + "　" + state["pending"]["status"])
+    if client.errors:
+        print("部分來源無法取得，詳見報告第 18 節。")
+    return key
+
+
+def main():
+    parser = argparse.ArgumentParser(description="個股與 ETF 研究")
+    parser.add_argument("symbol", nargs="?", help="股票名稱或代號，也可輸入 更新研究")
+    parser.add_argument("--output", type=Path, default=Path("research_output"), help="本機研究資料夾")
+    parser.add_argument("--no-ai", action="store_true", help="停用付費 AI 網路研究")
+    parser.add_argument("--approve-thesis", metavar="ID", help="確認指定待審核論點")
+    args = parser.parse_args()
+    root = args.output.resolve()
+    try:
+        if args.approve_thesis:
+            approve(root, args.symbol, args.approve_thesis)
+            return
+        def execute(query):
+            if query.strip() == "更新研究":
+                key = read_json(root / "last.json", {}).get("key", "")
+                if not re.fullmatch(r"(TW|US)-[A-Z0-9.\-]+", key) or ".." in key:
+                    raise ValueError("尚無前次研究，請先輸入標的")
+                query = key.split("-", 1)[1]
+            return run(query, root, args.no_ai)
+        if args.symbol:
+            execute(args.symbol)
+            return
+        print("輸入股票／ETF 名稱或代號，輸入「更新研究」或「離開」。")
+        while True:
+            try:
+                query = input("研究標的　").strip()
+            except EOFError:
+                break
+            if query in ("離開", "exit", "quit"):
+                break
+            if query:
+                try:
+                    execute(query)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    print("研究失敗 " + str(exc), file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(1, "研究失敗 " + str(exc) + "\n")
