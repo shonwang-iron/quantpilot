@@ -62,7 +62,8 @@ class AnalysisTests(unittest.TestCase):
         events = analysis.prepare_events(raw)
         mood = analysis.sentiment(events, date(2026, 12, 17))
         self.assertEqual(mood["windows"]["7"]["count"], 1)
-        self.assertEqual(mood["windows"]["7"]["index"], 100)
+        self.assertIsNone(mood["windows"]["7"]["index"])
+        self.assertIn("樣本不足", mood["windows"]["7"]["reliability"])
         self.assertEqual(mood["heat"]["7"]["count"], 2)
 
     def test_scenarios_and_validation(self):

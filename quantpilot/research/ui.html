@@ -18,12 +18,13 @@
         <label for="query">股票名稱或代號</label>
         <div class="row"><input id="query" maxlength="80" placeholder="例如 2330、0050、NVDA、SPY" required>
           <button id="start" type="submit">開始研究</button></div>
-        <label class="check"><input type="checkbox" id="ai"> 使用 AI 網路研究</label>
+        <label class="check"><input type="checkbox" id="ai"> 使用 OpenAI API 自動研究（可能收費）</label>
         <p id="ai-note" class="muted">AI 研究可能產生 API 費用，預設關閉。</p>
       </form>
       <div class="row actions"><button class="secondary" id="update" type="button">更新上次研究</button>
         <button class="danger" id="cancel" type="button" disabled>停止研究</button></div>
       <p id="error" role="alert" class="error" hidden></p>
+      <p class="muted">想自行使用外部 AI？完成研究後，從下方報告選擇「手動 AI 分析」，不需要 API 金鑰。</p>
     </section>
     <section class="card">
       <div class="row heading"><h2>執行狀態</h2><span id="phase" class="badge">待命</span></div>
@@ -34,6 +35,53 @@
       <div class="row heading"><h2>研究報告</h2><button class="secondary" id="refresh" type="button">重新整理</button></div>
       <p class="muted">依時間顯示最近 100 份報告。點選報告可開啟互動圖表。</p>
       <div id="reports"></div>
+    </section>
+    <section class="card" id="manual" hidden aria-labelledby="manual-title">
+      <div class="row heading"><h2 id="manual-title" tabindex="-1">手動 AI 分析</h2>
+        <button class="secondary" id="manual-close">關閉</button></div>
+      <p id="manual-target"></p>
+      <p class="muted">勾選資料與問題，將提示詞貼到你使用的 AI，再把回覆帶回這份報告。本站不會自動傳送內容。</p>
+      <div id="manual-history"></div>
+      <div class="row heading"><small id="draft-state" role="status"></small>
+        <button class="secondary" id="draft-clear">清除本份草稿</button></div>
+      <details id="coverage-panel" open>
+        <summary>資料完整度與待查項目</summary>
+        <ul id="coverage"></ul>
+        <small>依本次快照檢查。提示詞會請外部 AI 搜尋已選資料的缺口。</small>
+      </details>
+      <fieldset id="manual-options">
+        <legend>1　選擇分析模式與資料</legend>
+        <div class="manual-selects">
+          <label>分析模式<select id="manual-mode"></select></label>
+          <label>希望 AI 回傳的格式<select id="manual-output">
+            <option value="markdown">Markdown</option><option value="text">純文字</option>
+            <option value="json">結構化 JSON</option>
+          </select></label>
+        </div>
+        <p class="muted">依標的類型提供模板。自訂勾選會切換到自訂模式，瀏覽器會記住上次選項。</p>
+        <div id="manual-groups"></div>
+        <h3>2　選擇分析方向</h3>
+        <div id="manual-topics"></div>
+        <label for="manual-question">補充問題（選填）</label>
+        <textarea id="manual-question" rows="2" maxlength="1500" placeholder="例如：哪些指標能及早看出需求轉弱？"></textarea>
+      </fieldset>
+      <div class="row heading"><h3>3　確認提示詞</h3>
+        <button class="secondary" id="manual-preview">重新產生提示詞</button></div>
+      <textarea id="manual-prompt" readonly rows="9" aria-label="完整提示詞" placeholder="選項變更後，請重新產生提示詞。"></textarea>
+      <div class="row"><button id="manual-copy">複製提示詞</button>
+        <button id="manual-download" class="secondary">下載 TXT</button>
+        <small id="manual-size"></small></div>
+      <h3>4　貼回 AI 分析結果</h3>
+      <label>貼回格式<select id="manual-format"><option value="markdown">Markdown</option>
+        <option value="text">純文字</option><option value="json">結構化 JSON</option></select></label>
+      <label for="manual-source">工具或模型（選填）</label>
+      <input id="manual-source" maxlength="100" placeholder="例如 ChatGPT">
+      <label for="manual-answer">AI 回覆</label>
+      <textarea id="manual-answer" rows="8" maxlength="50000" placeholder="貼上 AI 回覆，最多 50,000 字。JSON 欄位格式請參考提示詞。"></textarea>
+      <p class="muted">草稿會自動儲存在此瀏覽器，僅限相同網址與連接埠。儲存到報告後保留原文與提示詞，並標示未查證。評分和正式投資論點維持不變。</p>
+      <div class="row"><button id="manual-save">儲存至這份報告</button>
+        <a id="manual-view" target="_blank" rel="noopener" hidden>在報告中查看回覆</a></div>
+      <p id="manual-message" role="status"></p>
     </section>
     <section class="card" id="pending-section" hidden>
       <h2>待確認投資論點</h2><p class="muted">請先閱讀研究報告及 L3 補充研究。確認後只更新本機正式論點。</p>

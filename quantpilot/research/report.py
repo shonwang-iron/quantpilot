@@ -1,9 +1,10 @@
 """Ordered research report and chart data for the offline dashboard."""
 
 import math
-from datetime import date, timedelta
+from datetime import date
 
 from .ai import SECTIONS
+from .sampling import basis, ranked_events
 from .analysis import (LABELS, WEIGHTS, financials, historical_scenarios, prepare_events,
                        scores, sentiment, technical, valuation_stress)
 
@@ -158,8 +159,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
               [(LABELS[k], str(WEIGHTS[k])+"%", fmt(v["score"]), v["rationale"])
                for k, v in rating["items"].items()]),
         para("評分代表研究條件，無法視為上漲機率或交易訊號。"))
-    recent = [e for e in events if e.get("published") and
-              today - timedelta(days=89) <= date.fromisoformat(e["published"][:10]) <= today]
+    recent = ranked_events(events, today)
     if recent:
         add(4, table(("發布／事件日", "類型／來源", "摘要", "方向／程度", "可信度／期限", "反映股價", "等級", "連結"),
             [((e.get("published") or "未知") + "／" + (e.get("event_date") or "未知"),
@@ -170,8 +170,8 @@ def build(asset, data, ai, errors, previous=None, state=None):
               e.get("priced_in", "未知"), e.get("level", "L1"), evidence_link(e)) for e in recent[:100]]))
     else:
         add(4, para("近期事件資料不足。"))
-    add(5, table(("期間", "樣本數", "指數", "狀態", "正向", "中性", "負向"),
-                 [(d+" 日", w["count"], fmt(w["index"]), w["label"],
+    add(5, table(("期間", "樣本數", "指數", "狀態", "樣本可信度", "正向", "中性", "負向"),
+                 [(d+" 日", w["count"], fmt(w["index"]), w["label"], w["reliability"],
                    *[w["counts"][k] for k in ("正向", "中性", "負向")])
                   for d, w in mood["windows"].items()]),
         para(mood["method"], "研究方法"),
@@ -214,8 +214,8 @@ def build(asset, data, ai, errors, previous=None, state=None):
             add(6, para("尚無可用的財務數值。"))
         hist_rows = [r for r in data.get("facts", []) if r.get("value") is not None]
         if len(hist_rows) > len(fin["latest"]):
-            add(6, table(("歷史指標", "期間", "數值", "來源"),
-                [(METRICS.get(r["metric"], r["metric"]), r["period"], fmt(r["value"], r["unit"]),
+            add(6, table(("歷史指標", "期間", "口徑", "數值", "來源"),
+                [(METRICS.get(r["metric"], r["metric"]), r["period"], basis(r), fmt(r["value"], r["unit"]),
                   evidence_link(r["evidence"])) for r in hist_rows]))
     if ai.get("trends"):
         add(7, table(("趨勢", "方向", "程度", "時間", "可能性", "價格反映", "論點影響", "來源"),
@@ -335,13 +335,16 @@ def chart_data(asset, data, ai, tech, mood, scenarios, events, history, price):
     facts = data.get("facts", [])
     financial_series = []
     for metric in ("revenue", "revenue_ytd", "eps", "eps_ytd", "monthly_revenue"):
-        rows = sorted([r for r in facts if r["metric"] == metric and r.get("value") is not None],
-                      key=lambda r: r["period"])
-        # Keep the same duration and unit when indexing a financial series.
-        if len(rows) > 1 and rows[0]["value"]:
-            base = rows[0]["value"]
-            financial_series.append(line(METRICS.get(metric, metric),
-                                         [(r["period"], 100*r["value"]/base) for r in rows]))
+        series_by_basis = {}
+        for row in facts:
+            if row["metric"] == metric and row.get("value") is not None:
+                series_by_basis.setdefault((basis(row), row["unit"]), []).append(row)
+        for (kind, unit), rows in series_by_basis.items():
+            rows.sort(key=lambda r: r["period"])
+            if len(rows) > 1 and rows[0]["value"]:
+                base = rows[0]["value"]
+                financial_series.append(line(f"{METRICS.get(metric, metric)}（{kind}，{unit}）",
+                                             [(r["period"], 100*r["value"]/base) for r in rows]))
     chart("營收及 EPS 成長趨勢", "line", financial_series, "各序列首期設為 100；期間口徑見財務表")
     pe_values = {r["date"]: r["pe"] for r in history if r.get("pe") is not None}
     for r in facts:
@@ -360,15 +363,15 @@ def chart_data(asset, data, ai, tech, mood, scenarios, events, history, price):
     window = mood["windows"]["30"]
     chart("正向、中性、負向情緒占比", "bar",
           [{"title": k, "value": v} for k, v in window["counts"].items()] if window["count"] else [],
-          "近 30 日去重樣本數 " + str(window["count"]))
-    mood_by_day = {r["date"]: r["index"] for r in mood["daily"]}
+          "近 30 日去重樣本數 " + str(window["count"]) + "，" + window["reliability"])
+    mood_by_day = {r["date"]: r["index"] for r in mood["daily"] if r["index"] is not None}
     price_by_day = {r["date"]: r["close"] for r in series}
     matching = sorted(set(mood_by_day) & set(price_by_day))
     base = price_by_day[matching[0]] if matching else None
     chart("市場情緒與股價對照", "line", [
           line("情緒指數", [(d, mood_by_day[d]) for d in matching]),
           line("股價變化 %", [(d, (price_by_day[d]/base-1)*100) for d in matching])],
-          "情緒為 -100～100；股價為相對首日變化百分比")
+          "每日有效樣本不足 5 筆不顯示，情緒為 -100～100，股價為相對首日變化百分比")
     chart("新聞事件與股價時間軸", "timeline",
           [{"title": e["title"], "date": e.get("event_date") or e.get("published"),
             "detail": "參考股價 " + fmt(price_by_day.get(e.get("event_date") or e.get("published"))),

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import manual
 from .cli import approve
 
 
@@ -148,6 +149,7 @@ def reports(root):
                 path = safe_path(root, key, snapshot.name)
                 if (path / "dashboard.html").is_file() and (path / "report.json").is_file():
                     entries.append({"key": key, "stamp": snapshot.name,
+                                    "has_manual": any(path.glob("manual-*.json")),
                                     "url": "/report/" + key + "/" + snapshot.name,
                                     "pending": {"id": pending.get("id"), "thesis": pending.get("thesis"),
                                                 "status": pending.get("status"), "events": pending.get("events", [])}
@@ -186,8 +188,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            # A tab can close or reload while the response is being written.
+            self.close_connection = True
 
     def json(self, status, data):
         self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -197,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "主機不允許"})
         path = urlsplit(self.path).path
         try:
+            if path == "/favicon.ico":
+                return self.send(204, b"", "image/x-icon")
             if path == "/api/status":
                 return self.json(200, self.server.jobs.status())
             if path == "/api/reports":
@@ -210,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[1] == "report":
                 file = (safe_path(self.server.root, parts[2], parts[3]) / "dashboard.html").resolve()
                 if file.is_relative_to(self.server.root) and file.is_file():
-                    return self.send(200, file.read_bytes(), "text/html; charset=utf-8")
+                    page = manual.with_notes(file.read_bytes(), file.parent)
+                    return self.send(200, page, "text/html; charset=utf-8")
         except (ValueError, OSError) as exc:
             return self.json(400, {"error": str(exc)})
         self.json(404, {"error": "找不到頁面"})
@@ -218,19 +227,34 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         token = self.headers.get("X-Quantpilot-Token", "")
         origin = self.headers.get("Origin")
-        if (not self.allowed_host() or not hmac.compare_digest(token, self.server.token)
-                or (origin and origin != "http://" + self.headers.get("Host", ""))):
-            return self.json(403, {"error": "請求驗證失敗，請重新整理頁面"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+            path = urlsplit(self.path).path
+            limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384}.get(path, 8192)
+            if not 0 <= length <= limit:
+                raise ValueError("請求大小無效")
+            # Unread request bytes can reset the connection on Windows before a 403 arrives.
+            self.connection.settimeout(10)
+            body = self.rfile.read(length)
+            if (not self.allowed_host() or not token.isascii() or not hmac.compare_digest(token, self.server.token)
+                    or (origin and origin != "http://" + self.headers.get("Host", ""))):
+                return self.json(403, {"error": "請求驗證失敗，請重新整理頁面"})
+            if not length or self.headers.get_content_type() != "application/json":
                 raise ValueError("請求格式無效")
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
             with self.server.operation_lock:
-                path = urlsplit(self.path).path
-                if path == "/api/run":
+                if path in ("/api/manual/preview", "/api/manual/save"):
+                    key, stamp = data.get("key"), data.get("stamp")
+                    if not isinstance(key, str) or not isinstance(stamp, str):
+                        raise ValueError("請指定研究報告")
+                    folder = safe_path(self.server.root, key, stamp)
+                    if folder != self.server.root / key / stamp:
+                        raise ValueError("研究路徑無效")
+                    result = manual.exchange(folder, data, save=path == "/api/manual/save")
+                    return self.json(200, result)
+                elif path == "/api/run":
                     self.server.jobs.start(data.get("query"), data.get("ai", False))
                 elif path == "/api/cancel":
                     self.server.jobs.cancel()

@@ -9,6 +9,7 @@ from statistics import mean, pstdev
 from urllib.parse import urlsplit
 
 from .ai import SCORE_KEYS
+from .sampling import reliability
 
 WEIGHTS = dict(zip(SCORE_KEYS, (20, 20, 15, 15, 15, 5, 5, 5)))
 LABELS = dict(zip(SCORE_KEYS, ("公司基本面", "產業成長性", "財務健康程度", "競爭優勢",
@@ -166,12 +167,13 @@ def sentiment(events, today=None):
     for days in (7, 30, 90):
         samples = [s for day, values in daily.items()
                    if date.fromisoformat(day) >= today - timedelta(days=days - 1) for s in values]
-        idx = 100 * mean(samples) if samples else None
+        idx = 100 * mean(samples) if len(samples) >= 5 else None
         label = ("未評估" if idx is None else "高度樂觀" if idx >= 60 else
                  "偏向樂觀" if idx >= 20 else "高度悲觀" if idx <= -60 else
                  "偏向悲觀" if idx <= -20 else "中性")
         counts = Counter("正向" if s > 0 else "負向" if s < 0 else "中性" for s in samples)
         windows[str(days)] = {"count": len(samples), "index": idx, "label": label,
+                             "reliability": reliability(len(samples)),
                              "counts": {k: counts[k] for k in ("正向", "中性", "負向")}}
     heat = {}
     topics = Counter()
@@ -185,10 +187,11 @@ def sentiment(events, today=None):
         if days == 30:
             topics.update(e.get("kind", "一般新聞") for e in selected)
     return {"windows": windows, "heat": heat, "topics": dict(topics.most_common()),
-            "daily": [{"date": d, "index": 100 * mean(v), "count": len(v)}
+            "daily": [{"date": d, "index": 100 * mean(v) if len(v) >= 5 else None, "count": len(v)}
                                            for d, v in sorted(daily.items())],
             "method": "去重後標題詞典或 AI 分類等權平均，分數乘以 100；無法分類者排除。"
-                      "影響程度未經 AI 評估時依新聞類型初估。樣本為搜尋結果，非市場全體。"}
+                      "每期不足 5 筆不評價，5～19 筆低可信度，20～49 筆中等，50 筆以上仍需核對來源分布。"
+                      "可信度僅依筆數分級。影響程度未經 AI 評估時依新聞類型初估。樣本為搜尋結果，非市場全體。"}
 
 
 def latest_facts(facts):
@@ -366,6 +369,8 @@ def scores(fin, tech, mood, ai=None, is_fund=False):
         set_score("sentiment", 50 + m["index"] / 2, "30 日去重樣本情緒指數，50 + 指數 / 2")
     for row in (ai or {}).get("scores", []):
         key, value = row["category"], row["score"]
+        if key == "sentiment" and m["count"] < 5:
+            continue
         if key in SCORE_KEYS and key not in values and value is not None and 0 <= value <= 100:
             values[key] = {"score": value, "rationale": "AI 研究推論：" + row["rationale"],
                            "urls": row["urls"]}
