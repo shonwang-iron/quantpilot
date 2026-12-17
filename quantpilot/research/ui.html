@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="quantpilot-token" content="__CSRF_TOKEN__">
+  <title>QuantPilot 研究中心</title>
+  <link rel="stylesheet" href="/ui.css">
+  <script src="/ui.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap"><p class="eyebrow">QUANTPILOT</p>
+    <h1>投資研究中心</h1><p>個股與 ETF 研究、本機報告及研究更新</p></div></header>
+  <main class="wrap">
+    <section class="card">
+      <h2>建立研究</h2>
+      <form id="research-form">
+        <label for="query">股票名稱或代號</label>
+        <div class="row"><input id="query" maxlength="80" placeholder="例如 2330、0050、NVDA、SPY" required>
+          <button id="start" type="submit">開始研究</button></div>
+        <label class="check"><input type="checkbox" id="ai"> 使用 AI 網路研究</label>
+        <p id="ai-note" class="muted">AI 研究可能產生 API 費用，預設關閉。</p>
+      </form>
+      <div class="row actions"><button class="secondary" id="update" type="button">更新上次研究</button>
+        <button class="danger" id="cancel" type="button" disabled>停止研究</button></div>
+      <p id="error" role="alert" class="error" hidden></p>
+    </section>
+    <section class="card">
+      <div class="row heading"><h2>執行狀態</h2><span id="phase" class="badge">待命</span></div>
+      <p id="elapsed" class="muted">尚未執行研究</p>
+      <pre id="log" aria-live="polite">研究進度會顯示在這裡。</pre>
+    </section>
+    <section class="card">
+      <div class="row heading"><h2>研究報告</h2><button class="secondary" id="refresh" type="button">重新整理</button></div>
+      <p class="muted">依時間顯示最近 100 份報告。點選報告可開啟互動圖表。</p>
+      <div id="reports"></div>
+    </section>
+    <section class="card" id="pending-section" hidden>
+      <h2>待確認投資論點</h2><p class="muted">請先閱讀研究報告及 L3 補充研究。確認後只更新本機正式論點。</p>
+      <div id="pending"></div>
+    </section>
+  </main>
+</body>
+</html>

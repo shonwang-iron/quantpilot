@@ -57,10 +57,11 @@ def evidence(title, url, source, published=None, event_date=None, official=False
 
 
 class Client:
-    def __init__(self):
+    def __init__(self, progress=None):
         self.last_sec = 0
         self.errors = []
         self.cache = {}
+        self.progress = progress or (lambda message: None)
 
     def get(self, url, *, sec=False, finmind=False, limit=50 * 1024 * 1024):
         if not url.startswith("https://"):
@@ -88,12 +89,17 @@ class Client:
         return json.loads(self.get(url, **kwargs).decode("utf-8-sig"))
 
     def attempt(self, label, fn, default=None):
+        started = time.monotonic()
+        self.progress("正在取得 " + label + "…")
         try:
-            return fn()
+            result = fn()
         except (OSError, ValueError, KeyError, TypeError, IndexError, ET.ParseError,
                 zipfile.BadZipFile) as exc:
             self.errors.append(label + "：" + str(exc))
+            self.progress(label + " 無法取得　%.1fs" % (time.monotonic() - started))
             return default
+        self.progress(label + " 完成　%.1fs" % (time.monotonic() - started))
+        return result
 
 
 def resolve(query, client):

@@ -62,11 +62,12 @@ def pending_thesis(state, asset, research, supplement, l3):
                         "status": ("補充研究不足，暫停確認" if l3 and not complete else "待使用者確認")}
 
 
-def approve(root, query, token):
+def approve(root, query, token, *, quiet=False):
     key = None
     if query:
         upper = query.strip().upper().replace(".TW", "")
-        candidates = ["TW-" + upper, "US-" + upper]
+        candidates = ([upper] if upper.startswith(("TW-", "US-")) else
+                      ["TW-" + upper, "US-" + upper])
         key = next((k for k in candidates if re.fullmatch(r"[A-Z0-9.\-]+", k)
                     and ".." not in k and (root / k / "state.json").exists()), None)
     if not key:
@@ -89,11 +90,13 @@ def approve(root, query, token):
     state.pop("pending", None)
     state.pop("open_l3", None)
     save_json(path, state)
-    print("已確認本機正式投資論點。")
+    if not quiet:
+        print("已確認本機正式投資論點。")
 
 
 def run(query, root, no_ai=False):
-    client = Client()
+    print("正在辨識標的…", flush=True)
+    client = Client(progress=lambda message: print(message, flush=True))
     asset = resolve(query, client)
     key = asset_key(asset)
     state_path = root / key / "state.json"
