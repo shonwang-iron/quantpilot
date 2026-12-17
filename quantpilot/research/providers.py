@@ -395,7 +395,7 @@ def sec_fundamentals(asset, client):
                 key = (start or "", end)
                 if key not in selected or row.get("filed", "") > selected[key].get("filed", ""):
                     selected[key] = row
-            for (start, end), row in sorted(selected.items(), key=lambda p: p[0][1])[-24:]:
+            for (start, end), row in sorted(selected.items(), key=lambda p: p[0][1])[-40:]:
                 accession = row.get("accn", "").replace("-", "")
                 filing = ("https://www.sec.gov/Archives/edgar/data/%d/%s/" % (int(cik), accession)
                           if accession else url)

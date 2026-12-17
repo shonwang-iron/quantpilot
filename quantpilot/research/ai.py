@@ -7,6 +7,7 @@ import urllib.request
 from datetime import date
 
 from .providers import evidence
+from .sampling import compact_facts, ranked_events
 
 SECTIONS = [
     "個股研究摘要", "最新股價及市場狀態", "綜合投資評分 Dashboard", "最新重大新聞與事件",
@@ -91,11 +92,13 @@ def validate(result, search_urls):
 
 
 def research(asset, data, *, since=None, review=None):
+    from .analysis import prepare_events
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         raise ValueError("未設定 OPENAI_API_KEY，網路 AI 研究未執行")
     context = {"asset": {k: v for k, v in asset.items() if k != "fund"},
-               "quote": data.get("quote"), "facts": data.get("facts", [])[-35:],
+               "quote": data.get("quote"), "facts": compact_facts(data.get("facts", [])),
+               "events": ranked_events(prepare_events(data.get("events", [])), date.today())[:8],
                "fund": {k: v for k, v in data.get("fund", {}).items() if k != "holdings"},
                "latest_prices": data.get("prices", [])[-5:]}
     prompt = """你是繁體中文金融研究助理。必須使用網路搜尋，優先公司 IR、MOPS、
