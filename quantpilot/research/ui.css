@@ -1,0 +1,18 @@
+:root{font-family:system-ui,"Microsoft JhengHei",sans-serif;color:#172b3d;background:#f1f5f8;line-height:1.55}
+*{box-sizing:border-box}body{margin:0}header{background:#142b40;color:#fff;padding:27px 0}
+.wrap{max-width:920px;margin:auto;padding:0 22px}.eyebrow{font-size:.78rem;letter-spacing:.18em;color:#8cccf3;margin:0}
+h1{font-size:2rem;margin:3px 0}header p:last-child{margin:0;color:#c8dce9}main{padding-top:18px!important;padding-bottom:30px!important}
+.card{background:#fff;border:1px solid #d5e0e8;border-radius:14px;margin:15px 0;padding:20px;box-shadow:0 2px 8px #142b4009}
+h2{font-size:1.25rem;margin:0 0 12px}label{display:block;font-weight:600;margin-bottom:6px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row input:not([type=checkbox]){flex:1;min-width:190px}
+input,button{font:inherit}input:not([type=checkbox]){padding:11px 12px;border:1px solid #9aafbf;border-radius:8px;background:white;color:inherit}
+button,.button{border:0;border-radius:8px;background:#066caa;color:#fff;padding:10px 16px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+button:disabled{opacity:.48;cursor:not-allowed}.secondary{background:#e5eef5;color:#21445e}.danger{background:#a93639}
+.check{display:flex;align-items:center;gap:8px;margin:14px 0 0;font-weight:500}.check input{width:17px;height:17px;accent-color:#066caa}
+.muted{color:#536b7b;font-size:.9rem;margin:5px 0 10px}.actions{margin-top:14px}.heading{justify-content:space-between;margin-bottom:4px}.heading h2{margin:0}
+.badge{background:#e5eef5;color:#21445e;padding:3px 11px;border-radius:20px;font-size:.85rem;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;background:#142b40;color:#def0fb;border-radius:9px;padding:13px;font: .85rem/1.55 ui-monospace,Consolas,monospace;margin:8px 0 0}
+.error{color:#a22328;background:#fff0ef;padding:9px;border-radius:6px}.entry{padding:12px 0;border-top:1px solid #dce5eb;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.entry strong{display:block}.entry small{color:#536b7b}.pending-text{white-space:pre-wrap;overflow-wrap:anywhere}.button{font-size:.9rem}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #369add;outline-offset:2px}[hidden]{display:none!important}
+@media(max-width:520px){.wrap{padding:0 12px}.card{padding:15px}.row button{flex-grow:1}}

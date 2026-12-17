@@ -1,0 +1,536 @@
+"""Public data adapters. Every failure is surfaced to the report."""
+
+import csv
+import io
+import json
+import math
+import os
+import re
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import date, datetime, timezone
+from html.parser import HTMLParser
+
+TW_API = "https://openapi.twse.com.tw/v1/"
+SEC_TICKERS = "https://www.sec.gov/files/company_tickers.json"
+ALIASES = {
+    "台積電": "2330", "台灣積體電路": "2330", "TSMC": "2330",
+    "元大台灣50": "0050", "元大台灣卓越50": "0050", "聯發科": "2454",
+    "NVIDIA": "NVDA", "輝達": "NVDA", "Apple": "AAPL", "蘋果": "AAPL",
+    "SPDR S&P 500 ETF": "SPY",
+}
+US_ETFS = {"SPY": "State Street SPDR S&P 500 ETF Trust",
+           "QQQ": "Invesco QQQ Trust", "VOO": "Vanguard S&P 500 ETF"}
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def number(value):
+    try:
+        result = float(str(value).replace(",", "").replace("%", "").strip())
+        return result if math.isfinite(result) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def roc_date(value):
+    value = re.sub(r"\D", "", str(value or ""))
+    if len(value) == 7:
+        try:
+            return date(int(value[:3]) + 1911, int(value[3:5]), int(value[5:])).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def evidence(title, url, source, published=None, event_date=None, official=False,
+             kind="資料", summary="", **extra):
+    return {"title": title, "url": url, "source": source, "published": published,
+            "event_date": event_date, "obtained": utcnow(), "official": official,
+            "confidence": "高" if official else "待核實", "kind": kind,
+            "summary": summary, **extra}
+
+
+class Client:
+    def __init__(self, progress=None):
+        self.last_sec = 0
+        self.errors = []
+        self.cache = {}
+        self.progress = progress or (lambda message: None)
+
+    def get(self, url, *, sec=False, finmind=False, limit=50 * 1024 * 1024):
+        if not url.startswith("https://"):
+            raise ValueError("僅接受 HTTPS 資料來源")
+        if url in self.cache:
+            return self.cache[url]
+        agent = os.environ.get("SEC_USER_AGENT", "") if sec else "QuantpilotResearch/1.0"
+        if sec and (not agent or "@" not in agent):
+            raise ValueError("SEC 資料需設定含聯絡信箱的 SEC_USER_AGENT")
+        if sec:
+            time.sleep(max(0, .2 - (time.monotonic() - self.last_sec)))
+            self.last_sec = time.monotonic()
+        headers = {"User-Agent": agent, "Accept": "*/*", "Accept-Encoding": "identity"}
+        if finmind and os.environ.get("FINMIND_TOKEN"):
+            headers["Authorization"] = "Bearer " + os.environ["FINMIND_TOKEN"]
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=25) as response:
+            content = response.read(limit + 1)
+        if len(content) > limit:
+            raise ValueError("來源資料超過大小限制")
+        self.cache[url] = content
+        return content
+
+    def json(self, url, **kwargs):
+        return json.loads(self.get(url, **kwargs).decode("utf-8-sig"))
+
+    def attempt(self, label, fn, default=None):
+        started = time.monotonic()
+        self.progress("正在取得 " + label + "…")
+        try:
+            result = fn()
+        except (OSError, ValueError, KeyError, TypeError, IndexError, ET.ParseError,
+                zipfile.BadZipFile) as exc:
+            self.errors.append(label + "：" + str(exc))
+            self.progress(label + " 無法取得　%.1fs" % (time.monotonic() - started))
+            return default
+        self.progress(label + " 完成　%.1fs" % (time.monotonic() - started))
+        return result
+
+
+def resolve(query, client):
+    text = query.strip()
+    for alias, symbol in sorted(ALIASES.items(), key=lambda p: -len(p[0])):
+        if alias.casefold() in text.casefold():
+            text = symbol
+            break
+    text = re.sub(r"\.(TW|TWO|US)$", "", text, flags=re.I).upper()
+    if re.search(r"[\u4e00-\u9fff]", text):
+        funds = client.attempt("台灣基金名稱查詢", lambda: client.json(TW_API + "opendata/t187ap47_L"), [])
+        matches = [r for r in funds if text in
+                   (r.get("基金簡稱", "").upper(), r.get("基金中文名稱", "").upper(),
+                    r.get("基金英文名稱", "").upper())]
+        if not matches:
+            rows = client.attempt("台灣公司名稱查詢", lambda: client.json(TW_API + "opendata/t187ap05_L"), [])
+            matches = [{"基金代號": r["公司代號"]} for r in rows
+                       if r.get("公司名稱", "").upper() == text]
+        if len(matches) != 1:
+            raise ValueError("無法唯一辨識標的，請輸入市場代號，例如 2330 或 AAPL")
+        text = matches[0]["基金代號"]
+    if re.fullmatch(r"\d{4,6}[A-Z]?", text):
+        funds = client.attempt("台灣 ETF 清單", lambda: client.json(TW_API + "opendata/t187ap47_L"), [])
+        fund = next((r for r in funds if r.get("基金代號") == text), None)
+        revenue = client.attempt("台灣公司清單", lambda: client.json(TW_API + "opendata/t187ap05_L"), [])
+        company = next((r for r in revenue if r.get("公司代號") == text), None)
+        name = (fund or {}).get("基金簡稱") or (company or {}).get("公司名稱") or text
+        return {"symbol": text, "name": name, "market": "TW", "currency": "TWD",
+                "type": "ETF" if fund else "股票" if company else "待確認", "fund": fund}
+    if text in US_ETFS:
+        return {"symbol": text, "name": US_ETFS[text], "market": "US",
+                "currency": "USD", "type": "ETF", "fund": None}
+    mapping = client.attempt("SEC 代號查詢", lambda: client.json(SEC_TICKERS, sec=True), {})
+    def company_name(value):
+        return re.sub(r"\s+(CORP(ORATION)?|INC(ORPORATED)?|LTD|PLC|CO)\.?$", "", value.upper()).strip()
+    found = next((r for r in mapping.values() if r.get("ticker", "").upper() == text
+                  or company_name(r.get("title", "")) == company_name(text)), None)
+    if found:
+        text = found["ticker"].upper()
+    elif not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", text) or len(text) > 5:
+        search = ("https://query1.finance.yahoo.com/v1/finance/search?" +
+                  urllib.parse.urlencode({"q": query, "quotesCount": 6, "newsCount": 0}))
+        quotes = client.attempt("美股名稱查詢", lambda: client.json(search).get("quotes", []), [])
+        matches = [q for q in quotes if q.get("quoteType") in ("EQUITY", "ETF") and
+                   (q.get("symbol", "").upper() == text or
+                    company_name(q.get("longname") or q.get("shortname") or "") == company_name(text))]
+        if len(matches) == 1:
+            q = matches[0]
+            return {"symbol": q["symbol"], "name": q.get("longname") or q.get("shortname") or q["symbol"],
+                    "market": "US", "currency": "USD", "type": "ETF" if q["quoteType"] == "ETF" else "股票",
+                    "fund": None}
+        if " " in text or len(text) > 10:
+            raise ValueError("無法唯一辨識美股名稱，請使用交易代號")
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", text):
+        raise ValueError("不支援的代號")
+    return {"symbol": text, "name": (found or {}).get("title", text),
+            "market": "US", "currency": "USD", "type": "股票" if found else "待確認",
+            "cik": (found or {}).get("cik_str"), "fund": None}
+
+
+def yahoo_prices(asset, client):
+    ticker = asset["symbol"] + (".TW" if asset["market"] == "TW" else "")
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" +
+           urllib.parse.quote(ticker) + "?range=10y&interval=1d&events=div%2Csplits")
+    result = client.json(url)["chart"]["result"][0]
+    meta = result["meta"]
+    if meta.get("instrumentType") == "ETF":
+        asset["type"] = "ETF"
+    elif meta.get("instrumentType") == "EQUITY" and asset.get("type") == "待確認":
+        asset["type"] = "股票"
+    if asset["name"] == asset["symbol"]:
+        asset["name"] = meta.get("longName") or meta.get("shortName") or asset["name"]
+    q = result["indicators"]["quote"][0]
+    adj = (result["indicators"].get("adjclose") or [{}])[0].get("adjclose") or []
+    rows = []
+    for i, stamp in enumerate(result.get("timestamp") or []):
+        close = number(q["close"][i])
+        if close is None or close <= 0:
+            continue
+        adjusted = number(adj[i]) if i < len(adj) else None
+        day = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
+        rows.append({"date": day, "close": close, "adjusted": adjusted or close,
+                     "volume": number(q["volume"][i]),
+                     "open": number(q["open"][i]), "high": number(q["high"][i]),
+                     "low": number(q["low"][i])})
+    if not rows:
+        raise ValueError("無價格資料")
+    return rows, evidence("歷史日線", url, "Yahoo Finance（非官方）",
+                          rows[-1]["date"], rows[-1]["date"], kind="價格")
+
+
+def tw_history(asset, client, months=14):
+    """Official unadjusted monthly prices, used when the chart feed is unavailable."""
+    today = date.today()
+    rows = []
+    source = None
+    for offset in range(months - 1, -1, -1):
+        index = today.year * 12 + today.month - 1 - offset
+        year, month = divmod(index, 12)
+        url = ("https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?" +
+               urllib.parse.urlencode({"date": "%04d%02d01" % (year, month + 1),
+                                      "stockNo": asset["symbol"], "response": "json"}))
+        if offset != months - 1:
+            time.sleep(3)
+        data = client.attempt("台股月線 " + str(year) + "-" + str(month + 1),
+                              lambda: client.json(url), {})
+        if data.get("stat") != "OK":
+            continue
+        for r in data.get("data", []):
+            day = roc_date(r[0])
+            close = number(r[6])
+            if day and close and close > 0:
+                rows.append({"date": day, "volume": number(r[1]), "open": number(r[3]),
+                             "high": number(r[4]), "low": number(r[5]),
+                             "close": close, "adjusted": close})
+        source = url
+    if not rows:
+        raise ValueError("交易所歷史價格不可用")
+    return sorted(rows, key=lambda r: r["date"]), evidence(
+        "交易所未還原日線", source, "臺灣證券交易所", rows[-1]["date"], rows[-1]["date"],
+        True, "價格", summary="逐月查詢；未還原除權息及分割。")
+
+
+def tw_latest(asset, client):
+    url = TW_API + "exchangeReport/STOCK_DAY_ALL"
+    row = next((r for r in client.json(url) if r.get("Code") == asset["symbol"]), None)
+    if not row:
+        raise ValueError("交易所未提供此代號的最新價格")
+    return {"price": number(row.get("ClosingPrice")), "date": roc_date(row.get("Date")),
+            "volume": number(row.get("TradeVolume"))}, evidence(
+                "上市證券日成交資訊", url, "臺灣證券交易所", roc_date(row.get("Date")),
+                roc_date(row.get("Date")), True, "價格")
+
+
+def tw_fundamentals(asset, client):
+    symbol = asset["symbol"]
+    facts = []
+    def add(metric, value, unit, period, url, title):
+        value = number(value)
+        if value is not None:
+            facts.append({"metric": metric, "value": value, "unit": unit, "period": period,
+                          "evidence": evidence(title, url, "臺灣證券交易所", period, period, True)})
+    url = TW_API + "exchangeReport/BWIBBU_ALL"
+    rows = client.attempt("台股估值", lambda: client.json(url), [])
+    row = next((r for r in rows if r.get("Code") == symbol), {})
+    for key, metric, unit in (("PEratio", "pe", "倍"), ("PBratio", "pb", "倍"),
+                              ("DividendYield", "dividend_yield", "%")):
+        add(metric, row.get(key), unit, roc_date(row.get("Date")), url, "每日估值")
+    if asset["type"] == "ETF":
+        return facts
+    url = TW_API + "opendata/t187ap05_L"
+    rows = client.attempt("台股月營收", lambda: client.json(url), [])
+    row = next((r for r in rows if r.get("公司代號") == symbol), {})
+    month = str(row.get("資料年月", ""))
+    period = str(int(month[:-2]) + 1911) + "-" + month[-2:] if month.isdigit() else None
+    add("monthly_revenue", row.get("營業收入-當月營收"), "千元", period, url, "月營收")
+    add("monthly_revenue_yoy", row.get("營業收入-去年同月增減(%)"), "%", period, url, "月營收")
+    for sector in ("ci", "fh", "bd", "ins", "basi", "mim"):
+        url = TW_API + "opendata/t187ap06_L_" + sector
+        rows = client.attempt("台股損益表 " + sector, lambda: client.json(url), [])
+        row = next((r for r in rows if r.get("公司代號") == symbol), None)
+        if not row:
+            continue
+        period = str(int(row["年度"]) + 1911) + "-Q" + row["季別"]
+        for key, metric, unit in (("營業收入", "revenue_ytd", "千元"),
+                                  ("營業毛利（毛損）", "gross_profit_ytd", "千元"),
+                                  ("營業利益（損失）", "operating_income_ytd", "千元"),
+                                  ("淨利（損益）歸屬於母公司業主", "net_income_ytd", "千元"),
+                                  ("基本每股盈餘（元）", "eps_ytd", "元/股")):
+            add(metric, row.get(key), unit, period, url, "綜合損益表累計")
+        revenue = number(row.get("營業收入"))
+        for key, metric in (("營業毛利（毛損）", "gross_margin"),
+                            ("營業利益（損失）", "operating_margin")):
+            value = number(row.get(key))
+            if revenue and value is not None:
+                add(metric, 100 * value / revenue, "%", period, url, "累計損益表計算")
+        break
+    for sector in ("ci", "fh", "bd", "ins", "basi", "mim"):
+        url = TW_API + "opendata/t187ap07_L_" + sector
+        rows = client.attempt("台股資產負債表 " + sector, lambda: client.json(url), [])
+        row = next((r for r in rows if r.get("公司代號") == symbol), None)
+        if not row:
+            continue
+        period = str(int(row["年度"]) + 1911) + "-Q" + row["季別"]
+        for keys, metric in ((("資產總額", "資產總計"), "assets"),
+                             (("負債總額", "負債總計"), "liabilities"),
+                             (("權益總額", "權益總計"), "equity"),
+                             (("歸屬於母公司業主之權益合計", "歸屬於母公司業主之權益"), "parent_equity")):
+            value = next((row[k] for k in keys if row.get(k) not in ("", None)), None)
+            add(metric, value, "千元", period, url, "資產負債表")
+        break
+    return facts
+
+
+def tw_institutions(asset, client, day):
+    if not day:
+        return None
+    url = ("https://www.twse.com.tw/rwd/zh/fund/T86?" + urllib.parse.urlencode(
+        {"date": day.replace("-", ""), "selectType": "ALL", "response": "json"}))
+    payload = client.json(url)
+    fields = payload.get("fields", [])
+    row = next((r for r in payload.get("data", []) if r[0] == asset["symbol"]), None)
+    if not row:
+        raise ValueError("無當日三大法人資料")
+    values = {}
+    for key in ("外陸資買賣超股數(不含外資自營商)", "投信買賣超股數", "自營商買賣超股數", "三大法人買賣超股數"):
+        if key in fields:
+            values[key] = number(row[fields.index(key)])
+    return {"date": day, "net_shares": values, "evidence": evidence(
+        "三大法人買賣超", url, "臺灣證券交易所", day, day, True)}
+
+
+def tw_history_financials(asset, client):
+    """Supplement official latest statements with labelled FinMind history."""
+    start = "%04d-01-01" % (date.today().year - 6)
+    datasets = (
+        ("TaiwanStockFinancialStatements", {"Revenue": "revenue", "GrossProfit": "gross_profit",
+            "OperatingIncome": "operating_income", "IncomeAfterTaxes": "net_income", "EPS": "eps"}),
+        ("TaiwanStockBalanceSheet", {"TotalAssets": "assets", "Liabilities": "liabilities",
+            "Equity": "equity", "EquityAttributableToOwnersOfParent": "parent_equity"}),
+        ("TaiwanStockCashFlowsStatement", {"CashFlowsFromOperatingActivities": "operating_cash_flow",
+            "PropertyAndPlantAndEquipment": "capex"}))
+    facts = []
+    for dataset, mapping in datasets:
+        url = "https://api.finmindtrade.com/api/v4/data?" + urllib.parse.urlencode(
+            {"dataset": dataset, "data_id": asset["symbol"], "start_date": start})
+        def fetch():
+            payload = client.json(url, finmind=True)
+            if payload.get("status") != 200:
+                raise ValueError("FinMind 回應 " + str(payload.get("msg") or payload.get("status")))
+            return payload.get("data", [])
+        for row in client.attempt("台股歷史 " + dataset, fetch, []):
+            metric, day, value = mapping.get(row.get("type")), row.get("date"), number(row.get("value"))
+            if not metric or not day or value is None or row.get("stock_id") != asset["symbol"]:
+                continue
+            try:
+                end = date.fromisoformat(day)
+            except ValueError:
+                continue
+            if end.month not in (3, 6, 9, 12) or end.day not in (30, 31):
+                continue
+            fact = {"metric": metric, "value": value, "unit": "元/股" if metric == "eps" else "元",
+                    "period": day, "evidence": evidence(row.get("origin_name") or metric, url,
+                        "FinMind 財報彙整", None, day, False, "財報")}
+            fact["evidence"]["confidence"] = "中（第三方彙整）"
+            if dataset == "TaiwanStockFinancialStatements":
+                fact["start"] = date(end.year, end.month - 2, 1).isoformat()
+            elif dataset == "TaiwanStockCashFlowsStatement":
+                fact["start"] = date(end.year, 1, 1).isoformat()
+                fact["period_basis"] = "年初至今累計"
+            facts.append(fact)
+    return facts
+
+
+SEC_TAGS = {
+    "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"),
+    "net_income": ("NetIncomeLoss",), "gross_profit": ("GrossProfit",),
+    "operating_income": ("OperatingIncomeLoss",),
+    "eps": ("EarningsPerShareDiluted", "EarningsPerShareBasic"),
+    "operating_cash_flow": ("NetCashProvidedByUsedInOperatingActivities",),
+    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
+    "assets": ("Assets",), "liabilities": ("Liabilities",),
+    "equity": ("StockholdersEquity",),
+    "shares": ("CommonStockSharesOutstanding",),
+}
+
+
+def sec_fundamentals(asset, client):
+    cik = asset.get("cik")
+    if not cik:
+        raise ValueError("缺少 SEC CIK")
+    url = "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json" % int(cik)
+    data = client.json(url, sec=True).get("facts", {}).get("us-gaap", {})
+    facts = []
+    for metric, tags in SEC_TAGS.items():
+        for tag in tags:
+            units = data.get(tag, {}).get("units", {})
+            unit = "USD/shares" if metric == "eps" else "shares" if metric == "shares" else "USD"
+            values = units.get(unit, [])
+            # Keep annual and discrete quarterly periods separately; exclude YTD flows.
+            selected = {}
+            for row in values:
+                if row.get("form") not in ("10-K", "10-Q", "20-F", "40-F") or not row.get("end"):
+                    continue
+                start, end = row.get("start"), row["end"]
+                if start:
+                    days = (date.fromisoformat(end) - date.fromisoformat(start)).days
+                    if not (75 <= days <= 105 or 350 <= days <= 380 or
+                            metric in ("operating_cash_flow", "capex") and 150 <= days <= 290):
+                        continue
+                elif metric not in ("assets", "liabilities", "equity", "shares"):
+                    continue
+                key = (start or "", end)
+                if key not in selected or row.get("filed", "") > selected[key].get("filed", ""):
+                    selected[key] = row
+            for (start, end), row in sorted(selected.items(), key=lambda p: p[0][1])[-24:]:
+                accession = row.get("accn", "").replace("-", "")
+                filing = ("https://www.sec.gov/Archives/edgar/data/%d/%s/" % (int(cik), accession)
+                          if accession else url)
+                facts.append({"metric": metric, "value": number(row.get("val")), "unit": unit,
+                              "period": end, "start": start, "filed": row.get("filed"),
+                              "evidence": evidence(tag, filing, "SEC EDGAR", row.get("filed"),
+                                                   end, True, "財報")})
+            if selected:
+                break
+    return facts
+
+
+def macro_data(client):
+    result = {}
+    for series, name in (("DGS10", "美國 10 年期公債殖利率"), ("CPIAUCSL", "美國 CPI")):
+        url = "https://fred.stlouisfed.org/graph/fredgraph.csv?" + urllib.parse.urlencode({"id": series})
+        raw = client.get(url, limit=5 * 1024 * 1024).decode("utf-8-sig")
+        rows = list(csv.reader(io.StringIO(raw)))
+        values = [(r[0], number(r[1])) for r in rows[1:] if len(r) >= 2 and number(r[1]) is not None]
+        if values:
+            day, value = values[-1]
+            result[name] = {"value": value, "date": day, "unit": "%" if series == "DGS10" else "指數",
+                            "evidence": evidence(name, url, "FRED", day, day, True, "總體經濟")}
+            if series == "CPIAUCSL" and len(values) >= 13 and values[-13][1]:
+                result[name]["yoy"] = (value / values[-13][1] - 1) * 100
+    return result
+
+
+def sec_filings(asset, client):
+    cik = asset.get("cik")
+    if not cik:
+        return []
+    url = "https://data.sec.gov/submissions/CIK%010d.json" % int(cik)
+    recent = client.json(url, sec=True)["filings"]["recent"]
+    result = []
+    for form, filed, accession, document in zip(recent["form"], recent["filingDate"],
+                                                recent["accessionNumber"], recent["primaryDocument"]):
+        if form not in ("10-K", "10-Q", "8-K", "20-F", "6-K", "N-PORT"):
+            continue
+        link = "https://www.sec.gov/Archives/edgar/data/%d/%s/%s" % (
+            int(cik), accession.replace("-", ""), urllib.parse.quote(document))
+        result.append(evidence(form + " 公告", link, "SEC EDGAR", filed, None, True,
+                               "官方重大公告", summary="申報文件，內容須查閱原文。", impact=2,
+                               sentiment="neutral", horizon="待評估", priced_in="未知"))
+    return result[:20]
+
+
+def news_kind(title):
+    rules = [
+        ("尚未證實的市場傳聞", r"rumou?r|reportedly|傳聞|謠言|據傳"),
+        ("法人及分析師觀點", r"analyst|upgrade|downgrade|法人|分析師|券商|目標價"),
+        ("政策與總體經濟", r"tariff|fed\b|rates?\b|關稅|央行|利率|政策|通膨"),
+        ("財務及營運消息", r"earnings|revenue|profit|財報|營收|獲利|季報|業績"),
+        ("產業趨勢", r"industry|demand|supply|產業|供應|需求|庫存"),
+    ]
+    return next((kind for kind, pattern in rules if re.search(pattern, title, re.I)), "一般新聞")
+
+
+def news_rss(asset, client):
+    query = asset["name"] + " " + asset["symbol"] + " when:90d"
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": query, "hl": "zh-TW" if asset["market"] == "TW" else "en-US",
+         "gl": "TW" if asset["market"] == "TW" else "US",
+         "ceid": "TW:zh-Hant" if asset["market"] == "TW" else "US:en"})
+    root = ET.fromstring(client.get(url, limit=5 * 1024 * 1024))
+    from email.utils import parsedate_to_datetime
+    result = []
+    for item in root.findall(".//item")[:100]:
+        title, link = item.findtext("title", ""), item.findtext("link", "")
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate", "")).date().isoformat()
+        except (ValueError, TypeError):
+            published = None
+        source = item.findtext("source") or "Google News 索引"
+        if title and link.startswith("https://"):
+            result.append(evidence(title, link, source, published, None, False, news_kind(title),
+                                   summary=title, horizon="待評估", priced_in="未知"))
+    return result
+
+
+def reddit(asset, client):
+    query = urllib.parse.urlencode({"q": asset["symbol"], "sort": "new", "t": "year", "limit": 100})
+    data = client.json("https://www.reddit.com/search.json?" + query)
+    rows = []
+    for child in data.get("data", {}).get("children", []):
+        row = child["data"]
+        stamp = row.get("created_utc")
+        published = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat() if stamp else None
+        rows.append(evidence(row["title"], "https://www.reddit.com" + row["permalink"],
+                             "Reddit", published, None, False, "投資社群討論",
+                             summary=row["title"], horizon="待評估", priced_in="未知"))
+    return rows
+
+
+def collect(asset, client):
+    data = {"prices": [], "facts": [], "events": [], "sources": [], "fund": {}}
+    price = client.attempt("歷史價格", lambda: yahoo_prices(asset, client))
+    if price:
+        data["prices"], source = price
+        data["sources"].append(source)
+    elif asset["market"] == "TW":
+        price = client.attempt("交易所歷史價格", lambda: tw_history(asset, client))
+        if price:
+            data["prices"], source = price
+            data["sources"].append(source)
+    if asset["market"] == "TW":
+        latest = client.attempt("交易所最新價格", lambda: tw_latest(asset, client))
+        if latest:
+            data["quote"], source = latest
+            data["sources"].append(source)
+            data["institutions"] = client.attempt("三大法人", lambda: tw_institutions(
+                asset, client, data["quote"]["date"]))
+        data["facts"] = client.attempt("台股財務", lambda: tw_fundamentals(asset, client), [])
+        if asset["type"] == "股票":
+            data["facts"] += client.attempt("台股歷史財務", lambda: tw_history_financials(asset, client), [])
+        fund = asset.get("fund")
+        if fund:
+            data["fund"] = {"index": fund.get("標的指數/追蹤指數名稱"),
+                            "type": fund.get("基金類型"), "units": number(fund.get("發行單位數/轉換數")),
+                            "evidence": evidence("基金基本資料", TW_API + "opendata/t187ap47_L",
+                                                 "臺灣證券交易所", roc_date(fund.get("出表日期")),
+                                                 official=True)}
+    elif asset["type"] != "ETF":
+        data["facts"] = client.attempt("SEC 財報", lambda: sec_fundamentals(asset, client), [])
+        data["events"] += client.attempt("SEC 公告", lambda: sec_filings(asset, client), [])
+    data["events"] += client.attempt("新聞搜尋", lambda: news_rss(asset, client), [])
+    data["events"] += client.attempt("Reddit 公開討論", lambda: reddit(asset, client), [])
+    benchmark = "^TWII" if asset["market"] == "TW" else "^GSPC"
+    bench = client.attempt("大盤比較", lambda: yahoo_prices(
+        {"symbol": benchmark, "market": "US", "name": benchmark}, client))
+    if bench:
+        data["benchmark"], source = bench
+        data["sources"].append(source)
+    data["macro"] = client.attempt("美國總體經濟資料", lambda: macro_data(client), {})
+    if asset["type"] == "ETF":
+        from .funds import collect_fund
+        collect_fund(asset, client, data)
+    return data
