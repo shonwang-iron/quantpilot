@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, replies, review
+from . import brief, replies, review, schema
 
 
 def field(value, limit):
@@ -57,7 +57,12 @@ def choices(report):
                    "評估未來 1、3、6、12、36 個月的樂觀、基準、悲觀情境，列出假設與觸發條件。",
         "risk": "列出主要利多、下行風險、未來催化事件、需追蹤的指標及長期論點失效條件。",
     }
-    if not fund:
+    if report["asset"]["type"] == "指數":
+        groups["basics"] = ("指數資料", [6], 10)
+        groups["market"] = ("指數行情", [2], 10)
+        topics["basics"] = "研究指數編製、成分及集中風險，不套用公司財報。"
+        topics["outlook"] = "以指數點位、歷史波動與宏觀條件評估情境，列出假設和失效條件。"
+    elif not fund:
         topics.update(value="評估 PE、PB、DCF 與安全邊際，列出折現率和敏感度，缺資料時不推算。",
                       growth="分析營收、獲利與利潤率成長的可持續性、再投資需求和成長風險。")
     return groups, topics
@@ -111,7 +116,7 @@ def prepare(report, data):
         label, numbers, limit = groups[key]
         lines.extend(["", "【" + label + "】"])
         for number in numbers:
-            section = report["sections"][number - 1]
+            section = schema.section(report, number)
             blocks = section["blocks"]
             if key == "basics" and facts and asset["type"] != "ETF":
                 lines.append(brief.financial_text(facts))

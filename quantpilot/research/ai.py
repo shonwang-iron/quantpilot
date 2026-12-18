@@ -130,6 +130,8 @@ calendar 僅列已公告的未來日期。fund_details 僅列基金官方揭露�
 不要將市場情緒等同未來漲跌。每個結論區分事實、預期、未證實、推論、情境。
 未找到資料可回傳空陣列。thesis 為待審核的研究論點，invalidation 為失效條件。
 報告章節依序為：""" + json.dumps(SECTIONS, ensure_ascii=False)
+    if asset["type"] == "指數":
+        prompt += "\n本次標的是指數，請使用點數、成分集中度、指數規則和總體環境，不套用個股財報、DCF 或基金費用。"
     if review:
         prompt += ("\n本次為 L3 補充研究。針對指定事件各自搜尋至少兩個獨立來源，"
                    "優先官方原始資料，於 reviews 使用原事件標題、查證結果及來源。"

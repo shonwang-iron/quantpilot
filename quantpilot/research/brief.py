@@ -1,6 +1,7 @@
 """Build compact, source-indexed excerpts from new or existing snapshots."""
 
 import re
+from . import schema
 from datetime import date
 
 from .report import METRICS, fmt
@@ -17,7 +18,7 @@ def templates(groups, topics, fund):
     add("long", "長期投資", "market basics industry macro news", "basics industry outlook risk")
     if fund:
         add("etf", "ETF 分析", "market basics news mood macro scenarios", "basics industry events outlook risk")
-    else:
+    elif "value" in topics:
         add("value", "價值投資", "market basics scenarios macro", "basics value outlook risk")
         add("growth", "成長投資", "market basics industry news", "basics growth industry events outlook")
     add("technical", "技術分析", "market technical mood news", "technical events")
@@ -105,7 +106,9 @@ def coverage(report, facts, events, windows):
     blocks = report.get("quality", {}).get("blocks", [])
     check("technical", "技術指標", len(prices) >= 240 and not blocks,
           "；".join(blocks) or "240 日均線需要足夠歷史行情", bool(prices))
-    if report["asset"]["type"] == "ETF":
+    if report["asset"]["type"] == "指數":
+        check("basics", "指數點位", bool(prices))
+    elif report["asset"]["type"] == "ETF":
         fund = data.get("fund", {})
         weight = fund.get("disclosed_weight")
         holdings = fund.get("holdings") or []
@@ -139,7 +142,7 @@ def coverage(report, facts, events, windows):
         check("mood", period + " 日情緒", n >= 20 and "低可信度" not in trust, f"{n} 筆，{trust}", n > 0)
     check("macro", "總體經濟", bool(data.get("macro")))
     for i, name in enumerate(("產業趨勢", "供應鏈", "競爭對手"), 6):
-        check("industry", name, any(b.get("kind") != "資料限制" for b in report["sections"][i]["blocks"]))
+        check("industry", name, any(b.get("kind") != "資料限制" for b in schema.section(report, i+1)["blocks"]))
     check("scenarios", "情境試算", bool(report.get("scenarios")))
     score = report.get("rating", {}).get("coverage", 0)
     check("rating", "評分涵蓋率", score == 100, f"{score}%", score > 0)

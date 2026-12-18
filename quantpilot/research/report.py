@@ -7,7 +7,7 @@ from .ai import SECTIONS
 from .quality import assess
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
-from . import valuation, etf, forecast, industry
+from . import valuation, etf, forecast, industry, schema
 from .analysis import financials, historical_scenarios, prepare_events, scores, sentiment, technical
 
 METRICS = {
@@ -84,6 +84,9 @@ def summarize_changes(previous, current):
     changes = []
     for label, key in (("最新股價", "price"), ("30 日情緒指數", "mood30"),
                        ("完整研究評分", "score"), ("本益比", "pe")):
+        if key == "score" and previous.get("score_version", "legacy") != current.get("score_version", "legacy"):
+            changes.append("評分版本不同，暫不計算總分差異。")
+            continue
         a, b = previous.get(key), current.get(key)
         if a != b:
             changes.append(label + "由 " + fmt(a) + " 變為 " + fmt(b))
@@ -116,7 +119,7 @@ def performance_table(rows):
 
 def add_model_sections(add, model, risk, performance, alternatives, data, currency):
     add(3, para(model["profile"] + "評分。各因子限制在 0～100，資料不足不補分。", "評分方法"))
-    if model["profile"] != "ETF":
+    if model["profile"] not in ("ETF", "指數"):
         add(3, para("基本面採年增率＋50、三年成長率 × 2＋50、ROE × 3＋30。財務健康採權益比率、"
                     "現金轉換倍數 × 80、流動倍數 × 50、利息保障倍數 × 12.5。每類至少兩個有效因子才等權計分。"
                     "估值採 100 減歷史百分位。金融業僅採 PB 估值，不套用一般企業負債比。", "評分方法"))
@@ -196,10 +199,13 @@ def build(asset, data, ai, errors, previous=None, state=None):
     score_inputs = ai if usable else dict(ai, scores=[r for r in ai.get("scores", [])
                                                     if r["category"] not in ("technical", "valuation")])
     fund_mode = asset["type"] == "ETF"
+    is_index = asset["type"] == "指數"
     valid_rows = prices if usable else []
-    model = (etf.analyse(asset, data, valid_rows, tech, price_date or today.isoformat()) if fund_mode
+    model = (schema.index_model() if is_index else
+             etf.analyse(asset, data, valid_rows, tech, price_date or today.isoformat()) if fund_mode
              else valuation.stock(asset, data, fin, quality, state.get("history", [])))
-    rating = scores(fin, tech, mood, score_inputs, fund_mode, model)
+    rating = schema.unrated() if is_index else scores(fin, tech, mood, score_inputs, fund_mode, model)
+    rating["version"] = schema.score_version(asset)
     hist = historical_scenarios(prices) if usable else []
     ai_groups = ai_scenarios(ai, price) if usable and price else []
     scenarios, alternatives = forecast.project(model, price, valid_rows, hist, ai_groups, data)
@@ -211,6 +217,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     flows = industry.flow_history(state.get("history", []), data.get("institutions"), today.isoformat())
     relations = {r["role"] + "／" + r["name"]: r["relation"] for r in sector["nodes"]}
     snapshot = {"date": today.isoformat(), "price": price, "price_date": price_date,
+                "report_version": schema.REPORT_VERSION, "score_version": rating["version"],
                 "type": asset["type"], "currency": asset["currency"], "pb": multiples.get("pb"), "ps": multiples.get("ps"),
                 "price_forecasts": {str(g["months"]): [[b["low_return"], b["high_return"]] for b in g["bands"]]
                                     for g in scenarios if g["basis"] == "close"},
@@ -226,7 +233,11 @@ def build(asset, data, ai, errors, previous=None, state=None):
                               for g in scenarios for b in g["bands"]},
                 "event_titles": [e["title"] for e in events if e.get("level") in ("L2", "L3")]}
     changes = summarize_changes(previous, snapshot)
-    sections = [{"title": title, "blocks": []} for title in SECTIONS]
+    sections = [{"id": key, "title": title, "blocks": []}
+                for key, title in zip(schema.SECTIONS, SECTIONS, strict=True)]
+    if is_index:
+        sections[0]["title"] = "指數研究摘要"
+        sections[5]["title"] = "指數與市場資料"
     def add(n, *blocks):
         sections[n-1]["blocks"].extend(blocks)
     add(1, para(asset["name"] + "（" + asset["symbol"] + "）" + asset["type"] +
@@ -235,6 +246,8 @@ def build(asset, data, ai, errors, previous=None, state=None):
     add(2, table(("價格", "日期", "幣別", "市場狀態"),
                  [(fmt(price), price_date or "未取得", asset["currency"], tech.get("state", "未評估"))]))
     add(2, para(quality["reason"], "行情基準"))
+    if quality["alignment"]:
+        add(2, para(quality["alignment"]["target"] + " · " + quality["alignment"]["status"], "日線核對"))
     if quality["intraday"]:
         live = quality["intraday"]
         add(2, para(f"{live['date']} {live['price']} {asset['currency']}，不參與估值", "盤中參考"))
@@ -288,7 +301,9 @@ def build(asset, data, ai, errors, previous=None, state=None):
               for d, w in mood["windows"].items() for name, c in w["channels"].items()]),
         *[para(s, "近兩週觀察") for s in mood["signals"]],
         table(("近 30 日主題類型", "數量"), mood["topics"].items()))
-    if asset["type"] == "ETF":
+    if is_index:
+        add(6, para("指數以點數呈現，無公司財報、每股盈餘或基金持股估值。", "研究方法"))
+    elif asset["type"] == "ETF":
         fund = data.get("fund", {})
         add(6, para("ETF 追蹤指數 " + str(fund.get("index") or "未取得") +
                     "，類型 " + str(fund.get("type") or "未取得") + "。", "已確認的事實"),
@@ -379,7 +394,10 @@ def build(asset, data, ai, errors, previous=None, state=None):
     if hist:
         add(11, para("以下擴展視窗回測只驗證歷史還原報酬分位帶。重疊起點不獨立，起點少於 10 個僅供描述。", "樣本外回測"),
             performance_table([dict(method=g["method"], months=g["months"], **g["validation"]) for g in hist]))
-    add(11, para("短期優先歷史分位帶，其餘按個股或持股模型、AI、歷史分位帶、區塊重抽逐期補齊。"
+    if is_index:
+        add(11, para("指數僅使用點位與可用情境，無公司估值。情境範圍不代表統計信賴區間。", "研究方法"))
+    else:
+        add(11, para("短期優先歷史分位帶，其餘按個股或持股模型、AI、歷史分位帶、區塊重抽逐期補齊。"
                  "EPS 成長中樞採外部假設或三年成長率，限制在 −15%～20%，上下壓力各 5～15 個百分點，"
                  "PE 一年內逐步移至歷史第 10、25、75、90 百分位。情境區間非信賴區間，權重未知時不配置。"
                  "歷史報酬無法保證未來。", "研究方法"))
@@ -450,7 +468,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     if pe_series.get("points"):
         points = [dict(x=d, y=v) for d, v in pe_series["points"]]
         charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 18 節")
-    return {"asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
+    return {"version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,
             "alternatives": alternatives, "industry": sector, "flows": flows,
             "snapshot": snapshot, "rating": rating, "sentiment": mood, "scenarios": scenarios,

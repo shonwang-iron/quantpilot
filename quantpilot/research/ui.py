@@ -290,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
                 return self.json(200, workspace.watchlist(self.server.root))
-            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/ui.css"):
+            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/overview.js", "/ui.css"):
                 bundle = self.server.bundle
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 if "v" in query and query["v"] != [bundle.info["build"]]:
@@ -298,11 +298,15 @@ class Handler(BaseHTTPRequestHandler):
                 name = "ui.html" if path == "/" else path[1:]
                 return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
-            if len(parts) == 5 and parts[1:3] == ["api", "snapshot"]:
+            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series"):
                 folder = safe_path(self.server.root, parts[3], parts[4])
                 if folder != self.server.root / parts[3] / parts[4]:
                     raise ValueError("報告路徑無效")
                 try:
+                    if parts[2] == "series":
+                        args = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        months = int(args.get("months", ["3"])[0])
+                        return self.json(200, workspace.series(folder, months, args.get("basis", ["close"])[0]))
                     return self.json(200, workspace.summary(folder))
                 except (OSError, KeyError, IndexError, TypeError, AttributeError) as exc:
                     raise ValueError("報告資料不完整") from exc

@@ -49,6 +49,17 @@ class UITests(unittest.TestCase):
         return self.request("POST", path, data, {"Content-Type": "application/json",
                             "X-Quantpilot-Token": self.server.token})
 
+    def test_period_api_validates_parameters_and_rejects_missing_files(self):
+        folder, data = self.manual_fixture()
+        url = "/api/series/" + data["key"] + "/" + data["stamp"]
+        status, body = self.request("GET", url + "?months=60&basis=close")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["rows"], [])
+        self.assertNotIn("本機論點", body)
+        for query in ("?months=24", "?months=x", "?basis=other"):
+            self.assertEqual(self.request("GET", url + query)[0], 400)
+        self.assertEqual(self.request("GET", url.replace(data["key"], ".."))[0], 400)
+
     def test_assets_and_request_protection(self):
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
@@ -72,8 +83,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 3)
-        for path in ("/desk.js", "/explore.js", "/ui.js", "/ui.css"):
+        self.assertEqual(page.count("sha256-"), 4)
+        for path in ("/desk.js", "/explore.js", "/overview.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 
