@@ -41,6 +41,8 @@ SCHEMA = obj(
     trends=arr(obj(name=STR, direction=STR, impact=NUM, timing=STR, likelihood=STR,
                    priced_in=STR, thesis_effect=STR, urls=STRS)),
     chain=arr(obj(name=STR, role=STR, relation=STR, urls=STRS)),
+    industry_outlook=arr(obj(years={"type": "integer", "enum": [1, 3, 5]}, text=STR,
+                             published=STR, urls=STRS)),
     scores=arr(obj(category={"type": "string", "enum": SCORE_KEYS}, score=NUM,
                    rationale=STR, urls=STRS)),
     scenarios=arr(obj(months={"type": "integer"}, case={"type": "string", "enum": ["Bull", "Base", "Bear"]},
@@ -88,6 +90,8 @@ def validate(result, search_urls):
         result[key] = [dict(item, urls=urls(item)) for item in result[key] if urls(item)]
     result["events"] = [e for e in result["events"] if canonical_url(e["url"]) in allowed
                         and 1 <= e["impact"] <= 5 and valid_date(e["published"])]
+    result["industry_outlook"] = [dict(item, urls=urls(item)) for item in result.get("industry_outlook", [])
+                                  if urls(item) and item.get("years") in (1, 3, 5)]
     return result
 
 
@@ -116,10 +120,12 @@ sections 按下列順序提供有來源的研究內容，含公司業務、3至5
 events 優先最近90天，impact 1至5，level 使用 L1/L2/L3，priced_in 為推論或未知。
 trends 每項說明方向、程度、時間、可能性、股價反映及論點影響。
 chain 的 role 為 上游/本公司/下游/競爭者，relation 說明關係，避免捏造供應關係。
+industry_outlook 分別列出未來 1、3、5 年產業展望、驅動因素、反證及限制，需有可核對來源。
+published 為來源發布日 YYYY-MM-DD，日期未知留空。欠缺依據時省略該期間。
 scores 0至100 並附來源和依據，證據不足留 null。
 scenarios 涵蓋1、3、6、12、36月的 Bull/Base/Bear。僅在有估值或明確模型依據時
 提供相對最新價格的報酬區間百分數及假設，否則留 null。權重無可靠依據留 null。
-risks 為1至5的研究推論評級，competitors 僅列可比較的同期間數值。
+risks 為1至5的研究推論評級，competitors 含本公司與同業，僅列可比較的同期間同口徑數值。
 calendar 僅列已公告的未來日期。fund_details 僅列基金官方揭露的資訊。
 不要將市場情緒等同未來漲跌。每個結論區分事實、預期、未證實、推論、情境。
 未找到資料可回傳空陣列。thesis 為待審核的研究論點，invalidation 為失效條件。

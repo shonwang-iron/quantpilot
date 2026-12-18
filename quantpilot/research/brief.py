@@ -22,6 +22,7 @@ def templates(groups, topics, fund):
         add("growth", "成長投資", "market basics industry news", "basics growth industry events outlook")
     add("technical", "技術分析", "market technical mood news", "technical events")
     add("risk", "風險分析", "market basics industry macro news mood scenarios", "risk events outlook")
+    add("challenge", "反方研究", "market basics industry news macro scenarios", "challenge risk outlook")
     add("full", "完整研究", " ".join(groups), " ".join(topics))
     add("custom", "自訂模式", "market basics news mood technical macro", " ".join(topics))
     return presets

@@ -7,7 +7,7 @@ from .ai import SECTIONS
 from .quality import assess
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
-from . import valuation, etf, forecast
+from . import valuation, etf, forecast, industry
 from .analysis import financials, historical_scenarios, prepare_events, scores, sentiment, technical
 
 METRICS = {
@@ -93,7 +93,7 @@ def summarize_changes(previous, current):
             changes.append(key + " 由 " + fmt(old.get(key)) + " 變為 " + fmt(new.get(key)))
     if previous.get("thesis") != current.get("thesis"):
         changes.append("研究論點草案已變更，正式論點狀態請見第 16 節。")
-    for key, label in (("trends", "產業趨勢"), ("scenarios", "情境區間")):
+    for key, label in (("trends", "產業趨勢"), ("industry_state", "產業觀察"), ("scenarios", "情境區間")):
         old, new = previous.get(key, {}), current.get(key, {})
         for item in sorted(set(old) | set(new)):
             if old.get(item) != new.get(item):
@@ -207,6 +207,9 @@ def build(asset, data, ai, errors, previous=None, state=None):
     risk = forecast.risk(valid_rows, benchmark)
     multiples = {k: v["current"] for k, v in model.get("multiples", {}).items()}
     pe = multiples.get("pe")
+    sector = industry.analyse(asset, data, ai, today.isoformat())
+    flows = industry.flow_history(state.get("history", []), data.get("institutions"), today.isoformat())
+    relations = {r["role"] + "／" + r["name"]: r["relation"] for r in sector["nodes"]}
     snapshot = {"date": today.isoformat(), "price": price, "price_date": price_date,
                 "type": asset["type"], "currency": asset["currency"], "pb": multiples.get("pb"), "ps": multiples.get("ps"),
                 "price_forecasts": {str(g["months"]): [[b["low_return"], b["high_return"]] for b in g["bands"]]
@@ -215,7 +218,9 @@ def build(asset, data, ai, errors, previous=None, state=None):
                 "score": rating["total"], "pe": pe, "thesis": ai.get("thesis") or None,
                 "facts": {METRICS.get(k, k) + "（" + str(v["period"]) + "）": v["value"]
                           for k, v in fin["latest"].items()},
-                "trends": {r["name"]: r["direction"] for r in ai.get("trends", [])},
+                "trends": {r["name"]: r["direction"] for r in sector["impacts"]},
+                "industry_state": {"週期": sector["cycle"], **relations},
+                "flow": data.get("institutions"),
                 "scenarios": {str(g["months"]) + " 月 " + b["case"]:
                               [round(b["low_return"], 2), round(b["high_return"], 2)]
                               for g in scenarios for b in g["bands"]},
@@ -321,17 +326,30 @@ def build(asset, data, ai, errors, previous=None, state=None):
             add(6, table(("歷史指標", "期間", "口徑", "數值", "來源"),
                 [(METRICS.get(r["metric"], r["metric"]), r["period"], basis(r), fmt(r["value"], r["unit"]),
                   evidence_link(r["evidence"])) for r in hist_rows]))
-    if ai.get("trends"):
+    if not fund_mode or sector["series"]:
+        add(7, para(sector["sector"] + " · " + sector["cycle"] + "。" + sector["reason"],
+                    "資料限制" if sector["cycle"] == "未評估" else "研究推論（本機資料待核實）"))
+    if sector["series"]:
+        add(7, table(("季末", "產業營收年增率", "發布日", "本機來源（待核實）"),
+                     [(r["period"], fmt(r["value"], "%"), r["date"], r["source"] + " " + r["url"])
+                      for r in reversed(sector["series"])]))
+    if sector["outlook"]:
+        add(7, table(("年", "未來情境推論", "發布日", "來源（待核實）"),
+                     [(r["years"], r["text"], r["date"] or "未知", r["source"] + " " + " ".join(r.get("urls") or [r["url"]]))
+                      for r in sector["outlook"]]))
+    def citation(r):
+        return " ".join([r["status"], r["source"], r["date"] or "日期未知", *r["urls"]])
+    if sector["impacts"]:
         add(7, table(("趨勢", "方向", "程度", "時間", "可能性", "價格反映", "論點影響", "來源"),
             [(r["name"], r["direction"], fmt(r["impact"]), r["timing"], r["likelihood"],
-              r["priced_in"], r["thesis_effect"], " ".join(r["urls"])) for r in ai["trends"]]))
-    if ai.get("chain"):
+              r["priced_in"], r["thesis_effect"], citation(r)) for r in sector["impacts"]]))
+    if sector["nodes"]:
         add(8, table(("角色", "企業／環節", "關係", "來源"),
-                    [(r["role"], r["name"], r["relation"], " ".join(r["urls"])) for r in ai["chain"]]))
-    if ai.get("competitors"):
+                    [(r["role"], r["name"], r["relation"], citation(r)) for r in sector["nodes"]]))
+    if sector["peers"]:
         add(9, table(("企業", "指標", "數值", "期間", "來源"),
                     [(r["name"], r["metric"], fmt(r["value"], r["unit"]), r["period"],
-                      " ".join(r["urls"])) for r in ai["competitors"]]))
+                      citation(r)) for r in sector["peers"]]))
     if tech:
         add(10, table(("指標", "數值"), [
             *[("MA" + k, fmt(v)) for k, v in tech["averages"].items()],
@@ -392,6 +410,11 @@ def build(asset, data, ai, errors, previous=None, state=None):
         sources.append(data["fund"]["holdings_evidence"])
     sources += [r["evidence"] for r in data.get("macro", {}).values()]
     sources += ai.get("sources", [])
+    for group in ("nodes", "peers", "impacts", "series", "outlook"):
+        for row in sector[group]:
+            for url in row.get("urls") or [row["url"]]:
+                sources.append(dict(source=row["source"], url=url, published=row["date"],
+                                    official=row.get("status") == "官方歷史公告"))
     if data.get("inputs"):
         sources.append(data["inputs"]["evidence"])
     sources += [e for e in events if e.get("url")]
@@ -417,14 +440,19 @@ def build(asset, data, ai, errors, previous=None, state=None):
     for section in sections:
         if not section["blocks"]:
             section["blocks"].append(para("資料不足，尚未完成有來源的評估。", "資料限制"))
-    charts = chart_data(asset, data, ai, tech, mood, scenarios, events, state.get("history", []), price)
+    chart_ai = dict(ai, chain=sector["nodes"], trends=sector["impacts"], competitors=sector["peers"])
+    charts = chart_data(asset, data, chart_ai, tech, mood, scenarios, events, state.get("history", []), price)
+    if sector["series"]:
+        charts[5].update(kind="line", data=[{"name": "產業營收年增率", "points": [
+            {"x": r["period"], "y": r["value"]} for r in sector["series"]]}],
+            note="單位 % · 本機補充，待核實，見第 7 節")
     pe_series = model.get("multiples", {}).get("pe", {})
     if pe_series.get("points"):
         points = [dict(x=d, y=v) for d, v in pe_series["points"]]
         charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 18 節")
     return {"asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,
-            "alternatives": alternatives,
+            "alternatives": alternatives, "industry": sector, "flows": flows,
             "snapshot": snapshot, "rating": rating, "sentiment": mood, "scenarios": scenarios,
             "events": events, "changes": changes, "errors": errors}
 

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai, quality, refresh, research_inputs
+from . import ai, industry, quality, refresh, research_inputs
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -113,6 +113,7 @@ def run(query, root, no_ai=False, retry=None):
     print("正在更新公開資料及新聞…", flush=True)
     if retry:
         data = original["research"]["data"]
+        data.pop("industry", None)
         name, _, prefixes = quality.SOURCES[source]
         print("只重取 " + name + "，其餘資料沿用原快照。", flush=True)
         client.attempt(name, lambda: refresh.fetch(asset, data, client, source))
@@ -141,6 +142,12 @@ def run(query, root, no_ai=False, retry=None):
     pending_thesis(state, asset, result, supplement, l3)
     if supplement and result:
         result["sources"] += supplement.get("sources", [])
+    local = root / key / "industry.json"
+    if local.exists():
+        try:
+            data["industry"] = industry.load(local, key, datetime.now().date().isoformat())
+        except (ValueError, OSError, OverflowError, RecursionError) as exc:
+            client.errors.append("產業資料：" + str(exc))
     report = build(asset, data, result, client.errors, previous, state)
     state["forecast_log"] = report.pop("_forecast_log")
     for review in (supplement or {}).get("reviews", []):

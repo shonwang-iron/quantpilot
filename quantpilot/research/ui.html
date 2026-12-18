@@ -218,6 +218,9 @@
         file = "desk.js";
         await load(file, "__SRI_DESK__");
         if (typeof initDesk !== "function" || !(selected instanceof Set)) throw new Error();
+        file = "explore.js";
+        await load(file, "__SRI_EXPLORE__");
+        if (typeof explorer !== "function" || typeof compareReplies !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

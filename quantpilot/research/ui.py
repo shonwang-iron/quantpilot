@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import manual, quality, refresh, render, workspace
+from . import industry, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -290,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
                 return self.json(200, workspace.watchlist(self.server.root))
-            if path in ("/", "/ui.js", "/desk.js", "/ui.css"):
+            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/ui.css"):
                 bundle = self.server.bundle
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 if "v" in query and query["v"] != [bundle.info["build"]]:
@@ -322,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             path = urlsplit(self.path).path
-            limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384}.get(path, 8192)
+            limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384,
+                     "/api/industry": 1050000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
             # Unread request bytes can reset the connection on Windows before a 403 arrives.
@@ -346,6 +347,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(202, {"ok": True})
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
+                if path == "/api/industry":
+                    key = data.get("key", "")
+                    folder = safe_path(self.server.root, key)
+                    if folder != self.server.root / key:
+                        raise ValueError("研究路徑無效")
+                    if "content" in data and self.server.jobs.status()["phase"] == "running":
+                        raise ValueError("請等研究完成後再儲存產業資料")
+                    return self.json(200, industry.edit(folder, data))
                 if path in ("/api/manual/preview", "/api/manual/save"):
                     key, stamp = data.get("key"), data.get("stamp")
                     if not isinstance(key, str) or not isinstance(stamp, str):
@@ -377,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self.json(404, {"error": "找不到操作"})
             return self.json(200, {"ok": True})
-        except (ValueError, TypeError, OSError) as exc:
+        except (ValueError, TypeError, OSError, OverflowError, RecursionError) as exc:
             return self.json(400, {"error": str(exc)})
 
 

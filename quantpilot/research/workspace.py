@@ -6,10 +6,10 @@ from datetime import date
 from functools import lru_cache
 
 from .analysis import financials, latest_facts, technical
-from . import etf, valuation, forecast
+from . import etf, valuation, forecast, industry
 from .cli import save_json
 from .report import METRICS
-from .sampling import basis, ranked_events
+from .sampling import basis, ranked_events, history_rows
 from .quality import assess
 from .intelligence import prepare_events, sentiment, signals
 
@@ -107,7 +107,18 @@ def _summary(path, modified):
         if v.get("percentile") is not None:
             metrics[key.upper()+" 歷史百分位"] = [v["percentile"], "%", check["date"]]
     selected = [] if check["blocks"] else report.get("scenarios", [])
+    facts = [r for r in data.get("facts", []) if (r.get("filed") or "") <= report["date"]]
+    growth = [{"metric": r["metric"], "basis": r["basis"], "period": r["period"], "value": r["value"],
+               "unit": r["unit"], "yoy": r["yoy"], "source": r.get("evidence", {}).get("source")}
+              for r in history_rows(facts) if r["metric"] in ("revenue", "eps") and r["basis"] in ("單季", "年度")]
     return {
+        "industry": report.get("industry") or industry.analyse(
+            asset, data, report.get("research", {}).get("ai"), report["date"]),
+        "candles": [[p.get(k) for k in ("date", "open", "high", "low", "close", "volume")]
+                    for p in valid[-252:]],
+        "growth": growth,
+        "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
+        "holdingsSource": (fund.get("holdings_evidence") or {}).get("source"),
         "model": model, "preview": "model" not in report, "rating": report.get("rating", {}),
         "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
         "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark),
@@ -118,7 +129,7 @@ def _summary(path, modified):
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),
         "count": count, "mood": window.get("index") if count >= 5 else None,
         "events": [{"title": e["title"], "level": e.get("level", "L1"), "date": e["published"][:10],
-                    "source": e.get("source"), "tier": e.get("tier"), "mentions": len(e.get("reports") or [e])}
+                    "source": e.get("source"), "url": e.get("url"), "tier": e.get("tier"), "mentions": len(e.get("reports") or [e])}
                    for e in events if e.get("level") in ("L2", "L3")],
         "prices": [[p["date"], p["close"]] for p in prices[-270:] if p.get("close") is not None],
         "source": check["sources"][0]["name"] if sources else None,
