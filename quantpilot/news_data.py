@@ -92,7 +92,7 @@ def child_text(node, names):
     return ''
 
 
-def parse_feed(payload, source, obtained_at):
+def parse_feed(payload, source, obtained_at, *, item_sources=False):
     if len(payload) > MAX_FEED_BYTES:
         raise ValueError('RSS 超過 5 MiB 上限')
     if b'\x00' in payload or re.search(br'<!\s*(DOCTYPE|ENTITY)\b', payload, re.I):
@@ -113,7 +113,8 @@ def parse_feed(payload, source, obtained_at):
         raw_date = child_text(item, ('pubDate', 'published', 'date', 'updated'))
         records.append({'title': child_text(item, ('title',)),
                         'summary': child_text(item, ('description', 'summary', 'content', 'encoded')),
-                        'source': source, 'url': link, 'published_at': feed_date(raw_date),
+                        'source': (child_text(item, ('source',)) or source) if item_sources else source,
+                        'url': link, 'published_at': feed_date(raw_date),
                         'published_at_raw': raw_date, 'available_at': obtained_at,
                         'collection_type': 'rss'})
     return records
@@ -145,13 +146,17 @@ def read_records(path):
         return [json.loads(line) for line in stream if line.strip()]
 
 
-def preprocess(records, min_chars=4, keywords=None):
+def preprocess(records, min_chars=4, keywords=None, *, cutoff=None):
     if min_chars < 1:
         raise ValueError('min-chars 必須大於 0')
     accepted, rejected = [], []
+    future = 0
     for index, raw in enumerate(records):
         try:
             available = timestamp(raw['available_at'])
+            if cutoff is not None and available > cutoff:
+                future += 1
+                continue
             title = clean_text(raw.get('title'))
             summary = clean_text(raw.get('summary'))
             text = clean_text(raw.get('text')) or (title + (' ' + summary if summary and summary != title else '')).strip()
@@ -195,8 +200,11 @@ def preprocess(records, min_chars=4, keywords=None):
     for key in conflicts:
         deduplicated[key]['label'] = ''
         deduplicated[key]['quality_flags'].append('conflicting_labels')
-    return list(deduplicated.values()), {'input_records': len(records), 'accepted_unique': len(deduplicated),
-        'duplicates_removed': duplicates, 'rejected': rejected, 'label_conflicts': len(conflicts)}
+    stats = {'input_records': len(records), 'accepted_unique': len(deduplicated),
+             'duplicates_removed': duplicates, 'rejected': rejected, 'label_conflicts': len(conflicts)}
+    if cutoff is not None:
+        stats['after_cutoff'] = future
+    return list(deduplicated.values()), stats
 
 
 def write_csv(path, rows):

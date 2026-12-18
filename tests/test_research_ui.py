@@ -49,6 +49,18 @@ class UITests(unittest.TestCase):
         return self.request("POST", path, data, {"Content-Type": "application/json",
                             "X-Quantpilot-Token": self.server.token})
 
+    def test_lab_is_protected_and_does_not_block_report_reads(self):
+        with patch.object(ui.lab, "worker", return_value={"python": "3"}) as worker:
+            payload = {"task": "environment"}
+            self.assertEqual(self.request("POST", "/api/lab", payload)[0], 403)
+            self.assertEqual(self.post("/api/lab", {"engine": "invalid"})[0], 400)
+            with self.server.lab_lock:
+                self.assertEqual(self.post("/api/lab", payload)[0], 409)
+                self.assertEqual(self.post("/api/restart", {})[0], 409)
+                self.assertEqual(self.request("GET", "/api/reports")[0], 200)
+            self.assertEqual(self.post("/api/lab", payload)[0], 200)
+            worker.assert_called_once_with(self.root, payload)
+
     def test_period_api_validates_parameters_and_rejects_missing_files(self):
         folder, data = self.manual_fixture()
         url = "/api/series/" + data["key"] + "/" + data["stamp"]
@@ -83,8 +95,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 4)
-        for path in ("/desk.js", "/explore.js", "/overview.js", "/ui.js", "/ui.css"):
+        self.assertEqual(page.count("sha256-"), 5)
+        for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 

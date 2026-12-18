@@ -2,7 +2,20 @@
 
 整合多來源新聞、中文／英文情緒分析、交易特徵研究、策略回測與財務／新聞聊天的 Python 研究原型。
 
-請先完成下方 Windows／macOS 安裝，再依功能清單選擇需要的操作。基準分析與 RSS 收集只需 Python 標準函式庫，NLP、交易特徵、回測及深度模型使用各自的套件清單。
+## 從研究中心開始
+
+在專案根目錄執行 `python -m quantpilot.research.ui`，前往 [研究工具](http://127.0.0.1:8765/#lab)。可選既有快照或合成示範，切換情緒引擎，檢查套件、匯入新聞、下載清洗結果、做 Ridge 逐期驗證和新聞訊號回測。完整操作見 [研究中心手冊](RESEARCH.md#研究工具)。
+
+核心研究、RSS、研究規則與詞典可直接使用 Python 標準函式庫。新環境如需 NLP 和回測，可在 PowerShell 執行下列指令。已有專案虛擬環境時略過第一行。
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-research.txt
+.\.venv\Scripts\python.exe -m pip check
+python -m quantpilot.research.ui
+~~~
+
+macOS／Linux 使用 `python3 -m venv .venv` 和 `.venv/bin/python`。若也需要深度模型與強化學習套件，將安裝清單換成 `requirements-all.txt`。模型權重需自行準備。原有命令列操作及各模組安裝清單保留如下。
 
 ## 安裝 Python（Windows／macOS）
 
@@ -100,7 +113,7 @@ python3.13 -m venv .venv
 
 ### 驗證狀態與目前範圍
 
-- 目前版本 **71 項測試通過**，包含資料處理、情緒介面、時序限制、回測成交及聊天功能。
+- 執行 `python -B -m unittest discover -s tests` 可檢查資料處理、研究介面、時序限制、回測成交及聊天功能。完整驗證請使用已安裝全部依賴的虛擬環境。
 - 已實際驗證多來源 RSS 收集、新聞 NLP 分析、證交所正式財務資料、公司追問及產業新聞更新。
 - 交易特徵與回測以合成資料驗證流程；尚未以真實台股資料證明策略收益。
 - Transformer 介面測試使用模擬模型；尚未驗證真實深度模型推論與準確率提升。
@@ -818,7 +831,7 @@ model.eval()
 
 本案例固定交易一單位，沒有槓桿、放空、整張限制或自動下單。股價／成本應使用一致單位並妥善處理公司行動。曝險可能只占資金一小部分，報酬不能直接與全資金策略比較；雙邊 cost-bps 預設不代表完整台股成本，未建模滑價及流動性。稀疏已實現獎勵可能學到一直空手，這是可觀察結果，不應用測試集反覆挑選模型來修飾。
 
-已在 macOS／CPU 的真實 PyTorch 環境跑過上述示範與神經網路梯度更新，政策匯出／重載成功；新增 10 項測試後全專案 71 項通過。Windows 指令已提供，尚未在 Windows 實機執行。合成資料結果僅驗證實作流程，不代表真實台股績效或模型優於其他演算法。
+上述示範曾在 macOS／CPU 的 PyTorch 環境驗證梯度更新、政策匯出與重載。合成資料結果僅驗證實作流程，無法證明真實台股績效或模型優於其他演算法。
 
 ## AI 個股與 ETF 研究
 

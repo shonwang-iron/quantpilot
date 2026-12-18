@@ -13,7 +13,7 @@
     <small id="version" title="啟動時的版本與 Git 提交。星號代表研究模組有未提交的修改。">v__QP_VERSION__ · Git __QP_COMMIT__</small>
     <nav id="nav" aria-label="主導覽">
       <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
-      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a>
+      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#lab">研究工具</a>
     </nav>
     <div class="row service-actions">
       <button id="restart" disabled>重新啟動服務</button>
@@ -52,6 +52,30 @@
       <div class="row heading instrument"><select id="instrument" aria-label="切換標的"></select>
         <div class="row" id="overview-actions"></div></div>
       <div id="overview-content"></div>
+    </div>
+    <div id="lab" class="view" hidden>
+      <section class="card">
+        <h2>新聞情緒與策略實驗</h2>
+        <p>使用已取得的研究資料在本機試算。結果不會寫回研究評分或投資論點。</p>
+        <div class="lab-grid">
+          <label>資料來源<select id="lab-source"></select></label>
+          <label>情緒引擎<select id="lab-engine"></select></label>
+          <label>研究項目<select id="lab-task"></select></label>
+          <label id="lab-fee" hidden>單邊成本（基點）<input id="lab-cost" type="number" value="10" min="0" max="999.99" step="0.01"></label>
+        </div>
+        <details id="lab-import">
+          <summary>改用自備新聞（CSV 或 JSONL）</summary>
+          <p>貼上同標的資料取代快照新聞，清空可復原。必填 text 或 title，以及含時區的實際取得時間 available_at。可加 symbol、source、published_at、label。</p>
+          <textarea id="lab-news" aria-label="自備新聞" rows="5" maxlength="1000000" placeholder="available_at,text,source&#10;2026-01-05T08:30:00+08:00,示範公司營收成長,示範"></textarea>
+        </details>
+        <p id="lab-hint"></p>
+        <div class="row"><button id="lab-start">執行分析</button><span id="lab-status" role="status"></span></div>
+      </section>
+      <div id="lab-results"></div>
+      <section class="card">
+        <div class="row"><h2>套件與模型</h2><button id="lab-check" class="secondary">重新檢查</button></div>
+        <div id="lab-env" aria-live="polite"></div>
+      </section>
     </div>
     <div id="watch" class="view" hidden>
       <section class="card">
@@ -224,6 +248,9 @@
         file = "overview.js";
         await load(file, "__SRI_OVERVIEW__");
         if (typeof researchBoard !== "function") throw new Error();
+        file = "lab.js";
+        await load(file, "__SRI_LAB__");
+        if (typeof drawLab !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();
