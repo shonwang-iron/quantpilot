@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="quantpilot-token"]').content;
-const labels = {idle:"待命", running:"執行中", done:"已完成", failed:"失敗", cancelled:"已停止"};
+const labels = {idle:"待命", running:"執行中", done:"已完成", partial:"部分失敗", failed:"失敗", cancelled:"已停止"};
 let phase = "idle", busy = false, polling = false, reportItems = [];
 
 function showError(message) {
@@ -18,6 +18,7 @@ async function request(path, data) {
 function setControls() {
   const locked = busy || phase === "running";
   $("start").disabled = locked;
+  document.querySelectorAll(".run").forEach(b=>{b.disabled=locked;});
   $("update").disabled = locked || !reportItems.length;
   $("cancel").disabled = busy || phase !== "running";
   $("query").disabled = locked;
@@ -28,17 +29,23 @@ async function action(path, data) {
   if (busy) return;
   busy = true; showError(""); setControls();
   try {
+    if (path==="/api/batch"||path==="/api/run") $("log-box").removeAttribute("data-touched");
     await request(path, data);
+    if(path==="/api/batch"||path==="/api/run") {
+      $("progress").hidden=false;
+      $("progress").scrollIntoView({block:"nearest"});
+    }
     await updateStatus();
     if (path === "/api/approve") await loadReports();
   } catch (error) { showError(error.message); }
   finally { busy = false; setControls(); }
 }
 async function updateStatus() {
-  if (polling) return;
+  if (polling || qpService.paused) return;
   polling = true;
   try {
     const status = await request("/api/status");
+    if (!qpService.check(status.service, busy || manualBusy || status.phase === "running")) return;
     const previous = phase;
     phase = status.phase;
     $("phase").textContent = labels[phase] || phase;
@@ -50,7 +57,11 @@ async function updateStatus() {
     $("ai").dataset.available = String(status.ai_available);
     if (!status.ai_available) $("ai").checked = false;
     $("ai-note").textContent = status.ai_available ? "已偵測到 API 金鑰。勾選後可能產生費用，並將公開資料傳送至 OpenAI。" : "尚未設定 OPENAI_API_KEY。公開資料研究仍可使用。";
-    if (previous === "running" && phase !== "running") await loadReports();
+    jobProgress(status);
+    if ((revision !== null && revision !== status.revision) || (previous === "running" && phase !== "running")) {
+      await loadReports();
+    }
+    revision=status.revision;
     setControls();
   } finally { polling = false; }
 }
@@ -66,22 +77,16 @@ function element(tag, text, className) {
   return node;
 }
 async function loadReports() {
+  const oldLatest=reportItems[0]?.url;
   reportItems = await request("/api/reports");
-  const container = $("reports"), pending = $("pending");
-  container.replaceChildren(); pending.replaceChildren();
-  $("pending-section").hidden = true;
-  if (!reportItems.length) container.append(element("p", "目前沒有研究報告。", "muted"));
+  if(oldLatest && reportItems[0]?.url!==oldLatest && pageKey()==="overview") $("instrument").value="";
+  try { watches = await request("/api/watchlist"); }
+  catch (error) { showError("無法讀取自選清單。" + error.message); }
+  selected = new Set([...selected].filter(code=>watches.includes(code)));
+  const pending=$("pending");
+  pending.replaceChildren();
   const seen = new Set();
   for (const item of reportItems) {
-    const row = element("div", undefined, "entry"), info = element("div");
-    info.append(element("strong", item.key), element("small", formatStamp(item.stamp)));
-    const link = element("a", "開啟報告", "button");
-    link.href = item.url; link.target = "_blank"; link.rel = "noopener";
-    const tools = element("div", undefined, "report-actions");
-    const manual = element("button", item.has_manual ? "手動 AI 分析 · 已儲存" : "手動 AI 分析", "secondary");
-    manual.addEventListener("click", () => openManual(item));
-    tools.append(manual, link);
-    row.append(info, tools); container.append(row);
     if (item.pending && !seen.has(item.key)) {
       seen.add(item.key);
       $("pending-section").hidden = false;
@@ -97,6 +102,7 @@ async function loadReports() {
       block.append(detail, button); pending.append(block);
     }
   }
+  renderDesk();
   setControls();
 }
 let target = null, digest = "", manualBusy = false;
@@ -198,6 +204,8 @@ function canLeave() {
 }
 async function openManual(item) {
   if (target?.url === item.url) {
+    if(pageKey()!=="assistant"){history.pushState(null,"","#assistant");navigate();}
+    $("manual").hidden=false;
     $("manual-title").focus();
     return;
   }
@@ -232,6 +240,7 @@ async function openManual(item) {
     $("draft-state").textContent = draft ? "已還原這份報告的草稿" : "此報告沒有草稿";
     displayManual(result); message("");
     if (draft && (!ready || draft.digest !== result.digest)) invalidate();
+    if(pageKey()!=="assistant"){history.pushState(null,"","#assistant");navigate();}
     $("manual").hidden = false;
     $("manual-title").focus({preventScroll:true});
     $("manual").scrollIntoView({block:"start"});
@@ -324,5 +333,7 @@ $("research-form").addEventListener("submit", event => {
 $("update").addEventListener("click", () => action("/api/run", {query:"更新研究", ai:$("ai").checked}));
 $("cancel").addEventListener("click", () => action("/api/cancel", {}));
 $("refresh").addEventListener("click", () => loadReports().catch(error => showError(error.message)));
+initDesk();
+qpService.loaded();
 updateStatus().then(loadReports).catch(error => showError(error.message));
 setInterval(() => updateStatus().catch(error => showError("連線中斷：" + error.message)), 1500);

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -14,15 +15,16 @@ import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from . import manual
+from . import manual, render, workspace
 from .cli import approve
+from .ui_bundle import Bundle, FILES, PORT, existing_service
 
 
 KEY = re.compile(r"(?:TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}\Z")
 STAMP = re.compile(r"\d{8}T\d{12}Z\Z")
-ASSETS = Path(__file__).resolve().parent
+RESTART = 75
 
 
 def safe_path(root, key, stamp=None):
@@ -55,17 +57,28 @@ class Jobs:
         self.started = None
         self.elapsed = 0
         self.cancelled = False
+        self.tasks = []
+        self.revision = 0
 
     def status(self):
         with self.lock:
             elapsed = time.monotonic() - self.started if self.phase == "running" else self.elapsed
-            return {"phase": self.phase, "query": self.query, "lines": list(self.lines),
+            return {"tasks": [dict(t) for t in self.tasks], "revision": self.revision,
+                    "phase": self.phase, "query": self.query, "lines": list(self.lines),
                     "elapsed": round(elapsed, 1), "ai_available": bool(os.getenv("OPENAI_API_KEY"))}
 
     def start(self, query, use_ai):
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 80 or any(ord(c) < 32 for c in query):
             raise ValueError("請輸入有效的股票名稱或代號")
-        query = query.strip()
+        self._start([query.strip()], use_ai)
+
+    def batch(self, values, use_ai):
+        if not isinstance(values, list) or not values:
+            raise ValueError("請選擇要更新的代號")
+        queries = list(dict.fromkeys(workspace.symbol(v) for v in values))
+        self._start(queries, use_ai)
+
+    def _start(self, queries, use_ai):
         if not isinstance(use_ai, bool):
             raise ValueError("AI 設定無效")
         if use_ai and not os.getenv("OPENAI_API_KEY"):
@@ -73,50 +86,73 @@ class Jobs:
         with self.lock:
             if self.phase == "running":
                 raise ValueError("已有研究正在執行")
-            self.query, self.phase, self.cancelled = query, "running", False
+            self.query, self.phase, self.cancelled = queries[0], "running", False
             self.started, self.elapsed = time.monotonic(), 0
+            self.tasks = [{"query": q, "state": "waiting"} for q in queries]
             self.lines.clear()
-            self.lines.append("研究已啟動，正在辨識標的及取得公開資料…")
-            args = [sys.executable, "-u", "-m", "quantpilot.research", "--output", str(self.root)]
-            if not use_ai:
-                args.append("--no-ai")
-            args.extend(["--", query])
-            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
-            try:
-                self.process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                                text=True, encoding="utf-8", errors="replace", env=env,
-                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except OSError as exc:
-                self.phase = "failed"
-                self.lines.append(str(exc))
-                raise ValueError("無法啟動研究程序") from exc
-            threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+            threading.Thread(target=self._run, args=(use_ai,), daemon=True).start()
 
-    def _read(self, process):
-        try:
-            with process.stdout:
-                for line in process.stdout:
-                    with self.lock:
-                        self.lines.append(line.rstrip()[:2000])
-            code = process.wait()
-        except OSError as exc:
-            code = -1
+    def _run(self, use_ai):
+        args = [sys.executable, "-u", "-m", "quantpilot.research", "--output", str(self.root)]
+        if not use_ai:
+            args.append("--no-ai")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        for i, task in enumerate(self.tasks, 1):
             with self.lock:
-                self.lines.append(str(exc))
+                if self.cancelled:
+                    break
+                task["state"] = "running"
+                self.query = task["query"]
+                self.lines.append(f"[{i}/{len(self.tasks)}] {self.query}　開始研究")
+            try:
+                with self.lock:
+                    if self.cancelled:
+                        break
+                    self.process = process = subprocess.Popen(
+                        args + ["--", self.query], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, encoding="utf-8", errors="replace", env=env,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                with process.stdout:
+                    for line in process.stdout:
+                        with self.lock:
+                            self.lines.append(line.rstrip()[:2000])
+                            if line.startswith("部分來源無法取得"):
+                                task["limited"] = True
+                code = process.wait()
+            except (OSError, ValueError) as exc:
+                code = -1
+                with self.lock:
+                    self.lines.append(str(exc))
+                    if self.process is not None and self.process.poll() is None:
+                        self.process.kill()
+                        self.process.wait()
+            with self.lock:
+                self.process = None
+                task["state"] = "cancelled" if self.cancelled else "failed" if code else "done"
+                if code and not self.cancelled:
+                    self.lines.append(f"{self.query} 研究失敗，結束碼 {code}")
+                self.revision += 1
         with self.lock:
+            for task in self.tasks:
+                if task["state"] in ("waiting", "running"):
+                    task["state"] = "cancelled"
+            failed = sum(t["state"] == "failed" for t in self.tasks)
             self.elapsed = time.monotonic() - self.started
-            self.phase = "cancelled" if self.cancelled else "done" if code == 0 else "failed"
+            self.phase = ("cancelled" if self.cancelled else "failed" if failed == len(self.tasks)
+                          else "partial" if failed else "done")
             self.lines.append({"cancelled": "研究已停止。", "done": "研究完成。",
-                               "failed": "研究失敗，結束碼 " + str(code)}[self.phase])
-            self.process = None
+                               "partial": "部分研究失敗。", "failed": "研究失敗。"}[self.phase])
+            self.revision += 1
 
     def cancel(self):
         with self.lock:
-            if self.phase != "running" or self.process is None:
+            if self.phase != "running" or self.cancelled:
                 raise ValueError("目前沒有執行中的研究")
             self.cancelled = True
             process = self.process
             self.lines.append("正在停止研究…")
+            if process is None:
+                return
             try:
                 process.terminate()
             except ProcessLookupError:
@@ -139,7 +175,7 @@ def reports(root):
         try:
             key = directory.name
             folder = safe_path(root, key)
-            if not folder.is_dir():
+            if folder != directory or not folder.is_dir():
                 continue
             state = read_object(folder / "state.json")
             pending = state.get("pending") or {}
@@ -147,7 +183,7 @@ def reports(root):
                 if not STAMP.fullmatch(snapshot.name):
                     continue
                 path = safe_path(root, key, snapshot.name)
-                if (path / "dashboard.html").is_file() and (path / "report.json").is_file():
+                if path == snapshot and (path / "dashboard.html").is_file() and (path / "report.json").is_file():
                     entries.append({"key": key, "stamp": snapshot.name,
                                     "has_manual": any(path.glob("manual-*.json")),
                                     "url": "/report/" + key + "/" + snapshot.name,
@@ -156,11 +192,31 @@ def reports(root):
                                     if pending else None})
         except (ValueError, OSError):
             continue
-    return sorted(entries, key=lambda item: item["stamp"], reverse=True)[:100]
+    entries.sort(key=lambda item: item["stamp"], reverse=True)
+    latest = {}
+    for item in entries:
+        key = item["key"]
+        if key not in latest:
+            try:
+                view = workspace.summary(root / key / item["stamp"])
+                latest[key] = {k: view[k] for k in ("name", "type", "currency", "price", "quoteDate")}
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError):
+                latest[key] = {}
+            item["latest"] = latest[key]
+        else:
+            item["pending"] = None
+        item["name"] = latest[key].get("name", key)
+    return entries
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, root):
         super().__init__(address, Handler)
@@ -168,6 +224,12 @@ class Server(ThreadingHTTPServer):
         self.jobs = Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
         self.operation_lock = threading.Lock()
+        self.restart_requested = False
+        try:
+            self.bundle = Bundle(self.token)
+        except Exception:
+            self.server_close()
+            raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -206,19 +268,34 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/favicon.ico":
                 return self.send(204, b"", "image/x-icon")
             if path == "/api/status":
-                return self.json(200, self.server.jobs.status())
+                return self.json(200, dict(self.server.jobs.status(), service=self.server.bundle.status()))
+            if path == "/api/version":
+                return self.json(200, self.server.bundle.status())
             if path == "/api/reports":
                 return self.json(200, reports(self.server.root))
-            if path in ("/", "/ui.js", "/ui.css"):
-                filename, mime = {"/": ("ui.html", "text/html"), "/ui.js": ("ui.js", "text/javascript"),
-                                  "/ui.css": ("ui.css", "text/css")}[path]
-                body = (ASSETS / filename).read_text(encoding="utf-8").replace("__CSRF_TOKEN__", self.server.token)
-                return self.send(200, body.encode("utf-8"), mime + "; charset=utf-8")
+            if path == "/api/watchlist":
+                return self.json(200, workspace.watchlist(self.server.root))
+            if path in ("/", "/ui.js", "/desk.js", "/ui.css"):
+                bundle = self.server.bundle
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if "v" in query and query["v"] != [bundle.info["build"]]:
+                    return self.json(409, {"error": "介面版本已變更，請重新載入"})
+                name = "ui.html" if path == "/" else path[1:]
+                return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
+            if len(parts) == 5 and parts[1:3] == ["api", "snapshot"]:
+                folder = safe_path(self.server.root, parts[3], parts[4])
+                if folder != self.server.root / parts[3] / parts[4]:
+                    raise ValueError("報告路徑無效")
+                try:
+                    return self.json(200, workspace.summary(folder))
+                except (OSError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                    raise ValueError("報告資料不完整") from exc
             if len(parts) == 4 and parts[1] == "report":
                 file = (safe_path(self.server.root, parts[2], parts[3]) / "dashboard.html").resolve()
                 if file.is_relative_to(self.server.root) and file.is_file():
-                    page = manual.with_notes(file.read_bytes(), file.parent)
+                    page = render.reader(file.read_text(encoding="utf-8")).encode("utf-8")
+                    page = manual.with_notes(page, file.parent)
                     return self.send(200, page, "text/html; charset=utf-8")
         except (ValueError, OSError) as exc:
             return self.json(400, {"error": str(exc)})
@@ -245,6 +322,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
             with self.server.operation_lock:
+                if self.server.restart_requested:
+                    return self.json(409, {"error": "服務正在重新啟動"})
+                if path == "/api/restart":
+                    if self.server.jobs.status()["phase"] == "running":
+                        return self.json(409, {"error": "請等研究完成後再重新啟動服務"})
+                    self.server.restart_requested = True
+                    self.json(202, {"ok": True})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
                 if path in ("/api/manual/preview", "/api/manual/save"):
                     key, stamp = data.get("key"), data.get("stamp")
                     if not isinstance(key, str) or not isinstance(stamp, str):
@@ -254,6 +340,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("研究路徑無效")
                     result = manual.exchange(folder, data, save=path == "/api/manual/save")
                     return self.json(200, result)
+                elif path == "/api/watchlist":
+                    return self.json(200, workspace.watchlist(self.server.root, data))
+                elif path == "/api/batch":
+                    self.server.jobs.batch(data.get("symbols"), data.get("ai", False))
                 elif path == "/api/run":
                     self.server.jobs.start(data.get("query"), data.get("ai", False))
                 elif path == "/api/cancel":
@@ -284,16 +374,43 @@ def open_browser(url):
         print("無法自動開啟瀏覽器，請手動開啟 " + url, flush=True)
 
 
+def restart_workers(root):
+    # Keep the original PowerShell session in the foreground. Each subsequent
+    # restart replaces the worker, without adding another supervisor.
+    command = [sys.executable, "-B", "-m", "quantpilot.research.ui",
+               "--output", str(root), "--no-browser", "--worker"]
+    try:
+        while True:
+            code = subprocess.call(command)
+            if code != RESTART:
+                return code
+    except KeyboardInterrupt:
+        return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="本機投資研究操作介面")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, choices=[PORT], default=PORT, help="固定使用 8765")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, default=Path("research_output"))
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     try:
         server = Server(("127.0.0.1", args.port), args.output)
-    except (OSError, OverflowError) as exc:
-        parser.exit(1, "無法啟動介面，請檢查連接埠或使用 --port 8766。" + str(exc) + "\n")
+    except OSError as exc:
+        state = existing_service(args.port)
+        if not state:
+            parser.exit(1, f"無法啟動 QuantPilot。請檢查 8765 是否被其他程式占用或介面檔案是否完整。{exc}\n")
+        url = f"http://127.0.0.1:{args.port}/"
+        print(url, flush=True)
+        print("QuantPilot 已在執行，沿用原有服務與資料夾，不會重複啟動。", flush=True)
+        if state == "legacy":
+            print("偵測到舊版服務，請在原終端機按 Ctrl+C 停止，再重新執行啟動指令。", flush=True)
+        elif state == "outdated":
+            print("偵測到版本變更，請在研究中心按「重新啟動服務」。", flush=True)
+        if not args.no_browser and state != "legacy":
+            open_browser(url)
+        return 0
     url = "http://127.0.0.1:" + str(server.server_port) + "/"
     print(url, flush=True)
     if not args.no_browser:
@@ -311,9 +428,13 @@ def main():
                     process.wait(timeout=4)
                 except subprocess.TimeoutExpired:
                     process.kill()
+        return 0
     finally:
         server.server_close()
+    if server.restart_requested:
+        return RESTART if args.worker else restart_workers(server.root)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

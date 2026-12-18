@@ -37,6 +37,16 @@ def markdown(report):
     return "\n\n".join(out) + "\n"
 
 
+def reader(page):
+    """Upgrade older dashboards in memory, leaving their saved snapshots untouched."""
+    if 'id="qp-reader"' in page or 'id="chart-select"' not in page:
+        return page
+    css = Path(__file__).with_name("reader.css").read_text(encoding="utf-8")
+    script = Path(__file__).with_name("reader.js").read_text(encoding="utf-8")
+    page = page.replace("</head>", '<style id="qp-reader">' + css + "</style></head>", 1)
+    return page.replace("</body>", "<script>" + script + "</script></body>", 1)
+
+
 def dashboard(report):
     asset = report["asset"]
     title = html.escape(asset["name"] + "（" + asset["symbol"] + "）研究報告")
@@ -59,7 +69,7 @@ def dashboard(report):
     encoded = encoded.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     script = Path(__file__).with_name("dashboard.js").read_text(encoding="utf-8")
     nav = " ".join('<a href="#s%d">%d</a>' % (i, i) for i in range(1, 19))
-    return """<!doctype html>
+    page = """<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>""" + title + """</title><style>
 :root{color-scheme:light dark;font-family:system-ui,"Microsoft JhengHei",sans-serif}
@@ -77,6 +87,7 @@ nav a{padding:3px 7px;border:1px solid #8294a344;border-radius:5px}p{line-height
 <p id="chart-note"></p><div id="chart-plot"></div></div><nav aria-label="章節">""" + nav + "</nav>" + \
         "".join(sections) + '<script id="chart-data" type="application/json">' + encoded + \
         "</script><script>" + script + "</script></main></body></html>"
+    return reader(page)
 
 
 def write_report(report, folder):
