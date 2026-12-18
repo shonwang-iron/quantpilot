@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, replies
+from . import brief, replies, review
 
 
 def field(value, limit):
@@ -46,6 +46,7 @@ def choices(report):
         "rating": ("研究評分與依據", [3], 10),
     }
     topics = {
+        "challenge": "提出最有力的反方論證。逐項指出多空假設、反例、資料盲點、可推翻論點的觀測值與查證來源，避免只重述原結論。",
         "basics": ("評估追蹤指數、持股與產業集中度、費用、申贖及追蹤誤差，指出持股揭露缺口。"
                    if fund else "比較最新一季、去年同期與近 3～5 年營收、利潤率、EPS、現金流及負債。"),
         "industry": ("評估主要成分股所屬產業的景氣循環及政策風險。" if fund else
@@ -141,8 +142,9 @@ def prepare(report, data):
             "presets": presets, "coverage": checks, "output": output}
 
 
-def history(folder):
+def history(folder, report=None):
     entries = []
+    reference = review.references(report) if report else None
     for path in sorted(folder.glob("manual-*.json"), reverse=True)[:20]:
         if path.is_symlink() or not path.is_file():
             continue
@@ -156,8 +158,8 @@ def history(folder):
                 entries.append({**{k: entry[k] for k in fields},
                                 "rendered": replies.render(entry["answer"], kind, entry["key"],
                                                           entry.get("currency", "")),
-                                "format": kind})
-        except (OSError, ValueError, TypeError, KeyError):
+                                "format": kind, "review": review.audit(entry, report, reference) if report else None})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
             continue  # A damaged attachment must not block the original report.
     return entries
 
@@ -185,7 +187,7 @@ def exchange(folder, data, save=False):
         now = datetime.now(timezone.utc)
         record = {"key": data["key"], "stamp": data["stamp"], "saved": now.isoformat(),
                   "currency": asset["currency"], "format": kind, "structured": structured,
-                  "mode": result["mode"], "output": result["output"],
+                  "mode": result["mode"], "output": result["output"], "digest": result["digest"],
                   "source": field(data.get("source", ""), 100), "verified": False,
                   "prompt": result["prompt"], "answer": answer, "groups": result["selected"],
                   "topics": result["directions"], "question": result["question"]}
@@ -193,7 +195,7 @@ def exchange(folder, data, save=False):
             pending = Path(tmp.name)
             json.dump(record, tmp, ensure_ascii=False, indent=2)
         pending.replace(folder / ("manual-" + now.strftime("%Y%m%dT%H%M%S%fZ-") + pending.stem + ".json"))
-    result["history"] = history(folder)
+    result["history"] = history(folder, report)
     return result
 
 

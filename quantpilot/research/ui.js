@@ -186,6 +186,7 @@ function displayManual(result) {
   $("manual-view").href = target.url + "#manual";
   $("manual-view").hidden = !result.history.length;
   history.replaceChildren();
+  if (result.history.length) history.append(compareReplies(result.history));
   if (result.history.length) history.append(element("h3", "已儲存的回覆（未查證，最近 20 筆）"));
   for (const entry of result.history) {
     const item = element("details"), prompt = element("details");

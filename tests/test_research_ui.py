@@ -72,8 +72,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 2)
-        for path in ("/desk.js", "/ui.js", "/ui.css"):
+        self.assertEqual(page.count("sha256-"), 3)
+        for path in ("/desk.js", "/explore.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 
@@ -162,6 +162,23 @@ class UITests(unittest.TestCase):
         (folder / "dashboard.html").write_text("<main>原報告</main>", encoding="utf-8")
         (folder.parent / "state.json").write_text('{"open_l3":["event"]}', encoding="utf-8")
         return folder, {"key": key, "stamp": stamp}
+
+    def test_industry_editor_only_updates_local_input(self):
+        folder, data = self.manual_fixture()
+        original = (folder / "report.json").read_bytes()
+        route = "/api/industry"
+        self.assertEqual(self.request("POST", route, data)[0], 403)
+        self.assertEqual(self.post(route, {"key": "../test"})[0], 400)
+        status, body = self.post(route, data)
+        self.assertEqual(status, 200)
+        draft = json.loads(body)
+        edited = dict(data, version=draft["version"],
+                      content=json.dumps({"key": data["key"], "sector": "測試"}))
+        self.assertEqual(self.post(route, edited)[0], 200)
+        self.assertEqual(self.post(route, edited)[0], 400)
+        self.assertEqual((folder / "report.json").read_bytes(), original)
+        saved = json.loads((folder.parent / "industry.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["sector"], "測試")
 
     def test_manual_preview_filters_and_etf(self):
         _, data = self.manual_fixture(fund=True)

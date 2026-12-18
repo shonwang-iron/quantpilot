@@ -13,10 +13,10 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 PORT = 8765
 FILES = {"ui.html": "text/html", "ui.js": "text/javascript",
-         "desk.js": "text/javascript", "ui.css": "text/css"}
+         "desk.js": "text/javascript", "explore.js": "text/javascript", "ui.css": "text/css"}
 
 
 def git_revision():
@@ -57,7 +57,7 @@ class Bundle:
         page = page.replace("__CSRF_TOKEN__", token)
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
-        for name in ("desk", "ui"):
+        for name in ("desk", "explore", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         self.files["ui.html"] = page.encode()

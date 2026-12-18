@@ -82,7 +82,9 @@ class BriefTests(unittest.TestCase):
                 self.assertEqual(set(result["selected"]), set(preset["groups"]))
                 self.assertEqual(set(result["directions"]), set(preset["topics"]))
                 self.assertIn("請優先搜尋", result["prompt"])
-        self.assertEqual(len(available), 9)
+        self.assertEqual(len(available), 10)
+        self.assertIn("challenge", available)
+        self.assertIn("反方論證", manual.prepare(self.report, dict(self.data, mode="challenge"))["prompt"])
         self.assertIn("成分股（缺少）", default["prompt"])
         self.assertNotIn("DCF", default["prompt"])
         with self.assertRaises(ValueError):

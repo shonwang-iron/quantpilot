@@ -1,5 +1,5 @@
 "use strict";
-// The two deferred scripts share one page and the UI's request/element helpers.
+// The deferred scripts share one page and the UI's request/element helpers.
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0, range = 63;
 const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析"};
@@ -256,7 +256,7 @@ async function drawOverview() {
     const detail=link(item,"查看全部事件 →");detail.href+="#s4";detail.className="quiet";events.append(detail);
     grid.append(chart,side,modelPanel(item,data),riskPanel(data),forecast,moodPanel(data));
     const info=element("p",item.key+" · "+data.type+"　研究快照 "+formatStamp(item.stamp)+"　來源警告 "+data.limitations+" 項，詳見報告第 18 節","muted");
-    root.replaceChildren(info,metrics,sourceHealth(item,data),grid,validationPanel(data));
+    root.replaceChildren(info,metrics,sourceHealth(item,data),explorer(item,data),grid,validationPanel(data));
     setControls();
   }catch(error){if(id===overviewVersion)root.replaceChildren(element("p",error.message,"error"));}
 }
@@ -299,9 +299,9 @@ function sensitivities(data){
       const pv=a*([1,2,3,4,5].reduce((v,i)=>v+ratio**i,0)+ratio**5*(100+t)/(r-t));
       kv(result,"五年現金流及終值折現",data.currency+" "+num(pv));
     }else kv(result,"現金流折現",r<=t?"折現率須高於終值成長率":"待輸入正現金流與有效成長率");
-    if(target>0) result.append(modelTable(["EPS 年成長","PE −10%","目標 PE","PE ＋10%"],
+    if(target>0) result.append(heatmap(modelTable(["EPS 年成長","PE −10%","目標 PE","PE ＋10%"],
         [-5,0,5].map(x=>[num(value(growth)+x)+"%",...[.9,1,1.1].map(y=>
-          target>0&&value(growth)+x>-100?num(value(eps)*(1+(value(growth)+x)/100)*value(pe)*y):"—")])));
+          target>0&&value(growth)+x>-100?num(value(eps)*(1+(value(growth)+x)/100)*value(pe)*y):"—")])),target,data.currency));
   }
   wrap.append(element("p",(d?.basis||"缺少可用的每股現金流，可自行輸入")+"。只在此頁試算，不寫入研究或評分。","muted"),
     fields,result,button("還原假設",()=>{for(const input of controls)input.value=input.defaultValue;update();}));
@@ -328,7 +328,11 @@ function overlapPanel(item,data) {
       const partial=!a.complete||!b.complete||a.holdings_date!==b.holdings_date;
       kv(output,partial?"已揭露部位交集（部分或異日）":"同日持股重疊率",num(entries.reduce((s,x)=>s+x[1],0))+"%");
       output.append(element("small",a.holdings_date+" 與 "+b.holdings_date+" · 逐檔取較小權重相加，不補足缺漏部位。"));
-      if(entries.length)output.append(modelTable(["共同代號","重疊權重"],entries.slice(0,10).map(([k,v])=>[k,num(v)+"%"])));
+      if(entries.length){
+        output.append(element("small","來源 · "+[data.holdingsSource,other.holdingsSource].map(x=>x||"持股快照").join("／")));
+        holdingMap(output,entries,"共同持股權重（%）");
+        output.append(modelTable(["共同代號","重疊權重"],entries.slice(0,10).map(([k,v])=>[k,num(v)+"%"])));
+      }
     }catch(e){output.textContent=e.message;}
   };
   node.append(element("h3","ETF 持股重疊"),picker,output);
