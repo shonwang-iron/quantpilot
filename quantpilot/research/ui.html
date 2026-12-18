@@ -5,20 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="quantpilot-token" content="__CSRF_TOKEN__">
   <title>QuantPilot 研究中心</title>
-  <link rel="stylesheet" href="/ui.css">
-  <script src="/desk.js" defer></script>
-  <script src="/ui.js" defer></script>
+  <link rel="stylesheet" href="/ui.css?v=__QP_BUILD__">
 </head>
 <body>
   <header><div class="wrap bar">
     <a href="#overview" class="brand"><svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true"><path fill="#50e1c9" d="M1 27V16l7-5v16zm10 0V10l7-5v22zm10-26h7v26h-7z"/><path fill="#11243a" d="M0 21l13-9 5 3 12-9v4l-12 9-5-3-13 9z"/></svg>QuantPilot</a>
+    <small id="version" title="啟動時的版本與 Git 提交。星號代表研究模組有未提交的修改。">v__QP_VERSION__ · Git __QP_COMMIT__</small>
     <nav id="nav" aria-label="主導覽">
       <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
       <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a>
     </nav>
-    <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
+    <div class="row service-actions">
+      <button id="restart" disabled>重新啟動服務</button>
+      <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
+    </div>
   </div></header>
-  <main class="wrap">
+  <div class="wrap">
+    <noscript>請啟用 JavaScript 後重新載入研究中心。</noscript>
+    <div id="service-notice" role="status" class="card row">
+      <span id="service-message">正在檢查服務版本…</span>
+      <button id="reload" class="secondary" hidden>重新載入頁面</button>
+    </div>
+  </div>
+  <main class="wrap" hidden>
     <div class="row heading title"><h1 id="title">研究總覽</h1>
       <div class="row"><button id="refresh" class="secondary">重新整理</button><button id="new-study">＋ 新增研究</button></div>
     </div>
@@ -126,5 +135,105 @@
       <div id="pending"></div>
     </section>
   </main>
+  <script>
+  // Keep recovery independent of the two application scripts.
+  const qpService = (() => {
+    const byId = id => document.getElementById(id);
+    const main = document.querySelector("main");
+    const restart = byId("restart"), reload = byId("reload");
+    const expected = {app:"__QP_APP__", version:"__QP_VERSION__", build:"__QP_BUILD__", instance:"__QP_INSTANCE__"};
+    let restarting = false, stale = false, ready = false;
+    function notice(text, retry = false) {
+      byId("service-message").textContent = text;
+      byId("service-notice").hidden = !text;
+      reload.hidden = !retry;
+    }
+    reload.onclick = () => location.reload();
+    async function version() {
+      const response = await fetch("/api/version", {cache:"no-store", signal:AbortSignal.timeout(3000)});
+      if (!response.ok) throw new Error();
+      return response.json();
+    }
+    function check(info, locked = false) {
+      if (restarting || stale) return false;
+      if (!info || !Object.keys(expected).every(key => info[key] === expected[key])) {
+        stale = true;
+        restart.disabled = true;
+        main.inert = true;
+        notice("頁面與服務版本不一致，或服務已重新啟動。請重新載入頁面。", true);
+        return false;
+      }
+      restart.disabled = locked;
+      restart.title = locked ? "請等研究或操作完成" : "重新載入程式並保留已儲存的研究";
+      if (info.changed) notice("偵測到程式檔案已更新。請在研究完成後按「重新啟動服務」套用新版。");
+      else if (ready) notice("");
+      return true;
+    }
+    restart.onclick = async () => {
+      if (restarting || stale || (ready && !canLeave())) return;
+      restarting = true;
+      restart.disabled = main.inert = true;
+      notice("正在重新啟動服務，完成後會自動載入…");
+      try {
+        const response = await fetch("/api/restart", {
+          method:"POST", signal:AbortSignal.timeout(5000), body:"{}",
+          headers:{"Content-Type":"application/json", "X-Quantpilot-Token":document.querySelector('meta[name="quantpilot-token"]').content}
+        });
+        if (!response.ok) {
+          const result = await response.json();
+          restarting = main.inert = restart.disabled = false;
+          notice(result.error || "無法重新啟動服務，請重新載入頁面。", true);
+          return;
+        }
+      } catch {
+        // The old server can disconnect before the response reaches this tab.
+      }
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        try {
+          const info = await version();
+          if (info.app === expected.app && info.instance && info.instance !== expected.instance) {
+            location.reload();
+            return;
+          }
+        } catch { /* Wait for the new listener. */ }
+      }
+      notice("服務尚未恢復。請檢查終端機，必要時執行 python -m quantpilot.research.ui。", true);
+    };
+    function load(name, integrity) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/" + name + "?v=" + expected.build;
+        script.integrity = integrity;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    async function start() {
+      let file;
+      try {
+        if (!check(await version())) return;
+        file = "desk.js";
+        await load(file, "__SRI_DESK__");
+        if (typeof initDesk !== "function" || !(selected instanceof Set)) throw new Error();
+        file = "ui.js";
+        await load(file, "__SRI_UI__");
+        if (!ready) throw new Error();
+      } catch {
+        if (!file) {
+          byId("version").textContent = "無法驗證版本";
+          notice("無法驗證服務版本。請確認 8765 的服務已啟動。若為舊版，請在原終端機按 Ctrl+C，再執行 python -m quantpilot.research.ui。", true);
+        } else {
+          notice("無法載入或執行 " + file + "。請重新載入頁面，若仍失敗請重新啟動服務。", true);
+        }
+      }
+    }
+    return {start, check, get paused() { return restarting || stale; },
+      loaded() { ready = true; main.hidden = false; notice(""); }};
+  })();
+  qpService.start();
+  </script>
 </body>
 </html>

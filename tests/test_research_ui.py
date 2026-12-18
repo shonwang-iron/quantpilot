@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from quantpilot.research import providers, ui
+from quantpilot.research import providers, ui, ui_bundle
 
 
 class UITests(unittest.TestCase):
@@ -63,6 +63,69 @@ class UITests(unittest.TestCase):
         with patch.object(self.server.jobs, "start") as start:
             self.assertEqual(self.post("/api/run", {"query": "0050", "ai": False})[0], 200)
             start.assert_called_once_with("0050", False)
+
+    def test_matching_page_status_and_versioned_assets(self):
+        info = json.loads(self.request("GET", "/api/version")[1])
+        page = self.request("GET", "/")[1]
+        self.assertEqual(info, json.loads(self.request("GET", "/api/status")[1])["service"])
+        self.assertNotIn(self.server.token, str(info))
+        for field in ("app", "build", "version", "instance", "commit"):
+            self.assertIn(info[field], page)
+        self.assertNotIn("__SRI_", page)
+        self.assertEqual(page.count("sha256-"), 2)
+        for path in ("/desk.js", "/ui.js", "/ui.css"):
+            self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
+            self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
+
+    def test_changed_files_keep_original_bundle_until_restart(self):
+        original = self.request("GET", "/desk.js")
+        with patch.object(ui_bundle, "signature", return_value=[]):
+            self.assertTrue(json.loads(self.request("GET", "/api/version")[1])["changed"])
+            self.assertEqual(ui.existing_service(self.server.server_port), "outdated")
+            self.assertEqual(original, self.request("GET", "/desk.js"))
+
+    def test_duplicate_uses_existing_ui_without_opening_a_second_listener(self):
+        port = self.server.server_port
+        self.assertEqual(ui.existing_service(port), "current")
+        with patch.object(ui, "PORT", port), patch.object(ui.sys, "argv", ["ui", "--no-browser"]), \
+                patch("builtins.print") as output, patch.object(ui, "open_browser") as browser:
+            self.assertEqual(ui.main(), 0)
+            self.assertIn("已在執行", str(output.call_args_list))
+            self.assertIn(f"http://127.0.0.1:{port}/", str(output.call_args_list))
+            browser.assert_not_called()
+
+    def test_legacy_and_unrelated_port(self):
+        with patch.object(ui_bundle, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [b"", b'<meta name="quantpilot-token">QuantPilot', b"", b"other"]
+            self.assertEqual(ui.existing_service(8765), "legacy")
+            self.assertIsNone(ui.existing_service(8765))
+        with patch.object(ui, "Server", side_effect=OSError()), patch.object(ui, "existing_service", return_value=None), \
+                patch.object(ui.sys, "argv", ["ui"]), patch.object(ui.sys, "stderr", io.StringIO()), \
+                patch.object(ui, "open_browser") as browser, self.assertRaises(SystemExit) as error:
+            ui.main()
+        self.assertEqual(error.exception.code, 1)
+        browser.assert_not_called()
+
+    def test_restart_requires_token_idle_and_blocks_followup_changes(self):
+        path = "/api/restart"
+        self.assertEqual(self.request("POST", path, {}, {"Content-Type":"application/json"})[0], 403)
+        with patch.object(self.server.jobs, "status", return_value={"phase":"running"}):
+            self.assertEqual(self.post(path, {})[0], 409)
+        self.assertFalse(self.server.restart_requested)
+        with patch.object(self.server, "shutdown") as shutdown:
+            self.assertEqual(self.post(path, {})[0], 202)
+            self.assertEqual(self.post(path, {})[0], 409)
+            self.assertEqual(self.post("/api/run", {"query":"2330"})[0], 409)
+            shutdown.assert_called_once()
+
+    def test_restarts_use_same_directory_without_nested_supervisors(self):
+        with patch.object(ui.subprocess, "call", side_effect=[ui.RESTART, 0]) as worker:
+            self.assertEqual(ui.restart_workers(self.root), 0)
+            self.assertEqual(worker.call_count, 2)
+            for call in worker.call_args_list:
+                self.assertEqual(call.args[0][-4:], ["--output", str(self.root), "--no-browser", "--worker"])
 
     def test_reports_and_approval(self):
         key, stamp = "US-TEST", "20261217T141342101086Z"

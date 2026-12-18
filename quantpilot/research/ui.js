@@ -41,10 +41,11 @@ async function action(path, data) {
   finally { busy = false; setControls(); }
 }
 async function updateStatus() {
-  if (polling) return;
+  if (polling || qpService.paused) return;
   polling = true;
   try {
     const status = await request("/api/status");
+    if (!qpService.check(status.service, busy || manualBusy || status.phase === "running")) return;
     const previous = phase;
     phase = status.phase;
     $("phase").textContent = labels[phase] || phase;
@@ -333,5 +334,6 @@ $("update").addEventListener("click", () => action("/api/run", {query:"更新研
 $("cancel").addEventListener("click", () => action("/api/cancel", {}));
 $("refresh").addEventListener("click", () => loadReports().catch(error => showError(error.message)));
 initDesk();
+qpService.loaded();
 updateStatus().then(loadReports).catch(error => showError(error.message));
 setInterval(() => updateStatus().catch(error => showError("連線中斷：" + error.message)), 1500);

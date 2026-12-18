@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -14,15 +15,16 @@ import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import manual, render, workspace
 from .cli import approve
+from .ui_bundle import Bundle, FILES, PORT, existing_service
 
 
 KEY = re.compile(r"(?:TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}\Z")
 STAMP = re.compile(r"\d{8}T\d{12}Z\Z")
-ASSETS = Path(__file__).resolve().parent
+RESTART = 75
 
 
 def safe_path(root, key, stamp=None):
@@ -209,6 +211,12 @@ def reports(root):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, root):
         super().__init__(address, Handler)
@@ -216,6 +224,12 @@ class Server(ThreadingHTTPServer):
         self.jobs = Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
         self.operation_lock = threading.Lock()
+        self.restart_requested = False
+        try:
+            self.bundle = Bundle(self.token)
+        except Exception:
+            self.server_close()
+            raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -254,18 +268,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/favicon.ico":
                 return self.send(204, b"", "image/x-icon")
             if path == "/api/status":
-                return self.json(200, self.server.jobs.status())
+                return self.json(200, dict(self.server.jobs.status(), service=self.server.bundle.status()))
+            if path == "/api/version":
+                return self.json(200, self.server.bundle.status())
             if path == "/api/reports":
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
                 return self.json(200, workspace.watchlist(self.server.root))
-            if path == "/desk.js":
-                return self.send(200, (ASSETS / "desk.js").read_bytes(), "text/javascript; charset=utf-8")
-            if path in ("/", "/ui.js", "/ui.css"):
-                filename, mime = {"/": ("ui.html", "text/html"), "/ui.js": ("ui.js", "text/javascript"),
-                                  "/ui.css": ("ui.css", "text/css")}[path]
-                body = (ASSETS / filename).read_text(encoding="utf-8").replace("__CSRF_TOKEN__", self.server.token)
-                return self.send(200, body.encode("utf-8"), mime + "; charset=utf-8")
+            if path in ("/", "/ui.js", "/desk.js", "/ui.css"):
+                bundle = self.server.bundle
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if "v" in query and query["v"] != [bundle.info["build"]]:
+                    return self.json(409, {"error": "介面版本已變更，請重新載入"})
+                name = "ui.html" if path == "/" else path[1:]
+                return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
             if len(parts) == 5 and parts[1:3] == ["api", "snapshot"]:
                 folder = safe_path(self.server.root, parts[3], parts[4])
@@ -306,6 +322,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
             with self.server.operation_lock:
+                if self.server.restart_requested:
+                    return self.json(409, {"error": "服務正在重新啟動"})
+                if path == "/api/restart":
+                    if self.server.jobs.status()["phase"] == "running":
+                        return self.json(409, {"error": "請等研究完成後再重新啟動服務"})
+                    self.server.restart_requested = True
+                    self.json(202, {"ok": True})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
                 if path in ("/api/manual/preview", "/api/manual/save"):
                     key, stamp = data.get("key"), data.get("stamp")
                     if not isinstance(key, str) or not isinstance(stamp, str):
@@ -349,16 +374,43 @@ def open_browser(url):
         print("無法自動開啟瀏覽器，請手動開啟 " + url, flush=True)
 
 
+def restart_workers(root):
+    # Keep the original PowerShell session in the foreground. Each subsequent
+    # restart replaces the worker, without adding another supervisor.
+    command = [sys.executable, "-B", "-m", "quantpilot.research.ui",
+               "--output", str(root), "--no-browser", "--worker"]
+    try:
+        while True:
+            code = subprocess.call(command)
+            if code != RESTART:
+                return code
+    except KeyboardInterrupt:
+        return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="本機投資研究操作介面")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, choices=[PORT], default=PORT, help="固定使用 8765")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, default=Path("research_output"))
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     try:
         server = Server(("127.0.0.1", args.port), args.output)
-    except (OSError, OverflowError) as exc:
-        parser.exit(1, "無法啟動介面，請檢查連接埠或使用 --port 8766。" + str(exc) + "\n")
+    except OSError as exc:
+        state = existing_service(args.port)
+        if not state:
+            parser.exit(1, f"無法啟動 QuantPilot。請檢查 8765 是否被其他程式占用或介面檔案是否完整。{exc}\n")
+        url = f"http://127.0.0.1:{args.port}/"
+        print(url, flush=True)
+        print("QuantPilot 已在執行，沿用原有服務與資料夾，不會重複啟動。", flush=True)
+        if state == "legacy":
+            print("偵測到舊版服務，請在原終端機按 Ctrl+C 停止，再重新執行啟動指令。", flush=True)
+        elif state == "outdated":
+            print("偵測到版本變更，請在研究中心按「重新啟動服務」。", flush=True)
+        if not args.no_browser and state != "legacy":
+            open_browser(url)
+        return 0
     url = "http://127.0.0.1:" + str(server.server_port) + "/"
     print(url, flush=True)
     if not args.no_browser:
@@ -376,9 +428,13 @@ def main():
                     process.wait(timeout=4)
                 except subprocess.TimeoutExpired:
                     process.kill()
+        return 0
     finally:
         server.server_close()
+    if server.restart_requested:
+        return RESTART if args.worker else restart_workers(server.root)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
