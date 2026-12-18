@@ -300,6 +300,24 @@ class UITests(unittest.TestCase):
         self.assertEqual(rows[0]["latest"]["price"], 99)
         self.assertEqual(self.request("GET", "/desk.js")[0], 200)
 
+    def test_retry_source_scoped_to_valid_snapshot_and_token(self):
+        folder, item = self.manual_fixture()
+        data = dict(item, source="reddit")
+        path = "/api/retry-source"
+        self.assertEqual(self.request("POST", path, data, {"Content-Type": "application/json"})[0], 403)
+        self.assertEqual(self.post(path, data)[0], 400)
+        snapshot = folder / "report.json"
+        report = json.loads(snapshot.read_text(encoding="utf-8"))
+        report["research"]["data"] = {"events": []}
+        snapshot.write_text(json.dumps(report), encoding="utf-8")
+        with patch.object(self.server.jobs, "_start") as start:
+            for changes in ({"stamp": ".."}, {"source": "https://example.org"}, {"key": "TW-0050"},
+                            {"source": "flow"}, {"source": None}):
+                self.assertEqual(self.post(path, dict(data, **changes))[0], 400)
+            start.assert_not_called()
+            self.assertEqual(self.post(path, data)[0], 200)
+            start.assert_called_once_with([item["key"]], False, ("reddit", item["stamp"]))
+
     def test_batch_continues_after_failure(self):
         jobs = self.server.jobs
         def process(args, **kwargs):

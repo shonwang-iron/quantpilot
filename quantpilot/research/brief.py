@@ -67,10 +67,10 @@ def extras(blocks, facts):
 def event_text(rows):
     chosen = rows[:8]
     lines = [f"近 90 日共 {len(rows)} 則，依 L3、L2、官方、可信度及影響選錄 {len(chosen)} 則。",
-             "發布日 | 事件日 | 等級 | 類型 | 來源 | 可信度 | 標題 | 連結"]
+             "發布日 | 事件日 | 等級 | 類型 | 來源 | 來源分級 | 可信度 | 標題 | 連結"]
     for e in chosen:
         lines.append(" | ".join(str(e.get(key) or "未知") for key in
-            ("published", "event_date", "level", "kind", "source", "confidence", "title", "url")))
+            ("published", "event_date", "level", "kind", "source", "tier", "confidence", "title", "url")))
     for level in ("L3", "L2"):
         omitted = sum(e.get("level") == level for e in rows[8:])
         if omitted:
@@ -85,7 +85,8 @@ def mood_text(windows):
         value = fmt(w["index"]) if count >= 5 else "—"
         label = w["label"] if count >= 5 else "未評估"
         counts = "／".join(str(w["counts"][k]) for k in ("正向", "中性", "負向"))
-        lines.append(f"{period} 日 | {count} | {value} | {label} | {reliability(count)} | {counts}")
+        trust = w.get("reliability") or reliability(count)
+        lines.append(f"{period} 日 | {count} | {value} | {label} | {trust} | {counts}")
     return "\n".join(lines)
 
 
@@ -100,7 +101,9 @@ def coverage(report, facts, events, windows):
 
     prices = data.get("prices", [])
     check("market", "歷史股價", bool(prices), f"{len(prices)} 筆")
-    check("technical", "技術指標", len(prices) >= 240, "240 日均線需要足夠歷史行情", bool(prices))
+    blocks = report.get("quality", {}).get("blocks", [])
+    check("technical", "技術指標", len(prices) >= 240 and not blocks,
+          "；".join(blocks) or "240 日均線需要足夠歷史行情", bool(prices))
     if report["asset"]["type"] == "ETF":
         fund = data.get("fund", {})
         weight = fund.get("disclosed_weight")
@@ -127,7 +130,8 @@ def coverage(report, facts, events, windows):
           str(sum(e.get("level") in ("L2", "L3") for e in events)) + " 則")
     for period, w in windows.items():
         n = w["count"]
-        check("mood", period + " 日情緒", n >= 20, f"{n} 筆，{reliability(n)}", n > 0)
+        trust = w.get("reliability") or reliability(n)
+        check("mood", period + " 日情緒", n >= 20 and "低可信度" not in trust, f"{n} 筆，{trust}", n > 0)
     check("macro", "總體經濟", bool(data.get("macro")))
     for i, name in enumerate(("產業趨勢", "供應鏈", "競爭對手"), 6):
         check("industry", name, any(b.get("kind") != "資料限制" for b in report["sections"][i]["blocks"]))

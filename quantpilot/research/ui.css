@@ -12,6 +12,14 @@
 nav{gap:25px;flex:1}nav a{color:#c3d2e0;text-decoration:none;white-space:nowrap;line-height:67px;border-bottom:3px solid transparent;font-weight:600}
 nav a[aria-current=page],nav a:hover{color:#78efdc;border-color:#45d7c1}
 #theme{background:#253e56;color:white;font-size:21px;padding:3px 11px}
+.health summary{cursor:pointer;color:var(--accent);font-weight:600;padding-top:10px}
+.health p,.health small{margin:5px 0;overflow-wrap:anywhere}
+.health-source{display:grid;grid-template-columns:1.15fr .85fr 1fr 1.35fr auto;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.health-source button{font-size:.85rem;padding:6px 11px}.quality-note{grid-column:1/-1;color:var(--muted)}
+.quality-state{color:var(--accent)}.quality-warn{color:var(--warn)}.quality-block{color:var(--red);font-weight:600}
+.mood-bar{display:flex;margin-top:14px;height:9px;border-radius:6px;overflow:hidden}
+.mood-bar span:nth-child(1){background:#139b88}.mood-bar span:nth-child(2){background:#94a8ba}.mood-bar span:nth-child(3){background:#da745d}
+@media(max-width:750px){.health-source{grid-template-columns:1fr auto;gap:4px 9px}.health-source button{justify-self:start}.health-source span{font-size:.9rem}}
 .row,.report-actions,.entry{flex-wrap:wrap}.heading,.pair,.entry{justify-content:space-between}
 main{padding-bottom:60px!important}.title{margin:26px 0 20px}h1{font-size:1.75rem;letter-spacing:-.04em}h2{font-size:1.12rem;margin-bottom:13px}h3{font-size:1rem;margin-top:18px}.heading h2{margin:0}
 .card,.metrics{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px #0d254305;margin:15px 0;padding:21px;min-width:0}

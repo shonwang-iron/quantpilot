@@ -3,22 +3,15 @@
 import math
 import re
 import calendar
-from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date
 from statistics import mean, pstdev
-from urllib.parse import urlsplit
 
 from .ai import SCORE_KEYS
-from .sampling import reliability
+from .intelligence import prepare_events, sentiment, sentiment_score
 
 WEIGHTS = dict(zip(SCORE_KEYS, (20, 20, 15, 15, 15, 5, 5, 5)))
 LABELS = dict(zip(SCORE_KEYS, ("公司基本面", "產業成長性", "財務健康程度", "競爭優勢",
                               "股價估值合理性", "市場情緒", "技術面", "總體經濟環境")))
-POS = ("獲利成長", "營收成長", "創新高", "上漲", "利多", "突破", "強勁", "增長",
-       "growth", "surge", "beat", "upgrade", "record profit")
-NEG = ("虧損", "營收衰退", "下跌", "利空", "裁員", "衰退", "暴跌", "違約",
-       "loss", "decline", "downgrade", "miss", "layoff", "crisis")
-NEUTRAL = ("公告", "公布", "法說會", "股東會", "報告", "meeting", "filing", "report")
 
 
 def quantile(values, p):
@@ -108,90 +101,6 @@ def technical(prices, benchmark=None):
                        for i, r in enumerate(prices)]}
 
 
-def sentiment_score(title):
-    lowered = title.casefold()
-    p = sum(word in lowered for word in POS)
-    n = sum(word in lowered for word in NEG)
-    return (p - n) / (p + n) if p + n else 0 if any(w in lowered for w in NEUTRAL) else None
-
-
-def prepare_events(raw, ai_events=()):
-    result, seen_titles, seen_urls = [], set(), set()
-    # Prefer researched classifications where the same item is present twice.
-    for original in [*ai_events, *raw]:
-        row = dict(original)
-        title = row.get("title", "").strip()
-        key = re.sub(r"[\W_]+", "", title.casefold())
-        url = row.get("url", "")
-        if not key or key in seen_titles or url and url in seen_urls:
-            continue
-        if re.search(r"賭博|代操保證|保證獲利|加[LINEline]{4}|guaranteed profit|crypto giveaway", title, re.I):
-            continue
-        if row.get("kind") == "官方重大公告" and row.get("official") and not row.get("sentiment"):
-            row["score"] = None
-        else:
-            s = sentiment_score(title)
-            label = row.get("sentiment")
-            if label in ("正向", "中性", "負向"):
-                s = {"正向": 1, "中性": 0, "負向": -1}[label]
-            row["score"] = s
-            row["sentiment"] = ("未評估" if s is None else "正向" if s > 0 else
-                                "負向" if s < 0 else "中性")
-        if not row.get("impact"):
-            row["impact"] = {"官方重大公告": 3, "財務及營運消息": 3, "政策與總體經濟": 3,
-                             "產業趨勢": 2, "法人及分析師觀點": 2,
-                             "尚未證實的市場傳聞": 1, "投資社群討論": 1}.get(row.get("kind"), 1)
-            row["impact_method"] = "類型初估"
-        if row.get("level") not in ("L1", "L2", "L3"):
-            row["level"] = "L2" if row["impact"] >= 3 else "L1"
-        row.setdefault("horizon", "待評估")
-        row.setdefault("priced_in", "未知")
-        result.append(row)
-        seen_titles.add(key)
-        if url:
-            seen_urls.add(url)
-    return sorted(result, key=lambda r: r.get("published") or "", reverse=True)
-
-
-def sentiment(events, today=None):
-    today = today or date.today()
-    windows = {}
-    daily = defaultdict(list)
-    for row in events:
-        try:
-            day = date.fromisoformat((row.get("published") or "")[:10])
-        except ValueError:
-            continue
-        if row.get("score") is not None and today - timedelta(days=89) <= day <= today:
-            daily[day.isoformat()].append(row["score"])
-    for days in (7, 30, 90):
-        samples = [s for day, values in daily.items()
-                   if date.fromisoformat(day) >= today - timedelta(days=days - 1) for s in values]
-        idx = 100 * mean(samples) if len(samples) >= 5 else None
-        label = ("未評估" if idx is None else "高度樂觀" if idx >= 60 else
-                 "偏向樂觀" if idx >= 20 else "高度悲觀" if idx <= -60 else
-                 "偏向悲觀" if idx <= -20 else "中性")
-        counts = Counter("正向" if s > 0 else "負向" if s < 0 else "中性" for s in samples)
-        windows[str(days)] = {"count": len(samples), "index": idx, "label": label,
-                             "reliability": reliability(len(samples)),
-                             "counts": {k: counts[k] for k in ("正向", "中性", "負向")}}
-    heat = {}
-    topics = Counter()
-    for days in (7, 30, 90):
-        selected = [e for e in events if e.get("published") and
-                    today - timedelta(days=days-1) <= date.fromisoformat(e["published"][:10]) <= today]
-        heat[str(days)] = {"count": len(selected),
-                           "official": sum(bool(e.get("official")) for e in selected),
-                           "unconfirmed": sum(e.get("kind") in ("投資社群討論", "尚未證實的市場傳聞")
-                                              for e in selected)}
-        if days == 30:
-            topics.update(e.get("kind", "一般新聞") for e in selected)
-    return {"windows": windows, "heat": heat, "topics": dict(topics.most_common()),
-            "daily": [{"date": d, "index": 100 * mean(v) if len(v) >= 5 else None, "count": len(v)}
-                                           for d, v in sorted(daily.items())],
-            "method": "去重後標題詞典或 AI 分類等權平均，分數乘以 100；無法分類者排除。"
-                      "每期不足 5 筆不評價，5～19 筆低可信度，20～49 筆中等，50 筆以上仍需核對來源分布。"
-                      "可信度僅依筆數分級。影響程度未經 AI 評估時依新聞類型初估。樣本為搜尋結果，非市場全體。"}
 
 
 def latest_facts(facts):

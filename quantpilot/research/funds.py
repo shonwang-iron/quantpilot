@@ -67,8 +67,10 @@ def yuanta_flow(client):
     parser.feed(client.get(url).decode("utf-8", errors="replace"))
     parts = parser.parts
     def following(label):
-        i = parts.index(label)
-        return parts[i+1] if i+1 < len(parts) else ""
+        for i, part in enumerate(parts):
+            if part.rstrip("：: ").casefold() == label.casefold() and i+1 < len(parts):
+                return parts[i+1]
+        raise ValueError("官方申贖頁缺少欄位 " + label)
     shares = number(following("Total Outstanding Shares"))
     change = number(following("Net Change in Outstanding Shares"))
     nav = number(following("NAV Per Share").replace("NTD", ""))

@@ -175,20 +175,27 @@ def yahoo_prices(asset, client):
     q = result["indicators"]["quote"][0]
     adj = (result["indicators"].get("adjclose") or [{}])[0].get("adjclose") or []
     rows = []
+    intraday = None
+    session = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    now = time.time()
     for i, stamp in enumerate(result.get("timestamp") or []):
         close = number(q["close"][i])
         if close is None or close <= 0:
             continue
         adjusted = number(adj[i]) if i < len(adj) else None
         day = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
+        if session.get("start", 0) <= stamp and now < session.get("end", 0):
+            intraday = {"date": day, "price": close}
+            continue
         rows.append({"date": day, "close": close, "adjusted": adjusted or close,
+                     "unadjusted": adjusted is None,
                      "volume": number(q["volume"][i]),
                      "open": number(q["open"][i]), "high": number(q["high"][i]),
                      "low": number(q["low"][i])})
     if not rows:
         raise ValueError("無價格資料")
     return rows, evidence("歷史日線", url, "Yahoo Finance（非官方）",
-                          rows[-1]["date"], rows[-1]["date"], kind="價格")
+                          rows[-1]["date"], rows[-1]["date"], kind="價格", intraday=intraday)
 
 
 def tw_history(asset, client, months=14):
@@ -495,6 +502,7 @@ def collect(asset, client):
     price = client.attempt("歷史價格", lambda: yahoo_prices(asset, client))
     if price:
         data["prices"], source = price
+        data["intraday"] = source.get("intraday")
         data["sources"].append(source)
     elif asset["market"] == "TW":
         price = client.attempt("交易所歷史價格", lambda: tw_history(asset, client))
