@@ -45,6 +45,8 @@ def attach(root, asset, data, errors):
     cutoff = assess(asset, data)[2]["date"] or date.today().isoformat()
     data.pop("components", None)
     data.pop("inputs", None)
+    if asset["type"] == "指數":
+        return
     path = root/key/"inputs.json"
     if path.exists():
         try:

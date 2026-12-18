@@ -24,6 +24,10 @@ SOURCES = {
 
 
 def available(asset):
+    if asset["type"] == "指數":
+        from .instruments import benchmark
+        other = asset["symbol"] != benchmark(asset)["symbol"]
+        return ["history", "news", "reddit", "macro"] + (["benchmark"] if other else [])
     tw = asset["market"] == "TW"
     etf = asset["type"] == "ETF"
     keys = ["history"]
@@ -101,9 +105,14 @@ def assess(asset, data, errors=(), today=None):
     else:
         price = rows[-1]["close"] if rows else None
         reason = "採最後一筆可用日線收盤價" if rows else "缺少有效收盤價"
-        if asset["market"] == "TW" and rows:
+        if asset["market"] == "TW" and asset["type"] != "指數" and rows:
             warnings.append("無交易所收盤可交叉核對")
     stamp = official or end
+    alignment = data.get("alignment") or {}
+    if any(r.get("adjustment_basis") == "unit_factor" for r in rows):
+        warnings.append("交易所補取開高低收，前後日還原因子均為 1 且未見除息或分割，補取日還原價按因子 1 推算。")
+    if alignment.get("gaps") and alignment.get("status") == "補取失敗" and not blocks:
+        blocks.append("近期日線缺漏，暫停計算")
     if not stamp:
         blocks.append("無有效行情")
     elif (today - date.fromisoformat(stamp)).days > 7:
@@ -132,6 +141,7 @@ def assess(asset, data, errors=(), today=None):
             if item["id"] == "quote":
                 item["status"] = "異常"
     check = dict(date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
+                 alignedDate=rows[-1]["date"] if rows else None, alignment=data.get("alignment"),
                  warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
                  intraday=data.get("intraday"), retry=data.get("retry"))
     return rows, bench, check
@@ -166,7 +176,8 @@ def source_health(asset, data, errors, end, official, bench_errors):
             issues.append("缺少淨值或單位變化")
         if key == "history" and data.get("sources"):
             name = next((s["source"] for s in data["sources"] if s.get("kind") == "價格"
-                         and "日線" in s.get("title", "") and "%5E" not in s.get("url", "").upper()), name)
+                         and "日線" in s.get("title", "") and (s.get("series") == "history" or
+                         "%5E" not in s.get("url", "").upper())), name)
         if key == "history":
             name = "歷史日線 · " + name if name != "歷史日線" else name
         status = ("部分異常" if values else "失敗") if issues else (

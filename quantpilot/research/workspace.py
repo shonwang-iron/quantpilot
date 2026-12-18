@@ -6,7 +6,8 @@ from datetime import date
 from functools import lru_cache
 
 from .analysis import financials, latest_facts, technical
-from . import etf, valuation, forecast, industry
+from . import etf, valuation, forecast, industry, schema, market
+from .instruments import resolve_index
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events, history_rows
@@ -18,6 +19,9 @@ def symbol(value):
     if not isinstance(value, str):
         raise ValueError("代號格式錯誤")
     code = value.strip().upper().removesuffix(".TW").removesuffix(".US")
+    index = resolve_index(code)
+    if index:
+        return index["symbol"]
     if not re.fullmatch(r"(?:[0-9]{4,6}[A-Z]?|[A-Z][A-Z0-9.\-]{0,14})", code) or ".." in code:
         raise ValueError("請輸入台股、美股或 ETF 代號，例如 2330、0050、NVDA")
     return code
@@ -51,6 +55,25 @@ def summary(folder):
     return _summary(path, path.stat().st_mtime_ns)
 
 
+def series(folder, months, basis):
+    path = folder / "report.json"
+    if path.is_symlink() or not (folder / "dashboard.html").is_file():
+        raise ValueError("報告路徑無效")
+    rows, source, index = _history(path, path.stat().st_mtime_ns)
+    return market.price_window(rows, months, basis, source, index)
+
+
+@lru_cache(maxsize=8)
+def _history(path, modified):
+    report = json.loads(path.read_text(encoding="utf-8"))
+    asset = report["asset"]
+    if asset["market"] + "-" + asset["symbol"] != path.parent.parent.name:
+        raise ValueError("報告代號不符")
+    data = report.get("research", {}).get("data", {})
+    prices, _, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
+    return market.history_only(prices, check), market.evidence(data), asset["type"] == "指數"
+
+
 @lru_cache(maxsize=128)
 def _summary(path, modified):
     """Do not keep the original multi-megabyte JSON or any user drafts in memory."""
@@ -76,12 +99,14 @@ def _summary(path, modified):
     tech = {}
     sections = report.get("sections", [])
     if len(sections) >= 10:
-        for block in sections[9]["blocks"]:
+        for block in schema.section(report, "technical")["blocks"]:
             if block.get("headers") == ["指標", "數值"]:
                 tech = dict(block["rows"])
                 break
     metrics = {}
-    for name, r in latest_facts(data.get("facts", [])).items():
+    facts = [r for r in data.get("facts", []) if (r.get("filed") or "") <= report["date"]
+             and (r.get("period") or "") <= report["date"]]
+    for name, r in latest_facts(facts).items():
         if name in METRICS:
             metrics[METRICS[name] + " · " + basis(r)] = [r["value"], r["unit"], r["period"]]
     fund = data.get("fund", {})
@@ -97,17 +122,24 @@ def _summary(path, modified):
     valid = [] if check["blocks"] else prices
     model = report.get("model")
     if model is None:
-        if asset["type"] == "ETF":
+        if asset["type"] == "指數":
+            model = schema.index_model()
+        elif asset["type"] == "ETF":
             model = etf.analyse(asset, data, valid, technical(valid), check["date"] or report["date"])
         else:
-            model = valuation.stock(asset, data, financials(data.get("facts", [])), check, [])
+            model = valuation.stock(asset, data, financials(facts), check, [])
     for m in model["metrics"]:
         metrics[m["name"]] = [m["value"], m["unit"], m["period"]]
     for key, v in model.get("multiples", {}).items():
         if v.get("percentile") is not None:
             metrics[key.upper()+" 歷史百分位"] = [v["percentile"], "%", check["date"]]
     selected = [] if check["blocks"] else report.get("scenarios", [])
-    facts = [r for r in data.get("facts", []) if (r.get("filed") or "") <= report["date"]]
+    visible = market.history_only(prices, check)
+    claims = [b.get("text", "") for b in schema.section(report, "summary")["blocks"]
+              if "AI 引用" in b.get("kind", "")] if sections else []
+    overview = market.overview(asset, data, visible, check, model, report["date"])
+    overview["trend"] = technical(valid).get("state")
+    overview["ai"] = claims[:2]
     growth = [{"metric": r["metric"], "basis": r["basis"], "period": r["period"], "value": r["value"],
                "unit": r["unit"], "yoy": r["yoy"], "source": r.get("evidence", {}).get("source")}
               for r in history_rows(facts) if r["metric"] in ("revenue", "eps") and r["basis"] in ("單季", "年度")]
@@ -115,11 +147,13 @@ def _summary(path, modified):
         "industry": report.get("industry") or industry.analyse(
             asset, data, report.get("research", {}).get("ai"), report["date"]),
         "candles": [[p.get(k) for k in ("date", "open", "high", "low", "close", "volume")]
-                    for p in valid[-252:]],
+                    for p in visible[-252:]],
+        "overview": overview,
         "growth": growth,
         "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
         "holdingsSource": (fund.get("holdings_evidence") or {}).get("source"),
         "model": model, "preview": "model" not in report, "rating": report.get("rating", {}),
+        "reportVersion": report.get("version", 1), "scoreVersion": snap.get("score_version", "legacy"),
         "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
         "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark),
         "selected": selected, "models": [] if check["blocks"] else report.get("alternatives", selected),
@@ -131,7 +165,7 @@ def _summary(path, modified):
         "events": [{"title": e["title"], "level": e.get("level", "L1"), "date": e["published"][:10],
                     "source": e.get("source"), "url": e.get("url"), "tier": e.get("tier"), "mentions": len(e.get("reports") or [e])}
                    for e in events if e.get("level") in ("L2", "L3")],
-        "prices": [[p["date"], p["close"]] for p in prices[-270:] if p.get("close") is not None],
+        "prices": [[p["date"], p["close"]] for p in visible[-270:] if p.get("close") is not None],
         "source": check["sources"][0]["name"] if sources else None,
         "metrics": metrics, "tech": {k: tech.get(k) for k in ("RSI 14", "年化波動率", "歷史最大回撤")},
         "method": outlook.get("method"),

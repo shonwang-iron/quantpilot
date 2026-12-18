@@ -118,7 +118,8 @@ function seriesPlot(root,rows,title,colors,levels){
 }
 function candles(root,d,days){
   const bars=d.candles.slice(-days),rows=[];
-  root.append(element("small","實際未還原 · "+d.currency+"／股 · 下方成交量（股） · 紅漲綠跌 · ◆ 當日發布 L2／L3 · "+(d.source||"詳見第 18 節")));
+  root.append(element("small",(d.type==="指數"?"點位 · 成交量依來源":d.currency+"／股 · 下方成交量（股）")+" · "+
+    (d.market==="TW"?"紅漲綠跌":"綠漲紅跌")+" · ◆ 當日發布 L2／L3"));
   if(!bars.length){root.append(element("p",d.quality.blocks.join("、")||"沒有可用日線。"));return;}
   for(const [date,o,h,l,c,v] of bars){
     const ok=[o,h,l,c].every(n=>Number.isFinite(n)&&n>0)&&h>=Math.max(o,c)&&l<=Math.min(o,c);
@@ -129,7 +130,7 @@ function candles(root,d,days){
   observations(root,rows,{title:"日 K 線與成交量",paint({w,x,y,line,shape,label}){
     label(80,253,"成交量","end");
     rows.forEach((r,i)=>{
-      const color=!r.ok||r.o===r.c?"var(--muted)":r.c>r.o?"var(--red)":"var(--accent)";
+      const color=!r.ok||r.o===r.c?"var(--muted)":r.c>r.o?"var(--up)":"var(--down)";
       if(r.ok)line(x(i),y(r.h),x(i),y(r.l),color);
       line(x(i),y(r.c),x(i),r.ok&&r.c!==r.o?y(r.o):y(r.c)+1,color,Math.min(16,w*.68));
       if(r.v>0)line(x(i),268,x(i),268-40*r.v/max,color,Math.min(16,w*.68));
@@ -144,7 +145,7 @@ function candles(root,d,days){
   }
 }
 function forecastBands(root,d){
-  const colors=["var(--red)","var(--accent)","var(--warn)"];
+  const colors=["var(--risk)","var(--base)","var(--forecast)"];
   root.append(element("small","未來情境 · "+d.currency+" · 每組由左至右為悲觀、基準、樂觀。上下界顯示情境範圍，非信賴區間。各期等距排列。"));
   const order={Bear:0,Base:1,Bull:2};
   const rows=d.selected.filter(g=>g.bands?.length===3)
@@ -298,7 +299,6 @@ function explorer(item,d){
   card.classList.add("explorer");
   card.append(element("small",item.key+" · 研究日 "+d.date+" · 移動游標或聚焦圖表後用 ← → 查閱。窄螢幕可左右滑動。"));
   const plots={
-    "日 K、成交量與事件":root=>chooser(root,"交易日數",[[63,"近 3 月"],[21,"近 1 月"],[126,"近半年"],[252,"近 1 年"]],(node,n)=>candles(node,d,+n)),
     "三情境預測區間":root=>forecastBands(root,d),
     "預測與實際":root=>{
       const recent=d.performance?.recent||[];
@@ -309,7 +309,7 @@ function explorer(item,d){
           note:r.issued+" 預估 "+num(r.center)+"% · 到期 "+num(r.actual)+"%"})),k,[accent,"var(--warn)"]));
     }
   };
-  if(item.key.startsWith("TW-"))plots["法人買賣超"]=root=>{
+  if(item.key.startsWith("TW-")&&d.type!=="指數")plots["法人買賣超"]=root=>{
     root.append(element("small","歷次研究觀測日 · 單位股 · 缺日不補值。"));
     const keys=[...new Set(d.flows.flatMap(r=>Object.keys(r.net_shares)))];
     chooser(root,"法人",keys.reverse().map(k=>[k,k]),(node,k)=>{
@@ -325,7 +325,7 @@ function explorer(item,d){
       root.append(element("small",(d.model.holdings_date||"持股日期未知")+" · "+(d.holdingsSource||"持股快照")+(d.model.complete?"":" · 揭露不完整")));
       holdingMap(root,Object.entries(d.holdings).sort((a,b)=>b[1]-a[1]),"已揭露權重（%）");
     };
-  }else{
+  }else if(d.type==="股票"){
     plots["本益比河流圖"]=root=>{
       const pe=d.model.multiples.pe,q=pe.quantiles;
       root.append(element("small","近 60 筆歷史月末 PE（倍） · FinMind 或本機快照 · "+
@@ -344,9 +344,9 @@ function explorer(item,d){
     };
     plots["同業比較雷達"]=root=>peers(root,d);
   }
-  plots["產業週期與供應鏈"]=root=>industryView(root,d,item);
+  if(d.type!=="指數")plots["產業週期與供應鏈"]=root=>industryView(root,d,item);
   chooser(card,"互動圖表",Object.keys(plots).map(k=>[k,k]),(node,k)=>{
-    try{plots[k](node);}catch(error){node.textContent="圖表無法顯示，請核對快照。"+error.message;}
+    try{plots[k](node);chartContext(node,k,d);}catch(error){node.textContent="圖表無法顯示，請核對快照。"+error.message;}
   });
   return card;
 }

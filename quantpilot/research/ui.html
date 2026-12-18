@@ -35,8 +35,8 @@
     <section id="launch" class="card" hidden>
       <div class="row heading"><h2>建立研究</h2><button id="hide-study" class="secondary">收合</button></div>
       <form id="research-form">
-        <label for="query">股票名稱或代號</label>
-        <div class="row"><input id="query" maxlength="80" placeholder="2330、0050、NVDA 或 Apple" required>
+        <label for="query">股票、ETF 或指數名稱與代號</label>
+        <div class="row"><input id="query" maxlength="80" placeholder="2330、0050、AAPL、加權指數、^GSPC" required>
           <button id="start" type="submit">開始研究</button><button class="secondary" id="update" type="button">更新上次研究</button></div>
         <label class="check"><input type="checkbox" id="ai"> 使用 OpenAI API 自動研究（可能收費）</label>
         <p id="ai-note" class="muted">預設使用公開資料。</p>
@@ -221,6 +221,9 @@
         file = "explore.js";
         await load(file, "__SRI_EXPLORE__");
         if (typeof explorer !== "function" || typeof compareReplies !== "function") throw new Error();
+        file = "overview.js";
+        await load(file, "__SRI_OVERVIEW__");
+        if (typeof researchBoard !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

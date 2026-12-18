@@ -32,6 +32,10 @@ def replace_source(data, name, evidence):
             return s.get("kind") == "基金持股"
         if s.get("kind") != "價格" or "日線" not in s.get("title", ""):
             return False
+        if s.get("series"):
+            if s["series"] == "backfill":
+                return name == "history"
+            return s["series"] == name
         return ("%5E" in s.get("url", "").upper()) == (name == "benchmark")
     data["sources"] = [s for s in data.get("sources", []) if not belongs(s)] + [evidence]
 
@@ -44,18 +48,21 @@ def fetch(asset, data, client, key):
         if not data["quote"].get("price") or not data["quote"].get("date"):
             raise ValueError("未取得有效交易所收盤")
         replace_source(data, key, source)
+        data.pop("alignment", None)
     elif key == "institutions":
         data[key] = p.tw_institutions(asset, client, (data.get("quote") or {}).get("date"))
         if not (data[key] or {}).get("net_shares"):
             raise ValueError("請先取得當日收盤日期與法人資料")
     elif key in ("history", "benchmark"):
-        symbol = "^TWII" if asset["market"] == "TW" else "^GSPC"
-        target = asset if key == "history" else {"symbol": symbol, "market": "US", "name": symbol}
+        target = asset if key == "history" else p.benchmark(asset)
         rows, source = p.yahoo_prices(target, client)
+        source["series"] = key
         data["prices" if key == "history" else key] = rows
         replace_source(data, key, source)
         if key == "history":
             data["intraday"] = source.get("intraday")
+            data.pop("alignment", None)
+            p.reconcile_history(asset, data, client)
     elif key in ("tw", "finmind", "sec", "news", "reddit", "filings"):
         function = {"tw": p.tw_fundamentals, "finmind": p.tw_history_financials, "sec": p.sec_fundamentals,
                     "news": p.news_rss, "reddit": p.reddit, "filings": p.sec_filings}[key]

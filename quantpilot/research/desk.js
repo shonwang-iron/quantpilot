@@ -1,7 +1,7 @@
 "use strict";
 // The deferred scripts share one page and the UI's request/element helpers.
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
-let overviewVersion = 0, compareVersion = 0, range = 63;
+let overviewVersion = 0, compareVersion = 0;
 const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析"};
 const pageKey = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const codeOf = item => item.key.slice(3);
@@ -154,7 +154,8 @@ function sourceHealth(item, data) {
   const top=element("div",undefined,"row heading");
   top.append(element("h2","資料健康中心"),
     element("span",flagged ? flagged+" 項來源需留意" : "各來源已有資料","quality-state"));
-  section.append(top,element("p",q.reason+" · 基準日 "+(q.date||"未知")+" · 日線截至 "+(q.historyDate||"未知"),"muted"));
+  section.append(top,element("p",q.reason+" · 報價日 "+(q.date||"未知")+" · 來源日線 "+(q.historyDate||"未知")+" · 採用至 "+(q.alignedDate||"未知"),"muted"));
+  if(q.alignment)section.append(element("p","自動核對 · "+q.alignment.target+" "+q.alignment.status));
   if(q.retry) section.append(element("p","本次只更新 "+q.retry.name+"，其他公開資料沿用前次快照。"));
   if(q.legacy) section.append(element("small","舊版快照依研究當日檢查。未使用 AI 且保留原始新聞時，情緒依新版規則重算。原報告與評分不變。","muted"));
   if(q.intraday) section.append(element("p","盤中參考 "+num(q.intraday.price)+" "+data.currency+" · "+q.intraday.date));
@@ -173,6 +174,13 @@ function sourceHealth(item, data) {
     }
     if(s.detail) row.append(element("small",s.detail,"quality-note"));
     details.append(row);
+  }
+  for(const ref of data.overview?.references||[]){
+    const line=element("div",undefined,"event");
+    line.append(referenceLink(ref.url,(ref.title||"行情")+" · "+ref.source+" ↗"),
+      element("small",(ref.official?"官方":"待核實")+" · 發布日 "+(ref.published||"未知")+" · 事件日 "+(ref.event_date||"未知")+
+        " · 取得 "+(ref.obtained?new Date(ref.obtained).toLocaleString("zh-TW"):"未知")));
+    details.append(line);
   }
   section.append(details);
   return section;
@@ -217,46 +225,13 @@ async function drawOverview() {
   actions.replaceChildren(); $("instrument").hidden=!item;
   if(!item){root.replaceChildren(element("p","輸入股票或 ETF 代號，完成第一份研究後即可查看總覽。","card"));return;}
   actions.append(favorite(codeOf(item)),updateButton(codeOf(item)),button("手動 AI 分析",()=>openManual(item)),link(item));
+  root.replaceChildren(element("p","讀取 "+item.key+" 研究快照…","muted"));
   setControls();
   try {
     const data=await snapshot(item);
     if(id!==overviewVersion)return;
-    const metrics=element("div",undefined,"metrics");
-    metrics.append(kpi("收盤價 · "+data.currency,num(data.price),data.quoteDate||"行情日期未知"),
-      kpi("研究評分",data.score==null?"未完整評分":num(data.score)+" / 100","評分涵蓋率 "+num(data.coverage)+"%"),
-      kpi("30 日情緒",data.mood==null?"樣本不足":num(data.mood),data.count+" 筆有效樣本"),
-      kpi("90 日重大事件",data.events.length+" 則","L3 · "+data.events.filter(e=>e.level==="L3").length+" 則"));
-    const grid=element("div",undefined,"desk-grid"), chart=panel("歷史收盤價"), side=panel("自選股");
-    const periods=element("div",undefined,"periods"), plot=element("div",undefined,"plot");
-    const spans=[[21,"1 月"],[63,"3 月"],[126,"半年"],[252,"1 年"]];
-    for (const [days,name] of spans) periods.append(button(name,()=>{range=days;replot();},"quiet"));
-    function replot(){
-      [...periods.children].forEach((b,i)=>b.setAttribute("aria-pressed",String(range===spans[i][0])));
-      priceChart(plot,data,range);
-    }
-    chart.firstChild.append(periods);chart.append(plot);replot();
-    if(!watches.length)side.append(element("p","加入自選後可在這裡切換標的，或一次更新多檔。","muted"));
-    const list=element("div",undefined,"watch-mini");
-    for(const code of watches){
-      const r=latestItems().find(v=>codeOf(v)===code);
-      const b=button(r?symbolName(r):code,()=>{
-        if(r){$("instrument").value=r.key;drawOverview();}
-        else location.hash="watch";
-      },"quiet");
-      b.append(element("small",r?quote(r.latest):"尚未研究"));list.append(b);
-    }
-    side.append(list,button("管理自選與批次 →",()=>{location.hash="watch";},"quiet"));
-    const events=panel("重大事件"), forecast=projectionPanel(data);
-    if(!data.events.length)events.append(element("p","此快照沒有 L2 或 L3 事件。","muted"));
-    for(const e of data.events.slice(0,5)){
-      const article=element("div",undefined,"event");
-      article.append(element("small",[e.level,e.date,e.source||"來源未標示",e.tier,e.mentions+" 則報導"].filter(Boolean).join(" · ")),element("div",e.title));
-      events.append(article);
-    }
-    const detail=link(item,"查看全部事件 →");detail.href+="#s4";detail.className="quiet";events.append(detail);
-    grid.append(chart,side,modelPanel(item,data),riskPanel(data),forecast,moodPanel(data));
-    const info=element("p",item.key+" · "+data.type+"　研究快照 "+formatStamp(item.stamp)+"　來源警告 "+data.limitations+" 項，詳見報告第 18 節","muted");
-    root.replaceChildren(info,metrics,sourceHealth(item,data),explorer(item,data),grid,validationPanel(data));
+    root.dataset.market=item.key.slice(0,2);
+    root.replaceChildren(researchBoard(item,data));
     setControls();
   }catch(error){if(id===overviewVersion)root.replaceChildren(element("p",error.message,"error"));}
 }
@@ -434,8 +409,8 @@ function validationPanel(data){
     element("small","樣本期間重疊，少於 10 個起點時僅供描述。這組回測只適用於歷史分位帶。","muted"));
   return p;
 }
-function priceChart(plot,data,days) {
-  const rows=data.prices.slice(-days);
+function priceChart(plot,data) {
+  const rows=data.prices;
   plot.replaceChildren();
   if(rows.length<2){plot.append(element("p","歷史行情不足。","muted"));return;}
   const width=window.innerWidth<590?340:700, height=245;
@@ -462,7 +437,8 @@ function priceChart(plot,data,days) {
   const ticks=width<490?2:4;
   for(let i=0;i<=ticks;i++){
     const n=Math.round(i*(rows.length-1)/ticks);
-    shape("text",{x:x(n),y:231,"text-anchor":i===0?"start":i===ticks?"end":"middle"},rows[n][0].slice(5));
+    shape("text",{x:x(n),y:231,"text-anchor":i===0?"start":i===ticks?"end":"middle"},
+      rows[0][0].slice(0,4)===rows.at(-1)[0].slice(0,4)?rows[n][0].slice(5):rows[n][0].slice(0,7));
   }
   const cursor=shape("line",{y1:10,y2:205,stroke:"var(--accent)","stroke-dasharray":"4 3"});
   const dot=shape("circle",{r:5,fill:"var(--accent)",stroke:"var(--card)","stroke-width":2});
@@ -477,7 +453,7 @@ function priceChart(plot,data,days) {
   svg.onpointermove=e=>{const rect=svg.getBoundingClientRect();show(Math.round(((e.clientX-rect.left)*width/rect.width-58)/(width-72)*(rows.length-1)));};
   svg.onkeydown=e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();show(index+(e.key==="ArrowLeft"?-1:1));}};
   show(index);
-  plot.append(readout,svg,element("small",rows[0][0]+" 至 "+rows.at(-1)[0]+" · "+rows.length+" 個交易日 · "+(data.source||"來源見報告")+" · 未還原收盤價"));
+  plot.append(readout,svg);
 }
 async function drawCompare(){
   const root=$("comparison"),id=++compareVersion;
@@ -509,7 +485,8 @@ async function drawCompare(){
     row("指標",formatStamp(pair[0].stamp),formatStamp(pair[1].stamp),"變化");
     row("行情日期",a.quoteDate,b.quoteDate);
     for(const [k,name,u] of [["price","收盤價 · "+a.currency,""],["score","研究評分",""],["coverage","評分涵蓋率（%）"," 個百分點"],["mood","30 日情緒",""],["count","情緒有效樣本",""]])
-      row(name,num(a[k]),num(b[k]),change(a[k],b[k],u));
+      row(name,num(a[k]),num(b[k]),["score","coverage"].includes(k)&&a.scoreVersion!==b.scoreVersion?
+        "評分版本不同":change(a[k],b[k],u));
     for(const key of Object.keys(a.tech))row(key,a.tech[key],b.tech[key]);
     for(const key of new Set([...Object.keys(a.metrics),...Object.keys(b.metrics)])){
       const x=a.metrics[key],y=b.metrics[key];

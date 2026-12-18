@@ -11,7 +11,10 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .instruments import benchmark, resolve_index
 from html.parser import HTMLParser
 
 TW_API = "https://openapi.twse.com.tw/v1/"
@@ -104,8 +107,14 @@ class Client:
 
 def resolve(query, client):
     text = query.strip()
+    index = resolve_index(text)
+    if index:
+        return index
+    if text.startswith("^") or text.upper().startswith("IDX."):
+        raise ValueError("尚未支援此指數，請使用 ^TWII、^GSPC、^IXIC 或 ^DJI")
     for alias, symbol in sorted(ALIASES.items(), key=lambda p: -len(p[0])):
-        if alias.casefold() in text.casefold():
+        names = (alias, alias + " " + symbol, symbol + " " + alias)
+        if text.casefold() in {s.casefold() for s in names}:
             text = symbol
             break
     text = re.sub(r"\.(TW|TWO|US)$", "", text, flags=re.I).upper()
@@ -136,8 +145,11 @@ def resolve(query, client):
     mapping = client.attempt("SEC 代號查詢", lambda: client.json(SEC_TICKERS, sec=True), {})
     def company_name(value):
         return re.sub(r"\s+(CORP(ORATION)?|INC(ORPORATED)?|LTD|PLC|CO)\.?$", "", value.upper()).strip()
-    found = next((r for r in mapping.values() if r.get("ticker", "").upper() == text
-                  or company_name(r.get("title", "")) == company_name(text)), None)
+    exact = [r for r in mapping.values() if r.get("ticker", "").upper() == text]
+    candidates = exact or [r for r in mapping.values() if company_name(r.get("title", "")) == company_name(text)]
+    if len(candidates) > 1:
+        raise ValueError("名稱對應多個代號，請指定 " + "、".join(r["ticker"] for r in candidates[:8]))
+    found = next(iter(candidates), None)
     if found:
         text = found["ticker"].upper()
     elif not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", text) or len(text) > 5:
@@ -147,6 +159,8 @@ def resolve(query, client):
         matches = [q for q in quotes if q.get("quoteType") in ("EQUITY", "ETF") and
                    (q.get("symbol", "").upper() == text or
                     company_name(q.get("longname") or q.get("shortname") or "") == company_name(text))]
+        if len(matches) > 1:
+            raise ValueError("名稱對應多個代號，請指定 " + "、".join(q["symbol"] for q in matches))
         if len(matches) == 1:
             q = matches[0]
             return {"symbol": q["symbol"], "name": q.get("longname") or q.get("shortname") or q["symbol"],
@@ -161,12 +175,22 @@ def resolve(query, client):
             "cik": (found or {}).get("cik_str"), "fund": None}
 
 
-def yahoo_prices(asset, client):
-    ticker = asset["symbol"] + (".TW" if asset["market"] == "TW" else "")
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" +
+def yahoo_prices(asset, client, *, retry=False):
+    ticker = asset.get("ticker") or asset["symbol"] + (".TW" if asset["market"] == "TW" else "")
+    host = "query2" if retry else "query1"
+    url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/" +
            urllib.parse.quote(ticker) + "?range=10y&interval=1d&events=div%2Csplits")
     result = client.json(url)["chart"]["result"][0]
     meta = result["meta"]
+    if meta.get("symbol") and meta["symbol"].upper() != ticker.upper():
+        raise ValueError("日線來源與要求的代號不符")
+    if asset.get("type") == "指數" and meta.get("instrumentType") not in (None, "INDEX"):
+        raise ValueError("指數類型不符")
+    zone = meta.get("exchangeTimezoneName") or ("Asia/Taipei" if asset["market"] == "TW" else "America/New_York")
+    try:
+        tz = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = timezone(timedelta(seconds=meta.get("gmtoffset", 28800 if asset["market"] == "TW" else -18000)))
     if meta.get("instrumentType") == "ETF":
         asset["type"] = "ETF"
     elif meta.get("instrumentType") == "EQUITY" and asset.get("type") == "待確認":
@@ -175,33 +199,109 @@ def yahoo_prices(asset, client):
         asset["name"] = meta.get("longName") or meta.get("shortName") or asset["name"]
     q = result["indicators"]["quote"][0]
     adj = (result["indicators"].get("adjclose") or [{}])[0].get("adjclose") or []
-    rows = []
+    rows, missing = [], []
     intraday = None
     session = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     now = time.time()
     for i, stamp in enumerate(result.get("timestamp") or []):
+        day = datetime.fromtimestamp(stamp, tz).date().isoformat()
         close = number(q["close"][i])
         if close is None or close <= 0:
+            if not (session.get("start", 0) <= stamp and now < session.get("end", 0)):
+                missing.append(day)
             continue
         adjusted = number(adj[i]) if i < len(adj) else None
-        day = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
         if session.get("start", 0) <= stamp and now < session.get("end", 0):
             intraday = {"date": day, "price": close}
             continue
-        rows.append({"date": day, "close": close, "adjusted": adjusted or close,
-                     "unadjusted": adjusted is None,
+        index = asset.get("type") == "指數"
+        rows.append({"date": day, "close": close, "adjusted": close if index else adjusted or close,
+                     "unadjusted": not index and (adjusted is None or adjusted <= 0),
                      "volume": number(q["volume"][i]),
                      "open": number(q["open"][i]), "high": number(q["high"][i]),
                      "low": number(q["low"][i])})
     if not rows:
         raise ValueError("無價格資料")
+    actions = []
+    for kind in ("splits", "dividends"):
+        for event in (result.get("events", {}).get(kind) or {}).values():
+            if not event.get("date"):
+                continue
+            stamp = datetime.fromtimestamp(event["date"], tz).date().isoformat()
+            actions.append(dict(date=stamp, kind=kind, value=event.get("splitRatio") or event.get("amount")))
     return rows, evidence("歷史日線", url, "Yahoo Finance（非官方）",
-                          rows[-1]["date"], rows[-1]["date"], kind="價格", intraday=intraday)
+                          rows[-1]["date"], rows[-1]["date"], kind="價格", intraday=intraday,
+                          timezone=zone, actions=actions, missing=missing, series="history")
 
 
-def tw_history(asset, client, months=14):
+def exchange_bar(asset, client, rows, source, target, quote):
+    """Recover a recent null daily bar only on a demonstrably unscaled price basis."""
+    from .quality import positive
+    before = [r for r in rows if r["date"] < target]
+    after = [r for r in rows if r["date"] > target]
+    if (asset["market"] != "TW" or not before or not after or "actions" not in source
+            or target not in source.get("missing", [])
+            or any(r.get("unadjusted") or r["adjusted"] != r["close"] for r in (before[-1], after[0]))
+            or (date.fromisoformat(after[0]["date"])-date.fromisoformat(before[-1]["date"])).days > 7
+            or any(a["date"] > before[-1]["date"] for a in source["actions"])):
+        raise ValueError("缺少可核對的還原因子，未併入交易所日線")
+    bars, ref = tw_history(asset, client, months=1, asof=date.fromisoformat(target))
+    bar = next((r for r in bars if r["date"] == target), None)
+    if (not bar or not all(positive(bar[k]) for k in ("open", "high", "low", "close"))
+            or not bar["low"] <= min(bar["open"], bar["close"]) <= max(bar["close"], bar["open"]) <= bar["high"]
+            or (target == quote["date"] and not math.isclose(bar["close"], quote["price"]))):
+        raise ValueError("交易所日線無法與官方報價核對")
+    # The adjusted value is derived, not an independently published adjusted close.
+    bar.update(unadjusted=False, adjusted=bar["close"], adjustment_basis="unit_factor", source=ref["url"])
+    note = "交易所開高低收與成交量。前後日還原因子均為 1 且來源未列期間除息或分割，還原價依因子 1 推算。"
+    ref.update(title="交易所補取日線", series="backfill", event_date=target, published=target, summary=note)
+    return bar, ref
+
+
+def reconcile_history(asset, data, client):
+    """Prefer a full replacement series, then check a bounded exchange gap."""
+    from .quality import day, positive, clean
+    quote = data.get("quote") or {}
+    target = day(quote.get("date"))
+    if not target or target > date.today().isoformat() or not positive(quote.get("price")):
+        return
+    old = data.get("prices", [])
+    from .market import evidence as history_reference
+    original = history_reference(data)
+    gaps = [d for d in original.get("missing", []) if d <= target and
+            (date.fromisoformat(target) - date.fromisoformat(d)).days <= 7]
+    if any(row["date"] == target for row in old) and not gaps:
+        return
+    def aligned():
+        rows, ref = yahoo_prices(dict(asset), client, retry=True)
+        rows, issues = clean(rows, date.today().isoformat())
+        supplements = []
+        for stamp in sorted(set(gaps + [target])):
+            if not any(r["date"] == stamp for r in rows):
+                bar, exchange = exchange_bar(asset, client, rows, ref, stamp, quote)
+                rows.append(bar)
+                rows.sort(key=lambda r: r["date"])
+                supplements.append(exchange)
+        matched = next((r for r in rows if r["date"] == target), None)
+        if (issues or not matched or abs(matched["close"]/quote["price"]-1) > .005
+                or any(r.get("unadjusted") for r in rows)
+                or not {r["date"] for r in old if r["date"] <= target}.issubset({r["date"] for r in rows})):
+            raise ValueError("重取後仍缺日線、價格衝突或歷史不完整，保留原序列")
+        return rows, ref, supplements
+    retry = client.attempt("歷史價格補取", aligned)
+    if retry:
+        from .refresh import replace_source
+        data["prices"], source, supplements = retry
+        data["intraday"] = source.get("intraday")
+        replace_source(data, "history", source)
+        data["sources"].extend(supplements)
+    data["alignment"] = {"target": target, "status": "補取完成" if retry else "補取失敗",
+                         "gaps": gaps, "exchange": [s["event_date"] for s in supplements] if retry else []}
+
+
+def tw_history(asset, client, months=14, asof=None):
     """Official unadjusted monthly prices, used when the chart feed is unavailable."""
-    today = date.today()
+    today = asof or date.today()
     rows = []
     source = None
     for offset in range(months - 1, -1, -1):
@@ -222,7 +322,7 @@ def tw_history(asset, client, months=14):
             if day and close and close > 0:
                 rows.append({"date": day, "volume": number(r[1]), "open": number(r[3]),
                              "high": number(r[4]), "low": number(r[5]),
-                             "close": close, "adjusted": close})
+                             "close": close, "adjusted": close, "unadjusted": True})
         source = url
     if not rows:
         raise ValueError("交易所歷史價格不可用")
@@ -537,16 +637,19 @@ def collect(asset, client):
         data["prices"], source = price
         data["intraday"] = source.get("intraday")
         data["sources"].append(source)
-    elif asset["market"] == "TW":
+    elif asset["market"] == "TW" and asset["type"] != "指數":
         price = client.attempt("交易所歷史價格", lambda: tw_history(asset, client))
         if price:
             data["prices"], source = price
             data["sources"].append(source)
-    if asset["market"] == "TW":
+    if asset["type"] == "指數":
+        pass  # No stock quotes, company filings or ETF holdings for indices.
+    elif asset["market"] == "TW":
         latest = client.attempt("交易所最新價格", lambda: tw_latest(asset, client))
         if latest:
             data["quote"], source = latest
             data["sources"].append(source)
+            reconcile_history(asset, data, client)
             data["institutions"] = client.attempt("三大法人", lambda: tw_institutions(
                 asset, client, data["quote"]["date"]))
         data["facts"] = client.attempt("台股財務", lambda: tw_fundamentals(asset, client), [])
@@ -568,11 +671,12 @@ def collect(asset, client):
         data["events"] += client.attempt("SEC 公告", lambda: sec_filings(asset, client), [])
     data["events"] += client.attempt("新聞搜尋", lambda: news_rss(asset, client), [])
     data["events"] += client.attempt("Reddit 公開討論", lambda: reddit(asset, client), [])
-    benchmark = "^TWII" if asset["market"] == "TW" else "^GSPC"
-    bench = client.attempt("大盤比較", lambda: yahoo_prices(
-        {"symbol": benchmark, "market": "US", "name": benchmark}, client))
+    target = benchmark(asset)
+    bench = (client.attempt("大盤比較", lambda: yahoo_prices(target, client))
+             if asset["symbol"] != target["symbol"] else None)
     if bench:
         data["benchmark"], source = bench
+        source["series"] = "benchmark"
         data["sources"].append(source)
     data["macro"] = client.attempt("美國總體經濟資料", lambda: macro_data(client), {})
     if asset["type"] == "ETF":

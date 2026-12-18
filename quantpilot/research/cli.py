@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai, industry, quality, refresh, research_inputs
+from . import ai, industry, quality, refresh, research_inputs, schema
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -151,10 +151,10 @@ def run(query, root, no_ai=False, retry=None):
     report = build(asset, data, result, client.errors, previous, state)
     state["forecast_log"] = report.pop("_forecast_log")
     for review in (supplement or {}).get("reviews", []):
-        report["sections"][15]["blocks"].append({"type": "text", "kind": "L3 補充研究",
+        schema.section(report, "thesis")["blocks"].append({"type": "text", "kind": "L3 補充研究",
             "text": review["title"] + "　" + review["findings"] + "\n" + " ".join(review["urls"])})
     if l3 and not (state.get("pending") or {}).get("review_complete"):
-        report["sections"][15]["blocks"].append({
+        schema.section(report, "thesis")["blocks"].append({
             "type": "text", "kind": "L3 補充研究",
             "text": "部分事件尚未取得兩個獨立來源，正式論點維持不變。"})
     report["research"] = {"data": data, "ai": result, "supplement": supplement,
@@ -176,7 +176,7 @@ def run(query, root, no_ai=False, retry=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="個股與 ETF 研究")
+    parser = argparse.ArgumentParser(description="個股、ETF 與指數研究")
     parser.add_argument("symbol", nargs="?", help="股票名稱或代號，也可輸入 更新研究")
     parser.add_argument("--output", type=Path, default=Path("research_output"), help="本機研究資料夾")
     parser.add_argument("--no-ai", action="store_true", help="停用付費 AI 網路研究")
@@ -204,7 +204,7 @@ def main():
         if args.symbol:
             execute(args.symbol)
             return
-        print("輸入股票／ETF 名稱或代號，輸入「更新研究」或「離開」。")
+        print("輸入股票、ETF 或指數名稱與代號，輸入「更新研究」或「離開」。")
         while True:
             try:
                 query = input("研究標的　").strip()
