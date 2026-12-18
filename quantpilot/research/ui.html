@@ -6,35 +6,73 @@
   <meta name="quantpilot-token" content="__CSRF_TOKEN__">
   <title>QuantPilot 研究中心</title>
   <link rel="stylesheet" href="/ui.css">
+  <script src="/desk.js" defer></script>
   <script src="/ui.js" defer></script>
 </head>
 <body>
-  <header><div class="wrap"><p class="eyebrow">QUANTPILOT</p>
-    <h1>投資研究中心</h1><p>個股與 ETF 研究、本機報告及研究更新</p></div></header>
+  <header><div class="wrap bar">
+    <a href="#overview" class="brand"><svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true"><path fill="#50e1c9" d="M1 27V16l7-5v16zm10 0V10l7-5v22zm10-26h7v26h-7z"/><path fill="#11243a" d="M0 21l13-9 5 3 12-9v4l-12 9-5-3-13 9z"/></svg>QuantPilot</a>
+    <nav id="nav" aria-label="主導覽">
+      <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
+      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a>
+    </nav>
+    <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
+  </div></header>
   <main class="wrap">
-    <section class="card">
-      <h2>建立研究</h2>
+    <div class="row heading title"><h1 id="title">研究總覽</h1>
+      <div class="row"><button id="refresh" class="secondary">重新整理</button><button id="new-study">＋ 新增研究</button></div>
+    </div>
+    <p id="error" role="alert" class="error" hidden></p>
+    <section id="launch" class="card" hidden>
+      <div class="row heading"><h2>建立研究</h2><button id="hide-study" class="secondary">收合</button></div>
       <form id="research-form">
         <label for="query">股票名稱或代號</label>
-        <div class="row"><input id="query" maxlength="80" placeholder="例如 2330、0050、NVDA、SPY" required>
-          <button id="start" type="submit">開始研究</button></div>
+        <div class="row"><input id="query" maxlength="80" placeholder="2330、0050、NVDA 或 Apple" required>
+          <button id="start" type="submit">開始研究</button><button class="secondary" id="update" type="button">更新上次研究</button></div>
         <label class="check"><input type="checkbox" id="ai"> 使用 OpenAI API 自動研究（可能收費）</label>
-        <p id="ai-note" class="muted">AI 研究可能產生 API 費用，預設關閉。</p>
+        <p id="ai-note" class="muted">預設使用公開資料。</p>
       </form>
-      <div class="row actions"><button class="secondary" id="update" type="button">更新上次研究</button>
-        <button class="danger" id="cancel" type="button" disabled>停止研究</button></div>
-      <p id="error" role="alert" class="error" hidden></p>
-      <p class="muted">想自行使用外部 AI？完成研究後，從下方報告選擇「手動 AI 分析」，不需要 API 金鑰。</p>
     </section>
-    <section class="card">
-      <div class="row heading"><h2>執行狀態</h2><span id="phase" class="badge">待命</span></div>
-      <p id="elapsed" class="muted">尚未執行研究</p>
-      <pre id="log" aria-live="polite">研究進度會顯示在這裡。</pre>
+    <section class="card" id="progress" hidden>
+      <div class="row heading"><div class="row"><span id="phase" class="badge">待命</span><span id="elapsed"></span></div>
+        <button class="danger" id="cancel" type="button" disabled>停止全部</button></div>
+      <div id="tasks" class="row" aria-live="polite"></div>
+      <details id="log-box"><summary>執行紀錄</summary><pre id="log"></pre></details>
     </section>
-    <section class="card">
-      <div class="row heading"><h2>研究報告</h2><button class="secondary" id="refresh" type="button">重新整理</button></div>
-      <p class="muted">依時間顯示最近 100 份報告。點選報告可開啟互動圖表。</p>
-      <div id="reports"></div>
+    <div id="overview" class="view">
+      <div class="row heading instrument"><select id="instrument" aria-label="切換標的"></select>
+        <div class="row" id="overview-actions"></div></div>
+      <div id="overview-content"></div>
+    </div>
+    <div id="watch" class="view" hidden>
+      <section class="card">
+        <h2>自選清單</h2>
+        <form id="watch-form" class="row"><input id="symbol" required maxlength="18" placeholder="輸入代號，例如 0050" aria-label="自選代號"><button>加入自選</button></form>
+        <div class="row heading"><label class="check"><input type="checkbox" id="select-all"> 全選</label><span id="watch-count" class="muted"></span></div>
+        <div id="watch-rows"></div>
+      </section>
+      <section class="card"><h2>批次研究</h2>
+        <label for="batch">額外代號（選填）</label>
+        <textarea id="batch" rows="2" maxlength="1800" placeholder="2330, 0050, NVDA，也可用空格或換行分隔"></textarea>
+        <p class="muted">合併勾選及輸入的代號，去重後逐檔執行。單檔失敗會繼續下一檔。</p>
+        <label class="check"><input type="checkbox" id="batch-ai" disabled> 批次使用 OpenAI API（逐檔計費，另含可能的 L3 補充研究）</label>
+        <div class="row actions"><button id="batch-run" class="run">開始批次研究</button>
+          <button id="retry" class="secondary run" hidden>重試失敗項目</button></div>
+      </section>
+    </div>
+    <div id="compare" class="view" hidden>
+      <section class="card">
+        <div class="filters"><label>比較標的<select id="compare-key"></select></label>
+          <label>較早報告<select id="older"></select></label><label>較新報告<select id="newer"></select></label></div>
+        <div id="comparison"></div>
+      </section>
+    </div>
+    <section class="card view" id="archive" hidden>
+      <div class="row heading"><h2 id="archive-title">所有報告</h2><span id="total" class="muted"></span></div>
+      <div class="filters"><input type="search" id="search" placeholder="搜尋名稱、代號或日期" aria-label="搜尋研究報告">
+        <select id="market" aria-label="市場"><option value="">全部市場</option><option>TW</option><option>US</option></select>
+        <select id="filter" aria-label="報告篩選"><option value="">全部報告</option><option value="favorite">自選股</option><option value="manual">已存 AI 回覆</option><option value="latest">每檔最新</option></select></div>
+      <div id="reports"></div><button id="more" class="secondary" hidden>顯示更多</button>
     </section>
     <section class="card" id="manual" hidden aria-labelledby="manual-title">
       <div class="row heading"><h2 id="manual-title" tabindex="-1">手動 AI 分析</h2>

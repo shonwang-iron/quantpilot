@@ -212,6 +212,76 @@ class UITests(unittest.TestCase):
             ui.open_browser("http://127.0.0.1:8765/")
             output.assert_called_once()
 
+    def test_watchlist_persistence_and_validation(self):
+        path = "/api/watchlist"
+        for value in ("0050", "0050.TW", "nvda"):
+            status, body = self.post(path, {"symbol": value, "action": "add"})
+            self.assertEqual(status, 200)
+        self.assertEqual(json.loads(self.request("GET", path)[1]), ["0050", "NVDA"])
+        self.assertEqual(self.post(path, {"symbol": "../", "action": "add"})[0], 400)
+        self.assertEqual(self.request("POST", path, {"symbol": "0050", "action": "remove"})[0], 403)
+        self.assertEqual(json.loads(self.post(path, {"symbol": "0050", "action": "remove"})[1]), ["NVDA"])
+
+    def test_snapshot_history_and_path(self):
+        folder, item = self.manual_fixture()
+        path = folder / "report.json"
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report.update(snapshot={"price": 99}, sentiment={"windows":{"30":{"index":100,"count":1}}})
+        path.write_text(json.dumps(report), encoding="utf-8")
+        status, body = self.request("GET", "/api/snapshot/" + item["key"] + "/" + item["stamp"])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["price"], 99)
+        self.assertIsNone(json.loads(body)["mood"])
+        self.assertEqual(self.request("GET", "/api/snapshot/TW-2330/..")[0], 400)
+        rows = json.loads(self.request("GET", "/api/reports")[1])
+        self.assertEqual(rows[0]["latest"]["price"], 99)
+        self.assertEqual(self.request("GET", "/desk.js")[0], 200)
+
+    def test_batch_continues_after_failure(self):
+        jobs = self.server.jobs
+        def process(args, **kwargs):
+            proc = unittest.mock.Mock()
+            proc.stdout = io.StringIO("部分來源無法取得\n")
+            proc.wait.return_value = 1 if args[-1] == "NVDA" else 0
+            return proc
+        with patch.object(ui.subprocess, "Popen", side_effect=process) as popen:
+            self.assertEqual(self.post("/api/batch", {"symbols":["nvda","0050","NVDA"]})[0], 200)
+            for _ in range(100):
+                if jobs.status()["phase"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(jobs.status()["phase"], "partial")
+            self.assertEqual([c.args[0][-1] for c in popen.call_args_list], ["NVDA","0050"])
+            self.assertTrue(all("--no-ai" in c.args[0] for c in popen.call_args_list))
+            self.assertTrue(jobs.status()["tasks"][1]["limited"])
+        for invalid in ([], ["--help"], "AAPL", [None]):
+            self.assertEqual(self.post("/api/batch", {"symbols":invalid})[0], 400)
+
+    def test_batch_cancel_skips_queue(self):
+        started, stopped = threading.Event(), threading.Event()
+        class Process:
+            stdout = io.StringIO()
+            def wait(self, timeout=None):
+                started.set()
+                stopped.wait(2)
+                return -1
+            def terminate(self):
+                stopped.set()
+        jobs = self.server.jobs
+        with patch.object(ui.subprocess, "Popen", return_value=Process()) as popen:
+            jobs.batch(["0050", "NVDA"], False)
+            self.assertTrue(started.wait(1))
+            with self.assertRaises(ValueError):
+                jobs.start("2330", False)
+            jobs.cancel()
+            for _ in range(100):
+                if jobs.status()["phase"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(jobs.status()["phase"], "cancelled")
+            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(jobs.status()["tasks"][1]["state"], "cancelled")
+
 
 if __name__ == "__main__":
     unittest.main()

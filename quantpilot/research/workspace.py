@@ -1,0 +1,98 @@
+"""Local watchlist and read-only views of existing research snapshots."""
+
+import json
+import re
+from datetime import date
+from functools import lru_cache
+
+from .analysis import latest_facts
+from .cli import save_json
+from .report import METRICS
+from .sampling import basis, ranked_events
+
+
+def symbol(value):
+    if not isinstance(value, str):
+        raise ValueError("代號格式錯誤")
+    code = value.strip().upper().removesuffix(".TW").removesuffix(".US")
+    if not re.fullmatch(r"(?:[0-9]{4,6}[A-Z]?|[A-Z][A-Z0-9.\-]{0,14})", code) or ".." in code:
+        raise ValueError("請輸入台股、美股或 ETF 代號，例如 2330、0050、NVDA")
+    return code
+
+
+def watchlist(root, change=None):
+    path = root / "watchlist.json"
+    if path.is_symlink():
+        raise ValueError("自選清單路徑無效")
+    rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if not isinstance(rows, list):
+        raise ValueError("自選清單格式錯誤")
+    rows = list(dict.fromkeys(symbol(item) for item in rows))
+    if change is not None:
+        code = symbol(change.get("symbol"))
+        if change.get("action") == "add":
+            if code not in rows:
+                rows.append(code)
+        elif change.get("action") == "remove":
+            rows = [row for row in rows if row != code]
+        else:
+            raise ValueError("自選清單操作無效")
+        save_json(path, rows)
+    return rows
+
+
+def summary(folder):
+    path = folder / "report.json"
+    if path.is_symlink() or not (folder / "dashboard.html").is_file():
+        raise ValueError("報告路徑無效")
+    return _summary(path, path.stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=128)
+def _summary(path, modified):
+    """Do not keep the original multi-megabyte JSON or any user drafts in memory."""
+    report = json.loads(path.read_text(encoding="utf-8"))
+    asset = report["asset"]
+    if asset["market"] + "-" + asset["symbol"] != path.parent.parent.name:
+        raise ValueError("報告代號不符")
+    data = report.get("research", {}).get("data", {})
+    snap = report.get("snapshot", {})
+    prices = data.get("prices", [])
+    quote = data.get("quote") or (prices[-1] if prices else {})
+    window = report.get("sentiment", {}).get("windows", {}).get("30", {})
+    count = window.get("count", 0)
+    sources = data.get("sources", [])
+    events = ranked_events(report.get("events", []), date.fromisoformat(report["date"]))
+    tech = {}
+    sections = report.get("sections", [])
+    if len(sections) >= 10:
+        for block in sections[9]["blocks"]:
+            if block.get("headers") == ["指標", "數值"]:
+                tech = dict(block["rows"])
+                break
+    metrics = {}
+    for name, r in latest_facts(data.get("facts", [])).items():
+        if name in METRICS:
+            metrics[METRICS[name] + " · " + basis(r)] = [r["value"], r["unit"], r["period"]]
+    fund = data.get("fund", {})
+    if fund:
+        day = (fund.get("holdings_evidence") or {}).get("published")
+        for name, key, unit in (("揭露持股", "count", "檔"), ("前五大權重", "top5_weight", "%"),
+                                ("持股揭露權重", "disclosed_weight", "%")):
+            if fund.get(key) is not None:
+                metrics[name] = [fund[key], unit, day]
+    outlook = next((g for g in report.get("scenarios", []) if g["months"] == 12), {})
+    return {
+        "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
+        "date": report["date"], "quoteDate": quote.get("date"), "price": snap.get("price"),
+        "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),
+        "count": count, "mood": window.get("index") if count >= 5 else None,
+        "events": [{"title": e["title"], "level": e.get("level", "L1"), "date": e["published"][:10],
+                    "source": e.get("source")} for e in events if e.get("level") in ("L2", "L3")],
+        "prices": [[p["date"], p["close"]] for p in prices[-270:] if p.get("close") is not None],
+        "source": sources[0].get("source") if sources else None,
+        "metrics": metrics, "tech": {k: tech.get(k) for k in ("RSI 14", "年化波動率", "歷史最大回撤")},
+        "method": outlook.get("method"),
+        "bands": {b["case"]: [b.get("low_return"), b.get("high_return")] for b in outlook.get("bands", [])},
+        "trends": snap.get("trends", {}), "limitations": len(report.get("errors", [])),
+    }
