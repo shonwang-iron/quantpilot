@@ -128,6 +128,7 @@ def resolve(query, client):
         company = next((r for r in revenue if r.get("公司代號") == text), None)
         name = (fund or {}).get("基金簡稱") or (company or {}).get("公司名稱") or text
         return {"symbol": text, "name": name, "market": "TW", "currency": "TWD",
+                "sector": (company or {}).get("產業別"),
                 "type": "ETF" if fund else "股票" if company else "待確認", "fund": fund}
     if text in US_ETFS:
         return {"symbol": text, "name": US_ETFS[text], "market": "US",
@@ -324,9 +325,12 @@ def tw_history_financials(asset, client):
     start = "%04d-01-01" % (date.today().year - 6)
     datasets = (
         ("TaiwanStockFinancialStatements", {"Revenue": "revenue", "GrossProfit": "gross_profit",
-            "OperatingIncome": "operating_income", "IncomeAfterTaxes": "net_income", "EPS": "eps"}),
+            "OperatingIncome": "operating_income", "IncomeAfterTaxes": "net_income", "EPS": "eps",
+            "PreTaxIncome": "pretax", "TAX": "tax", "InterestExpense": "interest"}),
         ("TaiwanStockBalanceSheet", {"TotalAssets": "assets", "Liabilities": "liabilities",
-            "Equity": "equity", "EquityAttributableToOwnersOfParent": "parent_equity"}),
+            "Equity": "equity", "EquityAttributableToOwnersOfParent": "parent_equity",
+            "CurrentAssets": "current_assets", "CurrentLiabilities": "current_liabilities",
+            "CashAndCashEquivalents": "cash", "Inventories": "inventory", "AccountsReceivableNet": "receivables"}),
         ("TaiwanStockCashFlowsStatement", {"CashFlowsFromOperatingActivities": "operating_cash_flow",
             "PropertyAndPlantAndEquipment": "capex"}))
     facts = []
@@ -361,7 +365,32 @@ def tw_history_financials(asset, client):
     return facts
 
 
+def tw_multiples(asset, client):
+    url = "https://api.finmindtrade.com/api/v4/data?" + urllib.parse.urlencode({
+        "dataset": "TaiwanStockPER", "data_id": asset["symbol"], "start_date": f"{date.today().year-5}-01-01"})
+    payload = client.json(url, finmind=True)
+    months = {}
+    for row in payload.get("data") or []:
+        if row.get("stock_id") != asset["symbol"]:
+            continue
+        stamp = date.fromisoformat(row["date"]).isoformat()
+        if stamp <= date.today().isoformat() and stamp > months.get(stamp[:7], {}).get("date", ""):
+            months[stamp[:7]] = dict(date=stamp, pe=number(row.get("PER")), pb=number(row.get("PBR")))
+    if not months:
+        raise ValueError("FinMind 未提供歷史估值")
+    latest = max(r["date"] for r in months.values())
+    return list(months.values()), evidence("月末本益比與股價淨值比", url, "FinMind", latest, latest, kind="歷史估值")
+
+
 SEC_TAGS = {
+    "cash": ("CashAndCashEquivalentsAtCarryingValue",), "inventory": ("InventoryNet",),
+    "receivables": ("AccountsReceivableNetCurrent",), "current_assets": ("AssetsCurrent",),
+    "current_liabilities": ("LiabilitiesCurrent",), "long_debt": ("LongTermDebtNoncurrent",),
+    "short_debt": ("DebtCurrent",), "tax": ("IncomeTaxExpenseBenefit",),
+    "pretax": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",),
+    "interest": ("InterestExpenseNonOperating", "InterestExpense"),
+    "dividends": ("PaymentsOfDividendsCommonStock", "PaymentsOfDividends"),
+    "buybacks": ("PaymentsForRepurchaseOfCommonStock",), "da": ("DepreciationDepletionAndAmortization",),
     "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"),
     "net_income": ("NetIncomeLoss",), "gross_profit": ("GrossProfit",),
     "operating_income": ("OperatingIncomeLoss",),
@@ -397,7 +426,8 @@ def sec_fundamentals(asset, client):
                     if not (75 <= days <= 105 or 350 <= days <= 380 or
                             metric in ("operating_cash_flow", "capex") and 150 <= days <= 290):
                         continue
-                elif metric not in ("assets", "liabilities", "equity", "shares"):
+                elif metric not in ("assets", "liabilities", "equity", "shares", "current_assets",
+                                     "current_liabilities", "cash", "inventory", "receivables", "short_debt", "long_debt"):
                     continue
                 key = (start or "", end)
                 if key not in selected or row.get("filed", "") > selected[key].get("filed", ""):
@@ -436,7 +466,10 @@ def sec_filings(asset, client):
     if not cik:
         return []
     url = "https://data.sec.gov/submissions/CIK%010d.json" % int(cik)
-    recent = client.json(url, sec=True)["filings"]["recent"]
+    payload = client.json(url, sec=True)
+    if str(payload.get("sic", ""))[:2] in {"60", "61", "62", "63", "64"}:
+        asset["sector"] = "金融"
+    recent = payload["filings"]["recent"]
     result = []
     for form, filed, accession, document in zip(recent["form"], recent["filingDate"],
                                                 recent["accessionNumber"], recent["primaryDocument"]):
@@ -519,6 +552,10 @@ def collect(asset, client):
         data["facts"] = client.attempt("台股財務", lambda: tw_fundamentals(asset, client), [])
         if asset["type"] == "股票":
             data["facts"] += client.attempt("台股歷史財務", lambda: tw_history_financials(asset, client), [])
+            history = client.attempt("歷史估值", lambda: tw_multiples(asset, client))
+            if history:
+                data["multiples"], ref = history
+                data["sources"].append(ref)
         fund = asset.get("fund")
         if fund:
             data["fund"] = {"index": fund.get("標的指數/追蹤指數名稱"),

@@ -246,7 +246,7 @@ async function drawOverview() {
       b.append(element("small",r?quote(r.latest):"尚未研究"));list.append(b);
     }
     side.append(list,button("管理自選與批次 →",()=>{location.hash="watch";},"quiet"));
-    const events=panel("重大事件"), forecast=panel("12 個月情境");
+    const events=panel("重大事件"), forecast=projectionPanel(data);
     if(!data.events.length)events.append(element("p","此快照沒有 L2 或 L3 事件。","muted"));
     for(const e of data.events.slice(0,5)){
       const article=element("div",undefined,"event");
@@ -254,14 +254,181 @@ async function drawOverview() {
       events.append(article);
     }
     const detail=link(item,"查看全部事件 →");detail.href+="#s4";detail.className="quiet";events.append(detail);
-    for(const [key,name] of Object.entries(cases))kv(forecast,name,band(data.bands[key]));
-    forecast.append(element("p",(data.method||"暫無資料")+"。報酬區間為假設，非保證。","muted"));
-    for(const [k,v] of Object.entries(data.tech))kv(forecast,k,v||"—");
-    grid.append(chart,side,events,moodPanel(data),forecast);
+    grid.append(chart,side,modelPanel(item,data),riskPanel(data),forecast,moodPanel(data));
     const info=element("p",item.key+" · "+data.type+"　研究快照 "+formatStamp(item.stamp)+"　來源警告 "+data.limitations+" 項，詳見報告第 18 節","muted");
-    root.replaceChildren(info,metrics,sourceHealth(item,data),grid);
+    root.replaceChildren(info,metrics,sourceHealth(item,data),grid,validationPanel(data));
     setControls();
   }catch(error){if(id===overviewVersion)root.replaceChildren(element("p",error.message,"error"));}
+}
+function modelTable(headers,rows) {
+  const wrap=element("div",undefined,"scroll model-table"), t=element("table");
+  for(const [i,row] of [headers,...rows].entries()){
+    const tr=element("tr");
+    for(const val of row)tr.append(element(i?"td":"th",val??"—"));
+    t.append(tr);
+  }
+  wrap.append(t);return wrap;
+}
+function sensitivities(data){
+  const model=data.model, d=model.dcf;
+  const wrap=element("details",undefined,"model-tools");
+  wrap.append(element("summary","估值敏感度試算"));
+  const fields=element("div",undefined,"model-fields"), result=element("div");
+  const controls=[];
+  function control(label,initial,min,max){
+    const box=element("label",label), input=element("input");
+    input.type="number";input.min=min;input.max=max;input.step="any";input.required=true;
+    input.value=initial==null?"":Number(initial.toFixed(4));input.defaultValue=input.value;
+    input.oninput=update;box.append(input);fields.append(box);controls.push(input);return input;
+  }
+  const eps=control("近四季 EPS",model.trailing,0,1e7);
+  const pe=control("目標 PE（倍）",model.multiples.pe.quantiles?.[2]??model.multiples.pe.current,0,10000);
+  const growth=control("EPS 年成長 %",model.growth??0,-99,500);
+  const cash=control("每股現金流",d?.cash,0,1e7);
+  const cg=control("現金流年成長 %",d?.growth??0,-90,100);
+  const rate=control("折現率 %",d?.rate??10,.1,100);
+  const end=control("終值成長 %",d?.terminal??2,-20,20);
+  function update(){
+    const value=x=>x.validity.valid?x.valueAsNumber:NaN;
+    const target=value(eps)*(1+value(growth)/100)*value(pe);
+    const a=value(cash), g=value(cg), r=value(rate), t=value(end);
+    result.replaceChildren();
+    kv(result,"12 個月 EPS × PE",target>0?data.currency+" "+num(target):"請輸入有效正值");
+    if(a>0&&Number.isFinite(g)&&r>t){
+      const ratio=(100+g)/(100+r);
+      const pv=a*([1,2,3,4,5].reduce((v,i)=>v+ratio**i,0)+ratio**5*(100+t)/(r-t));
+      kv(result,"五年現金流及終值折現",data.currency+" "+num(pv));
+    }else kv(result,"現金流折現",r<=t?"折現率須高於終值成長率":"待輸入正現金流與有效成長率");
+    if(target>0) result.append(modelTable(["EPS 年成長","PE −10%","目標 PE","PE ＋10%"],
+        [-5,0,5].map(x=>[num(value(growth)+x)+"%",...[.9,1,1.1].map(y=>
+          target>0&&value(growth)+x>-100?num(value(eps)*(1+(value(growth)+x)/100)*value(pe)*y):"—")])));
+  }
+  wrap.append(element("p",(d?.basis||"缺少可用的每股現金流，可自行輸入")+"。只在此頁試算，不寫入研究或評分。","muted"),
+    fields,result,button("還原假設",()=>{for(const input of controls)input.value=input.defaultValue;update();}));
+  update();return wrap;
+}
+function overlapPanel(item,data) {
+  const node=element("div",undefined,"model-tools"), picker=element("select"), output=element("div");
+  const choices=latestItems().filter(x=>x.key!==item.key&&x.latest?.type==="ETF"&&x.key.slice(0,2)===item.key.slice(0,2));
+  picker.setAttribute("aria-label","比較 ETF 持股");
+  picker.append(new Option("選擇同市場 ETF 比較持股",""));
+  for(const x of choices)picker.append(new Option(symbolName(x),x.key));
+  picker.onchange=async()=>{
+    const key=picker.value,selected=choices.find(x=>x.key===key);output.replaceChildren();
+    if(!selected)return;
+    try{
+      const other=await snapshot(selected);
+      if(key!==picker.value)return;
+      const a=data.model,b=other.model;
+      if(!a.holdings_date||!b.holdings_date||!a.weight||!b.weight||a.weight>101||b.weight>101){
+        output.textContent="缺少有效持股或持股日期，無法比較。";return;
+      }
+      const entries=Object.entries(data.holdings).filter(([k])=>other.holdings[k]>0)
+        .map(([k,v])=>[k,Math.min(v,other.holdings[k])]).sort((x,y)=>y[1]-x[1]);
+      const partial=!a.complete||!b.complete||a.holdings_date!==b.holdings_date;
+      kv(output,partial?"已揭露部位交集（部分或異日）":"同日持股重疊率",num(entries.reduce((s,x)=>s+x[1],0))+"%");
+      output.append(element("small",a.holdings_date+" 與 "+b.holdings_date+" · 逐檔取較小權重相加，不補足缺漏部位。"));
+      if(entries.length)output.append(modelTable(["共同代號","重疊權重"],entries.slice(0,10).map(([k,v])=>[k,num(v)+"%"])));
+    }catch(e){output.textContent=e.message;}
+  };
+  node.append(element("h3","ETF 持股重疊"),picker,output);
+  if(!choices.length)node.append(element("small","請先研究另一檔同市場 ETF。"));
+  return node;
+}
+function modelPanel(item,data){
+  const m=data.model, fund=data.type==="ETF", p=panel(fund?"ETF 結構與追蹤品質":"財務品質與估值");
+  if(data.preview)p.append(element("p","舊快照依原有資料試算，原評分與預測不變。更新研究可取得新版評分及追蹤。","muted"));
+  if(fund){
+    p.append(element("p",m.index||"未取得追蹤指數"));
+    if(!m.complete)p.append(element("p","持股揭露不完整或日期不符，未評估整體集中度。","quality-warn"));
+    if(!m.tracking)p.append(element("small","缺少可比的含息淨值與目標指數，追蹤誤差未評估。","muted"));
+    for(const [key,label] of [["management","經理費"],["custody","保管費"],["rules","調整規則"]])
+      if(m.fund_profile?.[key])p.append(element("p",label+" · "+m.fund_profile[key]));
+  }else{
+    p.append(element("small",(m.sector||m.profile)+" · 當月以前最近 60 個可用月份，至少 12 個月才計算百分位。","muted"));
+    p.append(modelTable(["倍數","目前","月數","P10／中位／P90","百分位"],Object.entries(m.multiples).map(([k,v])=>
+      [k.toUpperCase(),num(v.current),v.n,v.quantiles?[0,2,4].map(i=>num(v.quantiles[i])).join("／"):"—",
+       v.percentile==null?"—":num(v.percentile)+"%"])));
+  }
+  if(m.metrics.length)p.append(modelTable(["指標","數值","資料期","計算口徑"],m.metrics.map(r=>[r.name,num(r.value)+r.unit,r.period,r.method])));
+  if(fund)p.append(overlapPanel(item,data));
+  else if(!data.quality.blocks.length&&m.profile!=="金融業")p.append(sensitivities(data));
+  const rating=data.rating;
+  if(rating?.weights){
+    const details=element("details",undefined,"model-tools");
+    details.append(element("summary","評分依據 · 涵蓋 "+rating.coverage+"%"),
+      modelTable(["項目","權重","分數","依據"],Object.entries(rating.items).map(([k,v])=>
+        [rating.labels[k],rating.weights[k]+"%",num(v.score),v.rationale])));
+    p.append(details);
+  }
+  return p;
+}
+function riskPanel(data) {
+  const p=panel("下行風險"),r=data.risk;
+  if(r?.n){
+    for(const [k,l] of [["var","單日 VaR 95%"],["cvar","單日 CVaR 95%"],["downside","年化下行波動"],["drawdown","最大回撤"]])
+      kv(p,l,num(r[k])+"%");
+    kv(p,"大盤 Beta",num(r.beta));kv(p,"谷底至收復",r.recovery==null?"尚未收復":r.recovery+" 個交易日");
+    p.append(element("small","風險樣本 "+r.n+" 日 · 最大回撤採全部日線，從 "+r.peak+" 至 "+r.trough+"。","muted"));
+    if(r.beta!=null){
+      const stress=element("details",undefined,"model-tools");
+      stress.append(element("summary","大盤與匯率壓力測試"));
+      const s=element("label","大盤跌幅 %"), input=element("input"), fx=element("input");
+      const f=element("label","計價幣別相對投資人本幣變動 %");
+      for(const field of [input,fx]){
+        field.type="number";field.min=-50;field.max=50;field.value=0;field.required=true;
+      }
+      input.min=0;input.value=10;s.append(input);f.append(fx);
+      const result=element("div");
+      function update(){
+        result.replaceChildren();
+        if(!input.validity.valid||!fx.validity.valid){result.textContent="大盤跌幅須介於 0～50，匯率介於 −50～50。";return;}
+        const loss=Math.max(-1,-r.beta*input.valueAsNumber/100);
+        kv(result,"本幣情境報酬",num(((1+loss)*(1+fx.valueAsNumber/100)-1)*100)+"%");
+      }
+      input.oninput=fx.oninput=update;update();
+      stress.append(s,f,result,element("small","假設報酬隨大盤按 Beta 線性變動，再換算匯率，未估避險效果。","muted"));
+      p.append(stress);
+    }
+  }else p.append(element("p","缺少足夠且通過檢查的行情。","muted"));
+  for(const [k,v] of Object.entries(data.tech))if(k!=="歷史最大回撤"||!r?.n)kv(p,k,v||"—");
+  return p;
+}
+function projectionPanel(data){
+  const p=panel("情境與模型比較"), tabs=element("div",undefined,"periods"),view=element("div");
+  p.append(tabs,view);
+  function show(months){
+    for(const b of tabs.children)b.setAttribute("aria-pressed",String(+b.dataset.months===months));
+    const active=data.selected.find(g=>g.months===months);
+    view.replaceChildren();
+    if(!active){view.append(element("p","此期間沒有可用模型，請核對資料健康中心。","muted"));return;}
+    view.append(element("h3",active.method),element("p",active.basis==="adjusted"?"還原報酬等值，非除息後市價。":"價格情境 · "+data.currency,"muted"));
+    view.append(modelTable(["情境","價格區間","報酬區間","假設"],active.bands.map(b=>
+      [cases[b.case],num(b.low_price)+"～"+num(b.high_price),band([b.low_return,b.high_return]),b.assumptions||"歷史分位帶"])));
+    for(const g of data.models.filter(x=>x.months===months&&x.method!==active.method))
+      kv(view,g.method+" · "+(g.basis==="adjusted"?"還原":"價格"),band([g.bands[0].low_return,g.bands[2].high_return]));
+    view.append(element("small","候選模型顯示悲觀下限到樂觀上限。情境區間不代表統計信賴區間。","muted"));
+  }
+  for(const m of [1,3,6,12,36]){
+    const b=button(m+" 月",()=>show(m),"quiet");b.dataset.months=m;tabs.append(b);
+  }
+  show(12);return p;
+}
+function validationPanel(data){
+  const p=panel("預測追蹤與回測"), perf=data.performance;
+  const metrics=rows=>modelTable(["模型","月","起點數","MAE","RMSE","方向一致","覆蓋率","平均寬度","零報酬 MAE"],
+    rows.map(v=>[v.method,v.months,v.origins,num(v.mae_pct),num(v.rmse_pct),
+      v.direction==null?"—":num(v.direction*100)+"%",v.coverage==null?"—":num(v.coverage*100)+"%",num(v.width_pct),num(v.flat_mae_pct)]));
+  p.append(element("p","每月採 21 個交易日。誤差及寬度為百分點。舊版研究不追溯建立預測。","muted"));
+  p.append(element("h3","實際到期 · 追蹤中 "+(perf.pending??0)+" 筆 · 排除 "+(perf.excluded??0)+" 筆"));
+  if(perf.stats?.length){
+    p.append(metrics(perf.stats),modelTable(["模型","月","研究日","到期日","預估中樞","實際報酬"],
+      perf.recent.map(r=>[r.method,r.months,r.issued,r.maturity,num(r.center)+"%",num(r.actual)+"%"])));
+  }else p.append(element("p","尚無到期紀錄，下次研究時會自動比對。","muted"));
+  const historical=data.models.filter(g=>g.validation).map(g=>({...g.validation,method:g.method,months:g.months}));
+  if(historical.length)p.append(element("h3","歷史分位帶 · 樣本外回測"),metrics(historical),
+    element("small","樣本期間重疊，少於 10 個起點時僅供描述。這組回測只適用於歷史分位帶。","muted"));
+  return p;
 }
 function priceChart(plot,data,days) {
   const rows=data.prices.slice(-days);

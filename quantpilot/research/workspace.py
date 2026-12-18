@@ -5,7 +5,8 @@ import re
 from datetime import date
 from functools import lru_cache
 
-from .analysis import latest_facts
+from .analysis import financials, latest_facts, technical
+from . import etf, valuation, forecast
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events
@@ -60,7 +61,7 @@ def _summary(path, modified):
     data = report.get("research", {}).get("data", {})
     snap = report.get("snapshot", {})
     today = date.fromisoformat(report["date"])
-    prices, _, check = assess(asset, data, report.get("errors", []), today)
+    prices, benchmark, check = assess(asset, data, report.get("errors", []), today)
     check["legacy"] = "quality" not in report
     mood = report.get("sentiment", {})
     items = report.get("events", [])
@@ -93,7 +94,24 @@ def _summary(path, modified):
     outlook = {} if check["blocks"] else next((g for g in report.get("scenarios", []) if g["months"] == 12), {})
     if check["blocks"]:
         tech = {}
+    valid = [] if check["blocks"] else prices
+    model = report.get("model")
+    if model is None:
+        if asset["type"] == "ETF":
+            model = etf.analyse(asset, data, valid, technical(valid), check["date"] or report["date"])
+        else:
+            model = valuation.stock(asset, data, financials(data.get("facts", [])), check, [])
+    for m in model["metrics"]:
+        metrics[m["name"]] = [m["value"], m["unit"], m["period"]]
+    for key, v in model.get("multiples", {}).items():
+        if v.get("percentile") is not None:
+            metrics[key.upper()+" 歷史百分位"] = [v["percentile"], "%", check["date"]]
+    selected = [] if check["blocks"] else report.get("scenarios", [])
     return {
+        "model": model, "preview": "model" not in report, "rating": report.get("rating", {}),
+        "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
+        "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark),
+        "selected": selected, "models": [] if check["blocks"] else report.get("alternatives", selected),
         "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
         "date": report["date"], "quoteDate": check["date"], "price": check["price"] if data else snap.get("price"),
         "quality": check, "moodDetail": {k: mood.get(k) for k in ("windows", "heat", "signals")},

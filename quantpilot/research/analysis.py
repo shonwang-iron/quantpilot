@@ -206,11 +206,27 @@ def financials(facts, price=None):
     return {"latest": current, "derived": derived, "comparisons": comparisons}
 
 
+HORIZONS = {1: 21, 3: 63, 6: 126, 12: 252, 36: 756}
+
+
+def validation(points):
+    # Percentage points. Flat return is the out-of-sample baseline.
+    errors = [pred-actual for pred, actual, lo, hi in points]
+    def direction(x):
+        return (x > 0) - (x < 0)
+    return dict(origins=len(points), mae_pct=mean(map(abs, errors)) if points else None,
+                rmse_pct=math.sqrt(mean(x*x for x in errors)) if points else None,
+                coverage=mean(lo <= actual <= hi for _, actual, lo, hi in points) if points else None,
+                width_pct=mean(hi-lo for _, _, lo, hi in points) if points else None,
+                direction=mean(direction(p) == direction(a) for p, a, _, _ in points) if points else None,
+                flat_mae_pct=mean(abs(a) for _, a, _, _ in points) if points else None)
+
+
 def historical_scenarios(prices):
     """Empirical return bands, with a purged expanding-window evaluation."""
     closes = [r["adjusted"] for r in prices]
     output = []
-    for months, horizon in ((1, 21), (3, 63), (6, 126), (12, 252), (36, 756)):
+    for months, horizon in HORIZONS.items():
         if len(closes) < 2 * horizon + 60:
             continue
         returns = [closes[i + horizon] / closes[i] - 1 for i in range(len(closes) - horizon)]
@@ -218,7 +234,7 @@ def historical_scenarios(prices):
             continue
         bands = [(name, quantile(returns, lo) * 100, quantile(returns, hi) * 100)
                  for name, lo, hi in (("Bear", .1, .35), ("Base", .35, .65), ("Bull", .65, .9))]
-        errors, covered = [], []
+        points = []
         first = max(horizon + 30, int(len(returns) * .7))
         for i in range(first, len(returns), max(21, horizon // 4)):
             # At origin i, only labels ending before i are available.
@@ -226,49 +242,50 @@ def historical_scenarios(prices):
             if len(training) < 30:
                 continue
             median = quantile(training, .5)
-            errors.append(abs(median - returns[i]) * 100)
-            covered.append(quantile(training, .1) <= returns[i] <= quantile(training, .9))
+            points.append((median*100, returns[i]*100, quantile(training, .1)*100, quantile(training, .9)*100))
         output.append({"months": months, "method": "歷史調整價報酬分位帶",
                        "bands": [{"case": name, "low_return": lo, "high_return": hi}
                                  for name, lo, hi in bands],
                        "samples": len(returns), "overlapping": True,
-                       "validation": {"origins": len(errors), "mae_pct": mean(errors) if errors else None,
-                                      "coverage": mean(covered) if covered else None}})
+                       "basis": "adjusted", "center": quantile(returns, .5)*100, "validation": validation(points)})
     return output
 
 
-def valuation_stress(price, pe):
+def valuation_stress(price, pe, *, eps=None, multiples=None, growth=0):
+    """Absolute exit multiples rather than a percentage of current PE."""
     if not price or not pe or price <= 0 or pe <= 0:
         return []
-    eps = price / pe
+    # Default grid is for standalone sensitivity tests only. Reports pass observed percentiles.
+    anchors = multiples if multiples is not None else [8, 12, 16, 20, 24]
+    base = price/pe if eps is None else eps
+    if base <= 0 or len(anchors) != 5 or min(anchors) <= 0 or anchors != sorted(anchors):
+        return []
+    central = max(-15, min(20, growth))
     result = []
-    # Explicit hypothetical assumptions, for sensitivity only.
     for months in (1, 3, 6, 12, 36):
         cases = []
-        for case, g_low, g_high, m_low, m_high in (
-            ("Bear", -.15, -.05, -.25, -.10), ("Base", -.02, .05, -.10, .10),
-            ("Bull", .05, .20, .10, .25)):
-            lo = eps * (1 + g_low) ** (months / 12) * pe * (1 + m_low)
-            hi = eps * (1 + g_high) ** (months / 12) * pe * (1 + m_high)
-            cases.append({"case": case, "low_price": lo, "high_price": hi,
-                          "low_return": (lo / price - 1) * 100, "high_return": (hi / price - 1) * 100,
-                          "assumptions": "年化 EPS 成長 %.0f%%～%.0f%%，本益比變動 %.0f%%～%.0f%%" %
-                          (100*g_low, 100*g_high, 100*m_low, 100*m_high), "weight": None})
-        result.append({"months": months, "method": "假設性 EPS／本益比敏感度", "bands": cases})
+        for name, a, b, start, end in (("Bear", -15, -5, 0, 1), ("Base", -5, 5, 1, 3),
+                                       ("Bull", 5, 15, 3, 4)):
+            # Gradual repricing towards historical multiples over the first year.
+            blend = min(1, months/12)
+            low, high = [pe*(1-blend) + anchors[k]*blend for k in (start, end)]
+            lo = base*(1+(central+a)/100)**(months/12)*low
+            hi = base*(1+(central+b)/100)**(months/12)*high
+            cases.append(dict(case=name, low_price=lo, high_price=hi, low_return=(lo/price-1)*100,
+                              high_return=(hi/price-1)*100, weight=None,
+                              assumptions=f"EPS {base:.2f}，年增 {central+a:.1f}～{central+b:.1f}%，期末 PE {low:.2f}～{high:.2f} 倍"))
+        result.append(dict(months=months, method="EPS × 歷史 PE 敏感度" if multiples else "假設性 EPS × PE 壓力測試",
+                           bands=cases, basis="close"))
     return result
 
 
-def scores(fin, tech, mood, ai=None, is_fund=False):
-    values = {}
+def scores(fin, tech, mood, ai=None, is_fund=False, model=None):
+    if is_fund:
+        from .etf import rating
+        return rating(model or {}, mood)
+    values = dict((model or {}).get("scores", {}))
     def set_score(key, value, reason):
         values[key] = {"score": max(0, min(100, value)), "rationale": reason}
-    growth = (fin["comparisons"].get("revenue_yoy") or fin["comparisons"].get("revenue_ytd_yoy")
-              or fin["latest"].get("monthly_revenue_yoy"))
-    if growth and not is_fund:
-        set_score("fundamental", 50 + growth["value"], "營收同期成長率 %.1f%%，50 + 成長率" % growth["value"])
-    debt = fin["derived"].get("liabilities_ratio")
-    if debt and not is_fund:
-        set_score("financial", 100 - debt["value"], "權益占資產比率 %.1f%%，金融業適用性有限" % (100-debt["value"]))
     if tech.get("averages", {}).get("20") and tech["averages"].get("60"):
         ma = tech["averages"]
         set_score("technical", 75 if ma["20"] > ma["60"] else 25,
@@ -283,12 +300,17 @@ def scores(fin, tech, mood, ai=None, is_fund=False):
         if key in SCORE_KEYS and key not in values and value is not None and 0 <= value <= 100:
             values[key] = {"score": value, "rationale": "AI 研究推論：" + row["rationale"],
                            "urls": row["urls"]}
-    for key in SCORE_KEYS:
+    return combine(values, WEIGHTS, LABELS)
+
+
+def combine(values, weights, labels):
+    for key in weights:
         values.setdefault(key, {"score": None, "rationale": "資料不足，未評估"})
-    coverage = sum(WEIGHTS[k] for k, v in values.items() if v["score"] is not None)
-    subtotal = sum(WEIGHTS[k] * v["score"] / 100 for k, v in values.items() if v["score"] is not None)
+    coverage = sum(weights[k] for k, v in values.items() if v["score"] is not None)
+    subtotal = sum(weights[k] * v["score"] / 100 for k, v in values.items() if v["score"] is not None)
     total = subtotal if coverage == 100 else None
     label = ("資料不足，無完整總分" if total is None else "研究條件高度正向" if total >= 85 else
              "研究條件偏正向" if total >= 70 else "中性觀察" if total >= 55 else
              "風險偏高" if total >= 40 else "高度風險")
-    return {"items": values, "coverage": coverage, "weighted_points": subtotal, "total": total, "label": label}
+    return {"items": {key: values[key] for key in weights}, "coverage": coverage, "weighted_points": subtotal,
+            "total": total, "label": label, "labels": labels, "weights": weights}

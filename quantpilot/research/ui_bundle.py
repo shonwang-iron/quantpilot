@@ -13,7 +13,7 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PORT = 8765
 FILES = {"ui.html": "text/html", "ui.js": "text/javascript",
          "desk.js": "text/javascript", "ui.css": "text/css"}

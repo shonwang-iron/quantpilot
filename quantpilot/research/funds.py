@@ -30,8 +30,8 @@ class TextParts(HTMLParser):
             self.parts.append(data.strip())
 
 
-def yuanta_holdings(client):
-    url = "https://www.yuantaetfs.com/product/detail/0050/ratio"
+def yuanta_holdings(client, symbol="0050"):
+    url = f"https://www.yuantaetfs.com/product/detail/{symbol}/ratio"
     parser = TextParts()
     parser.feed(client.get(url).decode("utf-8", errors="replace"))
     parts = parser.parts
@@ -58,29 +58,56 @@ def yuanta_holdings(client):
     if not rows or not match:
         raise ValueError("元大持股頁格式或交易日期無法辨識")
     day = match.group(1).replace("/", "-")
-    return rows, evidence("0050 持股比重", url, "元大投信", day, day, True, "基金持股")
+    return rows, evidence(symbol + " 持股比重", url, "元大投信", day, day, True, "基金持股")
 
 
-def yuanta_flow(client):
-    url = "https://www.yuantaetfs.com/tradeInfo/pcf/0050"
+def yuanta_flow(client, symbol="0050"):
+    url = f"https://www.yuantaetfs.com/tradeInfo/pcf/{symbol}"
     parser = TextParts()
     parser.feed(client.get(url).decode("utf-8", errors="replace"))
     parts = parser.parts
-    def following(label):
+    def following(*labels):
         for i, part in enumerate(parts):
-            if part.rstrip("：: ").casefold() == label.casefold() and i+1 < len(parts):
+            if part.rstrip("：: ").casefold() in [x.casefold() for x in labels] and i+1 < len(parts):
                 return parts[i+1]
-        raise ValueError("官方申贖頁缺少欄位 " + label)
-    shares = number(following("Total Outstanding Shares"))
-    change = number(following("Net Change in Outstanding Shares"))
-    nav = number(following("NAV Per Share").replace("NTD", ""))
-    match = re.search(r"Trade Date\s*[:：]?\s*(20\d{2}/\d{2}/\d{2})", " ".join(parts), re.I)
+        raise ValueError("官方申贖頁缺少欄位 " + labels[0])
+    shares = number(following("Total Outstanding Shares", "已發行受益權單位總數", "已發行單位總數"))
+    change = number(following("Net Change in Outstanding Shares", "與前日已發行單位差異數",
+                              "受益權單位數增減", "已發行單位數增減"))
+    nav = number(re.sub(r"NTD|NT\$|新台幣|元|\$", "", following("NAV Per Share", "每單位淨值",
+                      "每受益權單位淨資產價值", "每受益權單位淨資產價值(元)")))
+    text = " ".join(parts)
+    match = re.search(r"(20\d{2}/\d{2}/\d{2})\s*(?:NAV Per Share|每受益權單位淨資產價值)", text, re.I)
+    if not match:
+        match = re.search(r"(?:Trade Date|交易日期)\s*[:：]?\s*(20\d{2}/\d{2}/\d{2})", text, re.I)
     if not match or shares is None:
         raise ValueError("元大申贖資料格式無法辨識")
     day = match.group(1).replace("/", "-")
     return {"outstanding_units": shares, "net_unit_change": change, "nav": nav,
             "estimated_flow": change * nav if change is not None and nav is not None else None,
             "evidence": evidence("基金申贖資料", url, "元大投信", day, day, True, "基金資料")}
+
+
+def yuanta_profile(client, symbol):
+    url = f"https://www.yuantaetfs.com/product/detail/{symbol}/Basic_information"
+    parser = TextParts()
+    parser.feed(client.get(url).decode("utf-8", errors="replace"))
+    text = " ".join(parser.parts)
+    def extract(pattern):
+        m = re.search(pattern, text, re.I)
+        return m[1].strip()[:320] if m else None
+    management = extract(r"(?:Management Fee|經理費)\s*(.*?)\s*(?:Custodian Fee|保管費)")
+    custody = extract(r"(?:Custodian Fee|保管費)\s*(.*?)\s*(?:Index Profile|指數介紹)")
+    rules = extract(r"(?:Adjustment Rule|成分股審核與調整)\s*(.*?)\s*(?:是否Smart|Smart Beta|客製化指數|是否為)")
+    roe = number(extract(r"(?:\bROE|股東權益報酬率\s*[（(]%[）)])\s*(-?[\d.]+)"))
+    period = extract(r"(?:ETF Characteristic|基金特性|基金特色|投資組合特性|基金指標|基金特性指標)\s*(20\d\d/\d\d/\d\d)")
+    if not period:
+        period = extract(r"(20\d\d/\d\d/\d\d)\s*(?:ETF數值係以|本益比|P/E Ratio)")
+    if not management and not rules and roe is None:
+        raise ValueError("元大費率與指數資料無法辨識")
+    return dict(management=management, custody=custody, rules=rules, roe=roe,
+                evidence=evidence("費率、指數及持股特性", url, "元大投信",
+                                  period.replace("/", "-") if period else None, official=True, kind="基金概況"))
 
 
 def xlsx_rows(payload):
@@ -150,9 +177,13 @@ def concentration(rows):
 
 def collect_fund(asset, client, data):
     symbol = asset["symbol"]
-    if symbol == "0050" and asset["market"] == "TW":
-        result = client.attempt("元大官方持股", lambda: yuanta_holdings(client))
-        flow = client.attempt("元大基金申贖", lambda: yuanta_flow(client))
+    if symbol in ("0050", "0056") and asset["market"] == "TW":
+        result = client.attempt("元大官方持股", lambda: yuanta_holdings(client, symbol))
+        profile = client.attempt("元大基金概況", lambda: yuanta_profile(client, symbol))
+        if profile:
+            data["fund"]["profile"] = profile
+            data["sources"].append(profile["evidence"])
+        flow = client.attempt("元大基金申贖", lambda: yuanta_flow(client, symbol))
         if flow:
             data["fund"]["flow"] = flow
         if result:
