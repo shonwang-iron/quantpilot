@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai, quality, refresh
+from . import ai, quality, refresh, research_inputs
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -123,6 +123,7 @@ def run(query, root, no_ai=False, retry=None):
                              if not e.startswith(prefixes + ("AI 網路研究", "L3 補充研究", "未設定 OPENAI_API_KEY")))
     else:
         data = collect(asset, client)
+    research_inputs.attach(root, asset, data, client.errors)
     result = supplement = None
     if not no_ai and os.environ.get("OPENAI_API_KEY"):
         print("正在進行網路 AI 研究…", flush=True)
@@ -141,6 +142,7 @@ def run(query, root, no_ai=False, retry=None):
     if supplement and result:
         result["sources"] += supplement.get("sources", [])
     report = build(asset, data, result, client.errors, previous, state)
+    state["forecast_log"] = report.pop("_forecast_log")
     for review in (supplement or {}).get("reviews", []):
         report["sections"][15]["blocks"].append({"type": "text", "kind": "L3 補充研究",
             "text": review["title"] + "　" + review["findings"] + "\n" + " ".join(review["urls"])})

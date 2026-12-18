@@ -12,6 +12,11 @@
 nav{gap:25px;flex:1}nav a{color:#c3d2e0;text-decoration:none;white-space:nowrap;line-height:67px;border-bottom:3px solid transparent;font-weight:600}
 nav a[aria-current=page],nav a:hover{color:#78efdc;border-color:#45d7c1}
 #theme{background:#253e56;color:white;font-size:21px;padding:3px 11px}
+.model-table{margin:12px 0;max-height:340px}.model-table :is(td,th){min-width:70px;white-space:nowrap;padding:9px;font-size:.9rem}
+.model-table th{position:sticky;top:0}.model-table td:last-child{white-space:normal;min-width:115px;overflow-wrap:anywhere}
+.model-tools{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.model-tools summary{cursor:pointer;color:var(--accent);font-weight:600}
+.model-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}.model-fields input{width:100%;display:block}
+.model-tools>select{margin:8px 0;width:100%}.desk-grid .periods{flex-wrap:wrap}.desk-grid .pair{overflow-wrap:anywhere;flex-wrap:wrap}
 .health summary{cursor:pointer;color:var(--accent);font-weight:600;padding-top:10px}
 .health p,.health small{margin:5px 0;overflow-wrap:anywhere}
 .health-source{display:grid;grid-template-columns:1.15fr .85fr 1fr 1.35fr auto;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}

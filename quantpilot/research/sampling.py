@@ -38,7 +38,8 @@ def ranked_events(events, today):
 def basis(row):
     period = row.get("period") or ""
     metric = row["metric"]
-    if metric in ("assets", "equity", "liabilities", "shares", "parent_equity"):
+    if metric in ("assets", "equity", "liabilities", "shares", "parent_equity", "current_assets",
+                  "current_liabilities", "cash", "inventory", "receivables", "long_debt", "short_debt"):
         return "期末"
     if metric.endswith("_ytd") or (re.fullmatch(r"\d{4}-Q[1-4]", period)
                                    and metric in ("gross_margin", "operating_margin")):

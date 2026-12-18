@@ -117,7 +117,11 @@ def coverage(report, facts, events, windows):
         check("basics", "申贖與資金流", (fund.get("flow") or {}).get("estimated_flow") is not None)
         details = (report.get("research", {}).get("ai") or {}).get("fund_details", [])
         for label, pattern in (("基金費用", "費用|費率|管理費|經理費"), ("追蹤誤差", "追蹤誤差")):
-            check("basics", label, False, "請核對發行商公告",
+            cost = label == "基金費用"
+            ready = data.get("inputs", {}).get("expense_pct") is not None if cost else bool(
+                report.get("model", {}).get("tracking"))
+            check("basics", label, ready, "請核對發行商公告",
+                  (cost and bool(fund.get("profile", {}).get("management"))) or
                   any(re.search(pattern, item["name"]) for item in details))
     else:
         for kind, expected in (("單季", 8), ("年度", 5)):

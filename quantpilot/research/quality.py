@@ -5,6 +5,8 @@ import math
 
 # Name, affected analysis, matching collector diagnostics.
 SOURCES = {
+    "profile": ("元大基金概況", "ETF 費率與指數", ("元大基金概況",)),
+    "multiples": ("FinMind 歷史估值", "估值百分位", ("歷史估值",)),
     "history": ("歷史日線", "技術、情境", ("歷史價格", "交易所歷史價格", "台股月線")),
     "quote": ("交易所收盤", "報價、估值", ("交易所最新價格",)),
     "institutions": ("三大法人", "法人動向", ("三大法人",)),
@@ -28,11 +30,11 @@ def available(asset):
     if tw:
         keys += ["quote", "institutions"]
         if not etf:
-            keys += ["tw", "finmind"]
+            keys += ["tw", "finmind", "multiples"]
     elif not etf:
         keys += ["sec", "filings"]
-    if etf and tw and asset["symbol"] == "0050":
-        keys += ["holdings", "flow"]
+    if etf and tw and asset["symbol"] in ("0050", "0056"):
+        keys += ["holdings", "flow", "profile"]
     elif etf and not tw and (asset["symbol"] == "SPY" or "SPDR" in asset["name"].upper()):
         keys.append("holdings")
     return keys + ["news", "reddit", "benchmark", "macro"]
@@ -138,6 +140,8 @@ def assess(asset, data, errors=(), today=None):
 def source_health(asset, data, errors, end, official, bench_errors):
     fund = data.get("fund") or {}
     dates = {"history": [end] if end else [], "quote": [official] if official else [],
+             "multiples": [r["date"] for r in data.get("multiples", [])],
+             "profile": [fund["profile"]["evidence"].get("published")] if fund.get("profile") else [],
              "institutions": [(data.get("institutions") or {}).get("date")] if (
                  data.get("institutions") or {}).get("net_shares") else [],
              "benchmark": [x.get("date") for x in data.get("benchmark", [])],
