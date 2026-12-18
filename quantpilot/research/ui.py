@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import manual, render, workspace
+from . import manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -78,7 +78,20 @@ class Jobs:
         queries = list(dict.fromkeys(workspace.symbol(v) for v in values))
         self._start(queries, use_ai)
 
-    def _start(self, queries, use_ai):
+    def retry(self, data):
+        key, stamp, source = (data.get(field) for field in ("key", "stamp", "source"))
+        if not all(isinstance(x, str) for x in (key, stamp, source)) or source not in quality.SOURCES:
+            raise ValueError("重試參數無效")
+        path = refresh.snapshot_path(self.root, key, stamp)
+        report = read_object(path)
+        asset = report.get("asset") or {}
+        if not isinstance(report.get("research", {}).get("data"), dict):
+            raise ValueError("快照缺少原始資料，請重新研究")
+        if asset.get("market", "") + "-" + asset.get("symbol", "") != key or source not in quality.available(asset):
+            raise ValueError("此研究不支援指定來源")
+        self._start([key], False, (source, stamp))
+
+    def _start(self, queries, use_ai, retry=None):
         if not isinstance(use_ai, bool):
             raise ValueError("AI 設定無效")
         if use_ai and not os.getenv("OPENAI_API_KEY"):
@@ -90,12 +103,14 @@ class Jobs:
             self.started, self.elapsed = time.monotonic(), 0
             self.tasks = [{"query": q, "state": "waiting"} for q in queries]
             self.lines.clear()
-            threading.Thread(target=self._run, args=(use_ai,), daemon=True).start()
+            threading.Thread(target=self._run, args=(use_ai, retry), daemon=True).start()
 
-    def _run(self, use_ai):
+    def _run(self, use_ai, retry=None):
         args = [sys.executable, "-u", "-m", "quantpilot.research", "--output", str(self.root)]
         if not use_ai:
             args.append("--no-ai")
+        if retry:
+            args.extend(["--retry-source", retry[0], "--from-stamp", retry[1]])
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         for i, task in enumerate(self.tasks, 1):
             with self.lock:
@@ -344,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(200, workspace.watchlist(self.server.root, data))
                 elif path == "/api/batch":
                     self.server.jobs.batch(data.get("symbols"), data.get("ai", False))
+                elif path == "/api/retry-source":
+                    self.server.jobs.retry(data)
                 elif path == "/api/run":
                     self.server.jobs.start(data.get("query"), data.get("ai", False))
                 elif path == "/api/cancel":

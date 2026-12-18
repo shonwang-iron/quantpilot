@@ -1,0 +1,82 @@
+"""One public adapter per retry. Only a successful refresh creates a new snapshot."""
+
+import re
+from pathlib import Path
+
+from . import funds, providers as p
+from .quality import SOURCES, available, event_provider, fact_provider
+
+
+def snapshot_path(root, key, stamp):
+    if not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}", key) or ".." in key or not re.fullmatch(
+            r"\d{8}T\d{12}Z", stamp):
+        raise ValueError("研究快照代碼無效")
+    folder = Path(root).resolve() / key / stamp
+    path = folder / "report.json"
+    if path.resolve() != path or not path.is_file():
+        raise ValueError("找不到研究快照")
+    if any(d.name > stamp and re.fullmatch(r"\d{8}T\d{12}Z", d.name)
+           and (d / "report.json").is_file() and (d / "dashboard.html").is_file()
+           for d in folder.parent.iterdir()):
+        raise ValueError("已有較新的研究，請重新整理後再試")
+    return path
+
+
+def replace_source(data, name, evidence):
+    def belongs(s):
+        if name == "quote":
+            return s.get("title") == "上市證券日成交資訊"
+        if name == "holdings":
+            return s.get("kind") == "基金持股"
+        if s.get("kind") != "價格" or "日線" not in s.get("title", ""):
+            return False
+        return ("%5E" in s.get("url", "").upper()) == (name == "benchmark")
+    data["sources"] = [s for s in data.get("sources", []) if not belongs(s)] + [evidence]
+
+
+def fetch(asset, data, client, key):
+    if key not in available(asset):
+        raise ValueError("此標的不支援指定來源")
+    if key == "quote":
+        data["quote"], source = p.tw_latest(asset, client)
+        if not data["quote"].get("price") or not data["quote"].get("date"):
+            raise ValueError("未取得有效交易所收盤")
+        replace_source(data, key, source)
+    elif key == "institutions":
+        data[key] = p.tw_institutions(asset, client, (data.get("quote") or {}).get("date"))
+        if not (data[key] or {}).get("net_shares"):
+            raise ValueError("請先取得當日收盤日期與法人資料")
+    elif key in ("history", "benchmark"):
+        symbol = "^TWII" if asset["market"] == "TW" else "^GSPC"
+        target = asset if key == "history" else {"symbol": symbol, "market": "US", "name": symbol}
+        rows, source = p.yahoo_prices(target, client)
+        data["prices" if key == "history" else key] = rows
+        replace_source(data, key, source)
+        if key == "history":
+            data["intraday"] = source.get("intraday")
+    elif key in ("tw", "finmind", "sec", "news", "reddit", "filings"):
+        function = {"tw": p.tw_fundamentals, "finmind": p.tw_history_financials, "sec": p.sec_fundamentals,
+                    "news": p.news_rss, "reddit": p.reddit, "filings": p.sec_filings}[key]
+        rows = function(asset, client)
+        if not rows:
+            raise ValueError("未取得可用資料，保留原快照")
+        field, provider = ("events", event_provider) if key in ("news", "reddit", "filings") else ("facts", fact_provider)
+        data[field] = [r for r in data.get(field, []) if provider(r) != key] + rows
+    elif key == "macro":
+        data[key] = p.macro_data(client)
+        if not data[key]:
+            raise ValueError("未取得總體資料")
+    elif key == "flow":
+        data.setdefault("fund", {})["flow"] = funds.yuanta_flow(client)
+    elif key == "holdings":
+        old = data.setdefault("fund", {})
+        if asset["market"] == "TW":
+            rows, source = funds.yuanta_holdings(client)
+            sectors = {r["symbol"]: r.get("sector") for r in old.get("holdings", [])}
+            for row in rows:
+                row["sector"] = sectors.get(row["symbol"])
+        else:
+            rows, source = funds.spdr_holdings(asset["symbol"], client)
+        old.update(funds.concentration(rows), holdings_evidence=source)
+        replace_source(data, key, source)
+    data["retry"] = {"id": key, "name": SOURCES[key][0], "obtained": p.utcnow()}

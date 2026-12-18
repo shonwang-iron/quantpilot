@@ -9,6 +9,8 @@ from .analysis import latest_facts
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events
+from .quality import assess
+from .intelligence import prepare_events, sentiment, signals
 
 
 def symbol(value):
@@ -57,12 +59,19 @@ def _summary(path, modified):
         raise ValueError("報告代號不符")
     data = report.get("research", {}).get("data", {})
     snap = report.get("snapshot", {})
-    prices = data.get("prices", [])
-    quote = data.get("quote") or (prices[-1] if prices else {})
-    window = report.get("sentiment", {}).get("windows", {}).get("30", {})
+    today = date.fromisoformat(report["date"])
+    prices, _, check = assess(asset, data, report.get("errors", []), today)
+    check["legacy"] = "quality" not in report
+    mood = report.get("sentiment", {})
+    items = report.get("events", [])
+    if check["legacy"] and data.get("events") and not report.get("research", {}).get("ai"):
+        items = prepare_events(data["events"], asset=asset)
+        mood = sentiment(items, today)
+        mood["signals"] = signals(items, [] if check["blocks"] else prices, today)
+    window = mood.get("windows", {}).get("30", {})
     count = window.get("count", 0)
     sources = data.get("sources", [])
-    events = ranked_events(report.get("events", []), date.fromisoformat(report["date"]))
+    events = ranked_events(items, today)
     tech = {}
     sections = report.get("sections", [])
     if len(sections) >= 10:
@@ -81,16 +90,20 @@ def _summary(path, modified):
                                 ("持股揭露權重", "disclosed_weight", "%")):
             if fund.get(key) is not None:
                 metrics[name] = [fund[key], unit, day]
-    outlook = next((g for g in report.get("scenarios", []) if g["months"] == 12), {})
+    outlook = {} if check["blocks"] else next((g for g in report.get("scenarios", []) if g["months"] == 12), {})
+    if check["blocks"]:
+        tech = {}
     return {
         "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
-        "date": report["date"], "quoteDate": quote.get("date"), "price": snap.get("price"),
+        "date": report["date"], "quoteDate": check["date"], "price": check["price"] if data else snap.get("price"),
+        "quality": check, "moodDetail": {k: mood.get(k) for k in ("windows", "heat", "signals")},
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),
         "count": count, "mood": window.get("index") if count >= 5 else None,
         "events": [{"title": e["title"], "level": e.get("level", "L1"), "date": e["published"][:10],
-                    "source": e.get("source")} for e in events if e.get("level") in ("L2", "L3")],
+                    "source": e.get("source"), "tier": e.get("tier"), "mentions": len(e.get("reports") or [e])}
+                   for e in events if e.get("level") in ("L2", "L3")],
         "prices": [[p["date"], p["close"]] for p in prices[-270:] if p.get("close") is not None],
-        "source": sources[0].get("source") if sources else None,
+        "source": check["sources"][0]["name"] if sources else None,
         "metrics": metrics, "tech": {k: tech.get(k) for k in ("RSI 14", "年化波動率", "歷史最大回撤")},
         "method": outlook.get("method"),
         "bands": {b["case"]: [b.get("low_return"), b.get("high_return")] for b in outlook.get("bands", [])},

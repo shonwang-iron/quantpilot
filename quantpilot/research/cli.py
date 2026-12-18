@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai
+from . import ai, quality, refresh
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -94,16 +94,35 @@ def approve(root, query, token, *, quiet=False):
         print("已確認本機正式投資論點。")
 
 
-def run(query, root, no_ai=False):
+def run(query, root, no_ai=False, retry=None):
     print("正在辨識標的…", flush=True)
     client = Client(progress=lambda message: print(message, flush=True))
-    asset = resolve(query, client)
+    if retry:
+        source, stamp = retry
+        original = read_json(refresh.snapshot_path(root, query, stamp), {})
+        asset = original["asset"]
+        if asset_key(asset) != query or source not in quality.available(asset):
+            raise ValueError("來源與研究標的不符")
+        no_ai = True
+    else:
+        asset = resolve(query, client)
     key = asset_key(asset)
     state_path = root / key / "state.json"
     state = read_json(state_path, {})
     previous = state.get("latest")
     print("正在更新公開資料及新聞…", flush=True)
-    data = collect(asset, client)
+    if retry:
+        data = original["research"]["data"]
+        name, _, prefixes = quality.SOURCES[source]
+        print("只重取 " + name + "，其餘資料沿用原快照。", flush=True)
+        client.attempt(name, lambda: refresh.fetch(asset, data, client, source))
+        if client.errors:
+            raise ValueError("；".join(client.errors))
+        data["retry"]["from"] = stamp
+        client.errors.extend(e for e in original.get("errors", [])
+                             if not e.startswith(prefixes + ("AI 網路研究", "L3 補充研究", "未設定 OPENAI_API_KEY")))
+    else:
+        data = collect(asset, client)
     result = supplement = None
     if not no_ai and os.environ.get("OPENAI_API_KEY"):
         print("正在進行網路 AI 研究…", flush=True)
@@ -152,10 +171,17 @@ def main():
     parser.add_argument("symbol", nargs="?", help="股票名稱或代號，也可輸入 更新研究")
     parser.add_argument("--output", type=Path, default=Path("research_output"), help="本機研究資料夾")
     parser.add_argument("--no-ai", action="store_true", help="停用付費 AI 網路研究")
+    parser.add_argument("--retry-source", choices=quality.SOURCES, help="僅重取指定公開來源")
+    parser.add_argument("--from-stamp", help="最新研究快照時間碼")
     parser.add_argument("--approve-thesis", metavar="ID", help="確認指定待審核論點")
     args = parser.parse_args()
     root = args.output.resolve()
     try:
+        if args.retry_source or args.from_stamp:
+            if not (args.retry_source and args.from_stamp and args.symbol) or args.approve_thesis:
+                raise ValueError("需同時提供標的鍵、來源及最新快照時間碼")
+            run(args.symbol, root, no_ai=True, retry=(args.retry_source, args.from_stamp))
+            return
         if args.approve_thesis:
             approve(root, args.symbol, args.approve_thesis)
             return

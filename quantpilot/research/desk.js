@@ -148,6 +148,69 @@ function kpi(title,value,note) {
 }
 function band(row) {return row&&row.every(Number.isFinite)?num(row[0])+"% ～ "+num(row[1])+"%":"—";}
 const cases={Bull:"樂觀",Base:"基準",Bear:"悲觀"};
+function sourceHealth(item, data) {
+  const q=data.quality, section=element("section",undefined,"card health");
+  const flagged=q.sources.filter(s=>s.status!=="已取得").length;
+  const top=element("div",undefined,"row heading");
+  top.append(element("h2","資料健康中心"),
+    element("span",flagged ? flagged+" 項來源需留意" : "各來源已有資料","quality-state"));
+  section.append(top,element("p",q.reason+" · 基準日 "+(q.date||"未知")+" · 日線截至 "+(q.historyDate||"未知"),"muted"));
+  if(q.retry) section.append(element("p","本次只更新 "+q.retry.name+"，其他公開資料沿用前次快照。"));
+  if(q.legacy) section.append(element("small","舊版快照依研究當日檢查。未使用 AI 且保留原始新聞時，情緒依新版規則重算。原報告與評分不變。","muted"));
+  if(q.intraday) section.append(element("p","盤中參考 "+num(q.intraday.price)+" "+data.currency+" · "+q.intraday.date));
+  if(q.blocks.length) section.append(element("p","技術與情境暫停 · "+q.blocks.join("、"),"quality-block"));
+  if(q.warnings.length) section.append(element("p",q.warnings.join("。"),"quality-warn"));
+  const details=element("details"), summary=element("summary","檢視 "+q.sources.length+" 個資料來源與重試選項");
+  details.append(summary,element("p","顯示研究時取得的資料。重試僅更新所選來源，成功後另存快照，不會使用付費 AI。","muted"));
+  for(const s of [...q.sources].sort((a,b)=>Number(a.status==="已取得")-Number(b.status==="已取得"))){
+    const row=element("div",undefined,"health-source");
+    row.append(element("strong",s.name),element("span",s.status,s.status==="已取得"?"quality-state":"quality-warn"),
+      element("span",s.date||"日期未知"),element("span","影響 · "+s.impact,"muted"));
+    if(s.retry) {
+      const retry=button("重新取得",()=>action("/api/retry-source",{key:item.key,stamp:item.stamp,source:s.id}),"secondary run");
+      retry.setAttribute("aria-label","重新取得 "+s.name);
+      row.append(retry);
+    }
+    if(s.detail) row.append(element("small",s.detail,"quality-note"));
+    details.append(row);
+  }
+  section.append(details);
+  return section;
+}
+function moodPanel(data) {
+  const section=panel("市場情緒與樣本"), mood=data.moodDetail;
+  const tabs=element("div",undefined,"periods"), view=element("div");
+  section.append(tabs,view);
+  function display(days) {
+    for(const b of tabs.children) b.setAttribute("aria-pressed",String(b.value===days));
+    const w=mood.windows?.[days], h=mood.heat?.[days];
+    view.replaceChildren();
+    if(!w?.channels||!h){view.append(element("p","快照缺少來源分類，請更新研究。","muted"));return;}
+    const score=w.index==null?"未評估":num(w.index)+" · "+w.label;
+    view.append(element("h3",score+"　"+w.reliability),
+      element("p",h.reports+" 則報導 → "+h.count+" 件事件 → "+w.count+" 筆有效樣本","muted"));
+    if(h.first) view.append(element("small",h.first+" 至 "+h.last+" · 有事件的天數 "+h.days+" 天","muted"));
+    if(w.effective_pct!=null) kv(view,"有效率",num(w.effective_pct)+"%");
+    if(w.concentration!=null) kv(view,"最大來源 · "+w.top_source,num(w.concentration)+"%");
+    if(w.count){
+      const bar=element("div",undefined,"mood-bar");
+      for(const k of ["正向","中性","負向"]){
+        const part=element("span");
+        part.style.width=(100*w.counts[k]/w.count)+"%";
+        bar.append(part);
+      }
+      view.append(bar,element("small",Object.entries(w.counts).map(([k,v])=>k+" "+v+" 筆").join("　")));
+    }
+    for(const [name,c] of Object.entries(w.channels)) kv(view,name+" · "+c.count+" 筆",c.index==null?"未評估":num(c.index));
+    if(days==="7") for(const note of mood.signals||[]) view.append(element("p",note,"muted"));
+    view.append(element("small","指數 −100 至 +100，每件事件等權，未滿 5 筆不評估。情緒無法直接預測股價。","muted"));
+  }
+  for(const days of ["7","30","90"]){
+    const b=button(days+" 日",()=>display(days),"quiet"); b.value=days; tabs.append(b);
+  }
+  display("30");
+  return section;
+}
 async function drawOverview() {
   const root=$("overview-content"), actions=$("overview-actions"), id=++overviewVersion;
   const item=latestItems().find(v=>v.key===$("instrument").value);
@@ -187,18 +250,17 @@ async function drawOverview() {
     if(!data.events.length)events.append(element("p","此快照沒有 L2 或 L3 事件。","muted"));
     for(const e of data.events.slice(0,5)){
       const article=element("div",undefined,"event");
-      article.append(element("small",e.level+" · "+e.date+" · "+(e.source||"來源未標示")),element("div",e.title));
+      article.append(element("small",[e.level,e.date,e.source||"來源未標示",e.tier,e.mentions+" 則報導"].filter(Boolean).join(" · ")),element("div",e.title));
       events.append(article);
     }
     const detail=link(item,"查看全部事件 →");detail.href+="#s4";detail.className="quiet";events.append(detail);
     for(const [key,name] of Object.entries(cases))kv(forecast,name,band(data.bands[key]));
     forecast.append(element("p",(data.method||"暫無資料")+"。報酬區間為假設，非保證。","muted"));
     for(const [k,v] of Object.entries(data.tech))kv(forecast,k,v||"—");
-    grid.append(chart,side,events,forecast);
+    grid.append(chart,side,events,moodPanel(data),forecast);
     const info=element("p",item.key+" · "+data.type+"　研究快照 "+formatStamp(item.stamp)+"　來源警告 "+data.limitations+" 項，詳見報告第 18 節","muted");
-    if(data.prices.length && data.quoteDate && data.prices.at(-1)[0]!==data.quoteDate)
-      info.append(element("span","　行情與歷史圖的資料日期不同，請核對各自日期。"));
-    root.replaceChildren(info,metrics,grid);
+    root.replaceChildren(info,metrics,sourceHealth(item,data),grid);
+    setControls();
   }catch(error){if(id===overviewVersion)root.replaceChildren(element("p",error.message,"error"));}
 }
 function priceChart(plot,data,days) {

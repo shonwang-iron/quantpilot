@@ -1,0 +1,175 @@
+"""Point-in-time checks. Keep the source payload intact for audit and retries."""
+
+from datetime import date
+import math
+
+# Name, affected analysis, matching collector diagnostics.
+SOURCES = {
+    "history": ("歷史日線", "技術、情境", ("歷史價格", "交易所歷史價格", "台股月線")),
+    "quote": ("交易所收盤", "報價、估值", ("交易所最新價格",)),
+    "institutions": ("三大法人", "法人動向", ("三大法人",)),
+    "tw": ("交易所財務", "財務、估值", ("台股財務", "台股估值", "台股月營收", "台股損益表", "台股資產負債表")),
+    "finmind": ("FinMind", "歷年財報", ("台股歷史",)),
+    "sec": ("SEC 財報", "財務、估值", ("SEC 財報",)),
+    "filings": ("SEC 公告", "重大事件", ("SEC 公告",)),
+    "news": ("Google News", "新聞、情緒", ("新聞搜尋",)),
+    "reddit": ("Reddit", "社群情緒", ("Reddit 公開討論",)),
+    "benchmark": ("市場指數", "相對報酬", ("大盤比較",)),
+    "macro": ("FRED", "總體環境", ("美國總體經濟資料",)),
+    "holdings": ("發行商持股", "ETF 集中度", ("元大官方持股", "State Street 官方持股", "持股產業分類")),
+    "flow": ("元大申贖", "ETF 資金流", ("元大基金申贖",)),
+}
+
+
+def available(asset):
+    tw = asset["market"] == "TW"
+    etf = asset["type"] == "ETF"
+    keys = ["history"]
+    if tw:
+        keys += ["quote", "institutions"]
+        if not etf:
+            keys += ["tw", "finmind"]
+    elif not etf:
+        keys += ["sec", "filings"]
+    if etf and tw and asset["symbol"] == "0050":
+        keys += ["holdings", "flow"]
+    elif etf and not tw and (asset["symbol"] == "SPY" or "SPDR" in asset["name"].upper()):
+        keys.append("holdings")
+    return keys + ["news", "reddit", "benchmark", "macro"]
+
+
+def event_provider(row):
+    if row.get("source") == "SEC EDGAR" and row.get("official"):
+        return "filings"
+    return "reddit" if row.get("kind") == "投資社群討論" else "news"
+
+
+def fact_provider(row):
+    name = row.get("evidence", {}).get("source", "")
+    return "sec" if name == "SEC EDGAR" else "finmind" if name.startswith("FinMind") else "tw"
+
+
+def day(value):
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def positive(value):
+    return type(value) in (float, int) and math.isfinite(value) and value > 0
+
+
+def clean(rows, today):
+    by_day, problems = {}, set()
+    for row in rows:
+        stamp = day(row.get("date"))
+        if not stamp or stamp > today or not all(positive(row.get(k)) for k in ("close", "adjusted")):
+            problems.add("日線日期或價格無效")
+        elif stamp in by_day and any(by_day[stamp][k] != row[k] for k in ("close", "adjusted")):
+            problems.add("同日有矛盾日線")
+        else:
+            by_day[stamp] = row
+    return [by_day[k] for k in sorted(by_day)], sorted(problems)
+
+
+def assess(asset, data, errors=(), today=None):
+    today = today or date.today()
+    rows, blocks = clean(data.get("prices", []), today.isoformat())
+    bench, bench_errors = clean(data.get("benchmark", []), today.isoformat())
+    quote = data.get("quote") or {}
+    warnings = []
+    end = rows[-1]["date"] if rows else None
+    official = day(quote.get("date"))
+    if quote and (not official or official > today.isoformat() or not positive(quote.get("price"))):
+        warnings.append("交易所報價無效，已排除")
+        official = None
+    if official:
+        reason = "採交易所已公布收盤價"
+        price = quote["price"]
+        if end and end != official:
+            warnings.append(f"交易所 {official}、日線 {end}，日期不同")
+        rows = [r for r in rows if r["date"] <= official]
+        if not rows or rows[-1]["date"] != official:
+            blocks.append("官方收盤日缺少對應日線")
+        elif abs(rows[-1]["close"] / price - 1) > .005:
+            blocks.append("同日未還原收盤價相差超過 0.5%")
+        elif end != official:
+            reason += "，截去較新的未核對日線"
+    else:
+        price = rows[-1]["close"] if rows else None
+        reason = "採最後一筆可用日線收盤價" if rows else "缺少有效收盤價"
+        if asset["market"] == "TW" and rows:
+            warnings.append("無交易所收盤可交叉核對")
+    stamp = official or end
+    if not stamp:
+        blocks.append("無有效行情")
+    elif (today - date.fromisoformat(stamp)).days > 7:
+        blocks.append("行情逾 7 個日曆日，請查核休市、停牌或來源延遲")
+    if not rows:
+        blocks.append("缺少可用日線")
+    if any(r.get("unadjusted") for r in rows) or any(
+            "未還原" in s.get("title", "") for s in data.get("sources", []) if s.get("kind") == "價格"):
+        blocks.append("日線缺少還原價，無法排除除息或分割影響")
+    if any(abs(b["adjusted"]/a["adjusted"] - 1) > .5 for a, b in zip(rows, rows[1:])):
+        blocks.append("相鄰還原價變動超過 50%，需核對")
+    if bench_errors or any(r.get("unadjusted") for r in bench):
+        warnings.append("大盤日線異常，略過相對報酬")
+        bench = []
+    if data.get("intraday"):
+        warnings.append("盤中報價僅供參考，未納入收盤計算")
+    pe_dates = [r.get("period") for r in data.get("facts", []) if r["metric"] == "pe"]
+    pe_ok = not pe_dates or stamp in pe_dates
+    if not pe_ok:
+        warnings.append("本益比與收盤日不同，停用該估值假設")
+    health = source_health(asset, data, errors, end, official, bench_errors)
+    if end and (blocks or (official and official != end)) and health[0]["status"] == "已取得":
+        health[0]["status"] = "需核對"
+    if quote and not official:
+        for item in health:
+            if item["id"] == "quote":
+                item["status"] = "異常"
+    check = dict(date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
+                 warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
+                 intraday=data.get("intraday"), retry=data.get("retry"))
+    return rows, bench, check
+
+
+def source_health(asset, data, errors, end, official, bench_errors):
+    fund = data.get("fund") or {}
+    dates = {"history": [end] if end else [], "quote": [official] if official else [],
+             "institutions": [(data.get("institutions") or {}).get("date")] if (
+                 data.get("institutions") or {}).get("net_shares") else [],
+             "benchmark": [x.get("date") for x in data.get("benchmark", [])],
+             "macro": [x.get("date") for x in data.get("macro", {}).values()],
+             "holdings": [(fund.get("holdings_evidence") or {}).get("published")] if fund.get("holdings") else [],
+             "flow": [fund["flow"].get("evidence", {}).get("published")] if fund.get("flow") else []}
+    for row in data.get("events", []):
+        dates.setdefault(event_provider(row), []).append(row.get("published"))
+    for row in data.get("facts", []):
+        dates.setdefault(fact_provider(row), []).append(row.get("period"))
+    result = []
+    for key in available(asset):
+        name, impact, prefixes = SOURCES[key]
+        values = dates.get(key, [])
+        latest = max(filter(None, values), default=None)
+        issues = [err for err in errors if err.startswith(prefixes)]
+        if key == "benchmark":
+            issues += bench_errors
+        if key == "institutions" and latest and latest != official:
+            issues.append("與收盤日不同")
+        if key == "flow" and values and fund["flow"].get("estimated_flow") is None:
+            issues.append("缺少淨值或單位變化")
+        if key == "history" and data.get("sources"):
+            name = next((s["source"] for s in data["sources"] if s.get("kind") == "價格"
+                         and "日線" in s.get("title", "") and "%5E" not in s.get("url", "").upper()), name)
+        if key == "history":
+            name = "歷史日線 · " + name if name != "歷史日線" else name
+        status = ("部分異常" if values else "失敗") if issues else (
+            "已取得" if latest else "日期未知" if values else "缺資料")
+        result.append(dict(id=key, name=name, status=status, date=latest, impact=impact,
+                           detail="；".join(issues)[:400], retry=True))
+    if asset["type"] == "ETF" and "holdings" not in available(asset):
+        result.append(dict(id="holdings", name="發行商持股", status="尚未支援", date=None,
+                           impact="ETF 集中度", detail="本基金尚未接入持股來源", retry=False))
+    return result

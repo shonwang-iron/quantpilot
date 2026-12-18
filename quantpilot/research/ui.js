@@ -29,9 +29,10 @@ async function action(path, data) {
   if (busy) return;
   busy = true; showError(""); setControls();
   try {
-    if (path==="/api/batch"||path==="/api/run") $("log-box").removeAttribute("data-touched");
+    const startsJob = ["/api/batch","/api/run","/api/retry-source"].includes(path);
+    if (startsJob) $("log-box").removeAttribute("data-touched");
     await request(path, data);
-    if(path==="/api/batch"||path==="/api/run") {
+    if(startsJob) {
       $("progress").hidden=false;
       $("progress").scrollIntoView({block:"nearest"});
     }
