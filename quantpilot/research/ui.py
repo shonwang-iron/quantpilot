@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import industry, manual, quality, refresh, render, workspace
+from . import industry, lab, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -239,6 +239,7 @@ class Server(ThreadingHTTPServer):
         self.jobs = Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
         self.operation_lock = threading.Lock()
+        self.lab_lock = threading.Lock()
         self.restart_requested = False
         try:
             self.bundle = Bundle(self.token)
@@ -290,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
                 return self.json(200, workspace.watchlist(self.server.root))
-            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/overview.js", "/ui.css"):
+            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/overview.js", "/lab.js", "/ui.css"):
                 bundle = self.server.bundle
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 if "v" in query and query["v"] != [bundle.info["build"]]:
@@ -327,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             path = urlsplit(self.path).path
             limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384,
-                     "/api/industry": 1050000}.get(path, 8192)
+                     "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
             # Unread request bytes can reset the connection on Windows before a 403 arrives.
@@ -341,11 +342,21 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
+            if path == "/api/lab":
+                if data.get("task") != "environment":
+                    lab.options(data)
+                with self.server.operation_lock:
+                    if self.server.restart_requested or not self.server.lab_lock.acquire(blocking=False):
+                        return self.json(409, {"error": "研究工具忙碌中，請稍後再試"})
+                try:
+                    return self.json(200, lab.worker(self.server.root, data))
+                finally:
+                    self.server.lab_lock.release()
             with self.server.operation_lock:
                 if self.server.restart_requested:
                     return self.json(409, {"error": "服務正在重新啟動"})
                 if path == "/api/restart":
-                    if self.server.jobs.status()["phase"] == "running":
+                    if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked():
                         return self.json(409, {"error": "請等研究完成後再重新啟動服務"})
                     self.server.restart_requested = True
                     self.json(202, {"ok": True})

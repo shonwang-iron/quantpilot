@@ -595,24 +595,26 @@ def news_kind(title):
 
 
 def news_rss(asset, client):
+    from ..news_data import parse_feed, clean_text
     query = asset["name"] + " " + asset["symbol"] + " when:90d"
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": query, "hl": "zh-TW" if asset["market"] == "TW" else "en-US",
          "gl": "TW" if asset["market"] == "TW" else "US",
          "ceid": "TW:zh-Hant" if asset["market"] == "TW" else "US:en"})
-    root = ET.fromstring(client.get(url, limit=5 * 1024 * 1024))
-    from email.utils import parsedate_to_datetime
+    payload = client.get(url, limit=5 * 1024 * 1024)
+    obtained = utcnow()
+    items = parse_feed(payload, "Google News 索引", obtained, item_sources=True)
     result = []
-    for item in root.findall(".//item")[:100]:
-        title, link = item.findtext("title", ""), item.findtext("link", "")
-        try:
-            published = parsedate_to_datetime(item.findtext("pubDate", "")).date().isoformat()
-        except (ValueError, TypeError):
-            published = None
-        source = item.findtext("source") or "Google News 索引"
+    for item in items[:100]:
+        title, link = clean_text(item["title"]), item["url"]
+        published = item["published_at"][:10] or None
+        source = clean_text(item["source"])
+        if item["published_at"] and datetime.fromisoformat(item["published_at"]) > datetime.fromisoformat(obtained):
+            continue
         if title and link.startswith("https://"):
             result.append(evidence(title, link, source, published, None, False, news_kind(title),
-                                   summary=title, horizon="待評估", priced_in="未知"))
+                                   summary=title, horizon="待評估", priced_in="未知",
+                                   published_at=item["published_at"], available_at=obtained))
     return result
 
 
@@ -626,6 +628,7 @@ def reddit(asset, client):
         published = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat() if stamp else None
         rows.append(evidence(row["title"], "https://www.reddit.com" + row["permalink"],
                              "Reddit", published, None, False, "投資社群討論",
+                             published_at=datetime.fromtimestamp(stamp, timezone.utc).isoformat() if stamp else "",
                              summary=row["title"], horizon="待評估", priced_in="未知"))
     return rows
 

@@ -117,11 +117,13 @@ def same_event(a, b):
 
 
 def prepare_events(raw, ai_events=(), asset=None):
+    from ..news_data import clean_text
     groups = []
     for origin, items in (("AI", ai_events), ("公開資料", raw)):
         for original in items:
             row = dict(original)
-            title = (row.get("title") or "").strip()
+            title = clean_text(row.get("title"))
+            row["title"] = title
             if not title or SPAM.search(title):
                 continue
             row["_key"] = title_key(row)

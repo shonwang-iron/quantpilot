@@ -1,0 +1,4 @@
+# Optional local model runtimes. No pretrained weights are downloaded by pip.
+-r requirements-research.txt
+-r requirements-rl.txt
+-r requirements-deep.txt

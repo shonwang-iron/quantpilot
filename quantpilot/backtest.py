@@ -78,7 +78,7 @@ def load_signals(path, method=None):
     return sorted(rows, key=lambda row: row['_time'])
 
 
-def align_signals(bars, signals):
+def align_signals(bars, signals, *, pre_open=False):
     from statistics import mean
     bars = bars.copy()
     values = []
@@ -88,9 +88,9 @@ def align_signals(bars, signals):
     while pointer < len(signals) and signals[pointer]['_time'] < bars.index[0]:
         pointer += 1
         stale += 1
-    for close in bars.close_at:
+    for cutoff in (bars.index if pre_open else bars.close_at):
         available = []
-        while pointer < len(signals) and signals[pointer]['_time'] < close:
+        while pointer < len(signals) and signals[pointer]['_time'] < cutoff:
             available.append(signals[pointer]['score'])
             pointer += 1
         values.append(mean(available) if available else float('nan'))
