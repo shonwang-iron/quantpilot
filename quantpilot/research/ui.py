@@ -291,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
                 return self.json(200, workspace.watchlist(self.server.root))
-            if path in ("/", "/ui.js", "/desk.js", "/explore.js", "/overview.js", "/lab.js", "/ui.css"):
+            if path == "/" or path[1:] in FILES:
                 bundle = self.server.bundle
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 if "v" in query and query["v"] != [bundle.info["build"]]:
@@ -307,7 +307,8 @@ class Handler(BaseHTTPRequestHandler):
                     if parts[2] == "series":
                         args = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         months = int(args.get("months", ["3"])[0])
-                        return self.json(200, workspace.series(folder, months, args.get("basis", ["close"])[0]))
+                        return self.json(200, workspace.series(folder, months, args.get("basis", ["close"])[0],
+                                                              args.get("peer", [""])[0], args.get("sector", [""])[0]))
                     return self.json(200, workspace.summary(folder))
                 except (OSError, KeyError, IndexError, TypeError, AttributeError) as exc:
                     raise ValueError("報告資料不完整") from exc

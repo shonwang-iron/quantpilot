@@ -24,8 +24,8 @@ def snapshot_path(root, key, stamp):
 
 def replace_source(data, name, evidence):
     def belongs(s):
-        if name in ("multiples", "profile"):
-            return s.get("kind") == {"multiples": "歷史估值", "profile": "基金概況"}[name]
+        if name in ("multiples", "profile", "monthly"):
+            return s.get("kind") == {"multiples": "歷史估值", "profile": "基金概況", "monthly": "月營收"}[name]
         if name == "quote":
             return s.get("title") == "上市證券日成交資訊"
         if name == "holdings":
@@ -75,8 +75,9 @@ def fetch(asset, data, client, key):
         data[key] = p.macro_data(client)
         if not data[key]:
             raise ValueError("未取得總體資料")
-    elif key == "multiples":
-        data[key], source = p.tw_multiples(asset, client)
+    elif key in ("multiples", "monthly"):
+        fetch = p.tw_monthly if key == "monthly" else p.tw_multiples
+        data[key], source = fetch(asset, client)
         replace_source(data, key, source)
     elif key == "profile":
         profile = funds.yuanta_profile(client, asset["symbol"])

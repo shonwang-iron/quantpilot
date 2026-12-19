@@ -7,7 +7,8 @@ from functools import lru_cache
 
 from .analysis import financials, latest_facts, technical
 from . import etf, valuation, forecast, industry, schema, market
-from .instruments import resolve_index
+from .instruments import resolve_index, benchmark
+from . import profiles, technicals
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events, history_rows
@@ -55,12 +56,44 @@ def summary(folder):
     return _summary(path, path.stat().st_mtime_ns)
 
 
-def series(folder, months, basis):
+def series(folder, months, basis, peer="", sector=""):
     path = folder / "report.json"
     if path.is_symlink() or not (folder / "dashboard.html").is_file():
         raise ValueError("報告路徑無效")
-    rows, source, index = _history(path, path.stat().st_mtime_ns)
-    return market.price_window(rows, months, basis, source, index)
+    base = _history(path, path.stat().st_mtime_ns)
+    asset = base["asset"]
+    index = asset["type"] == "指數"
+    result = market.price_window(base["rows"], months, basis, base["source"], index)
+    if index or basis == "adjusted":
+        result["technical"] = technicals.window(base["line"], result["rows"])
+    selected = []
+    errors = []
+    for key, role, kind in ((peer, "比較標的", asset["type"]), (sector, "產業指數", "指數")):
+        if not key:
+            continue
+        if (not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}", key) or ".." in key
+                or key[:2] != asset["market"] or key == folder.parent.name):
+            raise ValueError("比較標的代號或市場不符")
+        target = folder.parent.parent / key
+        if target.resolve() != target or not target.is_dir():
+            raise ValueError("找不到比較標的")
+        candidates = [p for p in target.iterdir() if re.fullmatch(r"\d{8}T\d{12}Z", p.name)
+                      and p.name <= folder.name and (p/"dashboard.html").is_file()
+                      and (p/"report.json").is_file() and (p/"report.json").resolve() == p/"report.json"]
+        if not candidates:
+            errors.append(key+" 沒有早於本次研究的快照")
+            continue
+        ref = max(candidates)/"report.json"
+        other = _history(ref, ref.stat().st_mtime_ns)
+        if other["asset"]["type"] != kind or (kind != "指數" and other["asset"]["currency"] != asset["currency"]):
+            errors.append(key+" 類型或幣別不符")
+            continue
+        if not other["rows"]:
+            errors.append(key+" 缺少可比較行情")
+            continue
+        selected.append((role, other))
+    result["relative"] = profiles.relative(base, selected, result, errors)
+    return result
 
 
 @lru_cache(maxsize=8)
@@ -70,8 +103,14 @@ def _history(path, modified):
     if asset["market"] + "-" + asset["symbol"] != path.parent.parent.name:
         raise ValueError("報告代號不符")
     data = report.get("research", {}).get("data", {})
-    prices, _, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
-    return market.history_only(prices, check), market.evidence(data), asset["type"] == "指數"
+    prices, bench, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
+    rows = market.history_only(prices, check)
+    line = technicals.timeline(rows, report.get("events", []), data.get("facts", []))
+    return dict(asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
+                inputs=data.get("inputs", {}),
+                index=benchmark(asset), benchRef=next((s for s in data.get("sources", [])
+                if s.get("series") == "benchmark"), {}), multiples=(report.get("model") or {}).get("multiples", {}),
+                end=check["date"] if not check["blocks"] else None)
 
 
 @lru_cache(maxsize=128)
@@ -105,7 +144,7 @@ def _summary(path, modified):
                 break
     metrics = {}
     facts = [r for r in data.get("facts", []) if (r.get("filed") or "") <= report["date"]
-             and (r.get("period") or "") <= report["date"]]
+             and profiles.period_end(r.get("period")) <= report["date"]]
     for name, r in latest_facts(facts).items():
         if name in METRICS:
             metrics[METRICS[name] + " · " + basis(r)] = [r["value"], r["unit"], r["period"]]
@@ -149,6 +188,7 @@ def _summary(path, modified):
         "candles": [[p.get(k) for k in ("date", "open", "high", "low", "close", "volume")]
                     for p in visible[-252:]],
         "overview": overview,
+        "profile": profiles.profile(asset, data, facts, valid, report["date"]),
         "growth": growth,
         "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
         "holdingsSource": (fund.get("holdings_evidence") or {}).get("source"),

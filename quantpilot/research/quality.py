@@ -7,6 +7,7 @@ import math
 SOURCES = {
     "profile": ("元大基金概況", "ETF 費率與指數", ("元大基金概況",)),
     "multiples": ("FinMind 歷史估值", "估值百分位", ("歷史估值",)),
+    "monthly": ("FinMind 歷史月營收", "月營收趨勢", ("歷史月營收",)),
     "history": ("歷史日線", "技術、情境", ("歷史價格", "交易所歷史價格", "台股月線")),
     "quote": ("交易所收盤", "報價、估值", ("交易所最新價格",)),
     "institutions": ("三大法人", "法人動向", ("三大法人",)),
@@ -34,7 +35,7 @@ def available(asset):
     if tw:
         keys += ["quote", "institutions"]
         if not etf:
-            keys += ["tw", "finmind", "multiples"]
+            keys += ["tw", "finmind", "multiples", "monthly"]
     elif not etf:
         keys += ["sec", "filings"]
     if etf and tw and asset["symbol"] in ("0050", "0056"):
@@ -151,6 +152,7 @@ def source_health(asset, data, errors, end, official, bench_errors):
     fund = data.get("fund") or {}
     dates = {"history": [end] if end else [], "quote": [official] if official else [],
              "multiples": [r["date"] for r in data.get("multiples", [])],
+             "monthly": [r["period"] for r in data.get("monthly", [])],
              "profile": [fund["profile"]["evidence"].get("published")] if fund.get("profile") else [],
              "institutions": [(data.get("institutions") or {}).get("date")] if (
                  data.get("institutions") or {}).get("net_shares") else [],

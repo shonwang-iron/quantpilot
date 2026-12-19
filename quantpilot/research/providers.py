@@ -111,7 +111,7 @@ def resolve(query, client):
     if index:
         return index
     if text.startswith("^") or text.upper().startswith("IDX."):
-        raise ValueError("尚未支援此指數，請使用 ^TWII、^GSPC、^IXIC 或 ^DJI")
+        raise ValueError("尚未支援此指數，請使用 ^TWII、^GSPC、^IXIC、^SOX 或 ^DJI")
     for alias, symbol in sorted(ALIASES.items(), key=lambda p: -len(p[0])):
         names = (alias, alias + " " + symbol, symbol + " " + alias)
         if text.casefold() in {s.casefold() for s in names}:
@@ -182,6 +182,8 @@ def yahoo_prices(asset, client, *, retry=False):
            urllib.parse.quote(ticker) + "?range=10y&interval=1d&events=div%2Csplits")
     result = client.json(url)["chart"]["result"][0]
     meta = result["meta"]
+    if meta.get("currency") and meta["currency"] != ("TWD" if asset["market"] == "TW" else "USD"):
+        raise ValueError("行情幣別與市場不符")
     if meta.get("symbol") and meta["symbol"].upper() != ticker.upper():
         raise ValueError("日線來源與要求的代號不符")
     if asset.get("type") == "指數" and meta.get("instrumentType") not in (None, "INDEX"):
@@ -465,6 +467,30 @@ def tw_history_financials(asset, client):
     return facts
 
 
+def tw_monthly(asset, client):
+    """Use the reported revenue month, not the dataset's following-month date."""
+    url = "https://api.finmindtrade.com/api/v4/data?" + urllib.parse.urlencode({
+        "dataset": "TaiwanStockMonthRevenue", "data_id": asset["symbol"],
+        "start_date": f"{date.today().year-6}-01-01"})
+    payload = client.json(url, finmind=True)
+    monthly = {}
+    today = date.today().isoformat()
+    for r in payload.get("data") or []:
+        if r.get("stock_id") != asset["symbol"] or r.get("country") not in ("Taiwan", None):
+            continue
+        try:
+            period = date(int(r["revenue_year"]), int(r["revenue_month"]), 1).isoformat()[:7]
+            filed = date.fromisoformat(r["create_time"]).isoformat() if r.get("create_time") else None
+        except (ValueError, KeyError, TypeError, OverflowError):
+            continue
+        value = number(r.get("revenue"))
+        if value is not None and period < today[:7] and (not filed or filed <= today):
+            monthly[period] = dict(period=period, value=value/1000, filed=filed)
+    if not monthly:
+        raise ValueError("缺少歷史月營收")
+    return list(monthly.values()), evidence("歷史月營收", url, "FinMind", kind="月營收")
+
+
 def tw_multiples(asset, client):
     url = "https://api.finmindtrade.com/api/v4/data?" + urllib.parse.urlencode({
         "dataset": "TaiwanStockPER", "data_id": asset["symbol"], "start_date": f"{date.today().year-5}-01-01"})
@@ -475,7 +501,8 @@ def tw_multiples(asset, client):
             continue
         stamp = date.fromisoformat(row["date"]).isoformat()
         if stamp <= date.today().isoformat() and stamp > months.get(stamp[:7], {}).get("date", ""):
-            months[stamp[:7]] = dict(date=stamp, pe=number(row.get("PER")), pb=number(row.get("PBR")))
+            months[stamp[:7]] = dict(date=stamp, pe=number(row.get("PER")), pb=number(row.get("PBR")),
+                                     dividend_yield=number(row.get("dividend_yield")))
     if not months:
         raise ValueError("FinMind 未提供歷史估值")
     latest = max(r["date"] for r in months.values())
@@ -658,6 +685,10 @@ def collect(asset, client):
         data["facts"] = client.attempt("台股財務", lambda: tw_fundamentals(asset, client), [])
         if asset["type"] == "股票":
             data["facts"] += client.attempt("台股歷史財務", lambda: tw_history_financials(asset, client), [])
+            monthly = client.attempt("歷史月營收", lambda: tw_monthly(asset, client))
+            if monthly:
+                data["monthly"], ref = monthly
+                data["sources"].append(ref)
             history = client.attempt("歷史估值", lambda: tw_multiples(asset, client))
             if history:
                 data["multiples"], ref = history

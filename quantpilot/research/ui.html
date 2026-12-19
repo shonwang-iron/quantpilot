@@ -251,6 +251,12 @@
         file = "lab.js";
         await load(file, "__SRI_LAB__");
         if (typeof drawLab !== "function") throw new Error();
+        file = "charts.js";
+        await load(file, "__SRI_CHARTS__");
+        if (typeof studyChart !== "function") throw new Error();
+        file = "profiles.js";
+        await load(file, "__SRI_PROFILES__");
+        if (typeof assetCharts !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

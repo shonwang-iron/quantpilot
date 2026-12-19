@@ -92,24 +92,36 @@ function marketOverview(item,d){
 function historyView(item,d){
   const card=element("section",undefined,"card history-card"),o=d.overview;
   const header=element("div",undefined,"row heading"),tabs=element("div",undefined,"periods");
-  header.append(sectionTitle("歷史走勢","Price history"),tabs);
+  header.append(sectionTitle("技術走勢與下行風險","Price & downside risk"),tabs);
   const controls=element("div",undefined,"row chart-controls"),mode=element("select"),basis=element("select");
   mode.setAttribute("aria-label","走勢圖類型");
-  mode.append(new Option("收盤走勢","line"),new Option("日 K 與成交量","candle"));
+  mode.append(new Option("整合技術圖","study"),new Option("收盤走勢","line"),new Option("日 K 與成交量","candle"));
   basis.setAttribute("aria-label","價格口徑");
   basis.append(new Option(d.type==="指數"?"指數點位":"來源收盤價","close"));
   if(d.type!=="指數")basis.append(new Option("還原價","adjusted"));
-  const zoom=button("放大",()=>{scale=Math.min(4,scale*2);draw();},"quiet");
+  if(d.type!=="指數")basis.value="adjusted";
+  const hidden=new Set(),tools=element("div");
+  studyControls(tools,hidden,draw);
+  const comparison=relativeView(item,d,refresh);
+  const zoom=button("放大",()=>{scale=Math.min(8,scale*2);draw();},"quiet");
   const reset=button("還原縮放",()=>{scale=1;draw();},"quiet");
   controls.append(mode,basis,zoom,reset);
+  const shift=element("input"),pan=element("label","檢視區段　");
+  shift.type="range";shift.dir="rtl";shift.min="0";shift.step="1";shift.value="0";shift.oninput=draw;
+  pan.append(shift);pan.hidden=true;controls.append(pan);
   const area=element("div",undefined,"history-body");
   let months=3,seq=0,scale=1,result;
   function draw(){
-    area.replaceChildren();zoom.disabled=scale===4||!result?.rows.length;reset.disabled=scale===1;
+    area.replaceChildren();zoom.disabled=scale===8||!result?.rows.length;reset.disabled=scale===1;
+    pan.hidden=scale===1;
     if(!result?.rows.length){
       area.append(element("p",d.quality.blocks.join("、")||"沒有可用行情。","quality-warn"));return;
     }
-    const rows=result.rows.slice(-Math.ceil(result.rows.length/scale)),first=rows[0],last=rows.at(-1);
+    const size=Math.ceil(result.rows.length/scale),limit=result.rows.length-size;
+    shift.max=String(limit);
+    const start=Math.max(0,limit-Number(shift.value));
+    const rows=result.rows.slice(start,start+size),first=rows[0],last=rows.at(-1);
+    shift.setAttribute("aria-valuetext",first[0]+" 至 "+last[0]);
     const move=rows.length>1?100*(last[4]/first[4]-1):null,adjusted=basis.value==="adjusted";
     const info=element("div",undefined,"row");
     info.append(element("strong",first[0]+" — "+last[0]),element("span",rows.length+" 個交易日"),
@@ -118,18 +130,20 @@ function historyView(item,d){
     if(result.partial)area.append(element("small","未涵蓋完整期間，要求自 "+result.start+" 起。","quality-warn"));
     if(d.quality.blocks.length)area.append(element("p","歷史資料截至 "+last[0]+"，尚未對齊 "+d.quoteDate+" 官方報價。最新分析暫停。","quality-warn"));
     const plot=element("div",undefined,mode.value==="line"?"plot":"explorer");
-    if(mode.value==="line")priceChart(plot,{...d,prices:rows.map(r=>[r[0],r[4]])});
+    tools.hidden=mode.value!=="study";
+    if(mode.value==="study")studyChart(plot,rows,result.technical.slice(start,start+size),hidden,d.currency);
+    else if(mode.value==="line")priceChart(plot,{...d,prices:rows.map(r=>[r[0],r[4]])});
     else candles(plot,{...d,market:item.key.slice(0,2),candles:rows},rows.length);
     area.append(plot);
     const ref=element("small",undefined,"history-ref");
     const citation=o.source||d.source||"來源詳見報告";
     ref.append(o.link?referenceLink(o.link,citation+" ↗"):document.createTextNode(citation),
       document.createTextNode(" · "+basis.selectedOptions[0].text+" · "+d.currency+
-      " · "+o.timezone+" · ← → 逐日查閱"+(scale>1?" · 放大最近區間 ×"+scale:"")));
+      " · "+o.timezone+" · ← → 逐日查閱"+(scale>1?" · 放大區間 ×"+scale:"")));
     area.append(ref);
     for(const supplement of o.backfills||[])if(supplement.date>=first[0]&&supplement.date<=last[0])
       area.append(referenceLink(supplement.url,supplement.date+" · 臺灣證券交易所補取日線 ↗"));
-    const changes=result.actions.filter(a=>a.date>=first[0]);
+    const changes=result.actions.filter(a=>a.date>=first[0]&&a.date<=last[0]);
     if(changes.length){
       const events=element("details");
       events.append(element("summary","期間內配息與分割 · "+changes.length+" 筆"));
@@ -141,21 +155,31 @@ function historyView(item,d){
   }
   async function refresh(){
     const id=++seq;
-    result=null;scale=1;zoom.disabled=reset.disabled=true;
+    result=null;scale=1;pan.hidden=true;shift.value="0";zoom.disabled=reset.disabled=true;
     for(const b of tabs.children)b.setAttribute("aria-pressed",String(+b.value===months));
     area.replaceChildren(element("p","載入歷史資料…","muted"));
+    comparison.body.textContent="正在對齊共同交易日…";
     try{
-      const next=await request("/api/series/"+item.key+"/"+item.stamp+"?months="+months+"&basis="+basis.value);
+      const next=await request("/api/series/"+item.key+"/"+item.stamp+"?months="+months+"&basis="+basis.value+"&"+comparison.params());
       if(id!==seq)return;
-      result=next;draw();
-    }catch(e){if(id===seq)area.replaceChildren(element("p",e.message,"error"));}
+      result=next;draw();comparison.draw(result.relative);
+    }catch(e){if(id===seq){area.replaceChildren(element("p",e.message,"error"));comparison.body.textContent="比較暫停";}}
   }
   for(const [m,name] of horizonLabels){
     const b=button(name,()=>{months=m;refresh();},"quiet");
     b.value=m;tabs.append(b);
   }
-  basis.onchange=refresh;mode.onchange=()=>{if(result)draw();};
-  card.append(header,controls,area);refresh();return card;
+  basis.onchange=()=>{
+    if(mode.value==="study"&&basis.value==="close"&&d.type!=="指數")mode.value="candle";
+    tools.hidden=mode.value!=="study";refresh();
+  };
+  mode.onchange=()=>{
+    tools.hidden=mode.value!=="study";
+    if(mode.value==="study"&&basis.value!=="adjusted"&&d.type!=="指數"){basis.value="adjusted";refresh();}
+    else if(result)draw();
+  };
+  tools.append(element("small","整合圖採還原價或指數點位。切換來源收盤價可檢視未還原日 K。"));
+  card.append(header,controls,tools,area);refresh();return [card,comparison.card];
 }
 function insights(item,d){
   const p=panel("研究摘要"),o=d.overview;
@@ -193,11 +217,16 @@ function fold(label,render){
 function researchBoard(item,d){
   const board=element("div",undefined,"research-board");
   const grid=element("div",undefined,"desk-grid");
-  grid.append(historyView(item,d),insights(item,d));
+  const [history,relative]=historyView(item,d);
+  grid.append(relative,insights(item,d));
   if(d.type!=="指數")grid.append(modelPanel(item,d),riskPanel(d));
-  else grid.append(riskPanel(d),element("div","指數僅顯示點位與市場風險，無公司估值或基金費用。","card"));
+  else grid.append(riskPanel(d),...assetCharts(d));
   grid.append(projectionPanel(d),moodPanel(d));
-  board.append(marketOverview(item,d),sourceHealth(item,d),grid,
+  board.append(marketOverview(item,d),sourceHealth(item,d),history);
+  if(d.type!=="指數"){
+    const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));board.append(profile);
+  }
+  board.append(grid,
     fold("進階圖表與產業研究",()=>explorer(item,d)),fold("量化分析 · 預測追蹤與回測",()=>validationPanel(d)));
   const watch=element("div",undefined,"row switches");
   for(const code of watches){
