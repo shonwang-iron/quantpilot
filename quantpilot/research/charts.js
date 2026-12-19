@@ -156,7 +156,7 @@ function studyChart(root,bars,points,hidden,unit){
     out.replaceChildren(element("strong",r.date+" · "+(r.trend||"趨勢未評估")),...parts.map(t=>element("span",t)));
     news.replaceChildren();
     if(show("訊號")&&r.flags.length)news.append(element("strong",r.flags.join(" · "),"quality-warn"));
-    if(show("消息"))for(const e of r.events)news.append(referenceLink(e.url,[e.date,e.kind,e.title,e.source].filter(Boolean).join(" · ")));
+    if(show("消息"))for(const e of r.events)news.append(referenceLink(e.url,[e.local_time||e.date,e.session,e.effective_session!==e.date?"反應日 "+e.effective_session:"",e.kind,e.title,e.source].filter(Boolean).join(" · ")));
     jump.value=relevant(r)?String(i):"";
   }
   svg.onpointermove=svg.onclick=e=>{

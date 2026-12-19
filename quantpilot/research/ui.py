@@ -67,16 +67,16 @@ class Jobs:
                     "phase": self.phase, "query": self.query, "lines": list(self.lines),
                     "elapsed": round(elapsed, 1), "ai_available": bool(os.getenv("OPENAI_API_KEY"))}
 
-    def start(self, query, use_ai):
+    def start(self, query, use_ai, months=None):
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 80 or any(ord(c) < 32 for c in query):
             raise ValueError("請輸入有效的股票名稱或代號")
-        self._start([query.strip()], use_ai)
+        self._start([query.strip()], use_ai, months=months)
 
-    def batch(self, values, use_ai):
+    def batch(self, values, use_ai, months=None):
         if not isinstance(values, list) or not values:
             raise ValueError("請選擇要更新的代號")
         queries = list(dict.fromkeys(workspace.symbol(v) for v in values))
-        self._start(queries, use_ai)
+        self._start(queries, use_ai, months=months)
 
     def retry(self, data):
         key, stamp, source = (data.get(field) for field in ("key", "stamp", "source"))
@@ -91,7 +91,9 @@ class Jobs:
             raise ValueError("此研究不支援指定來源")
         self._start([key], False, (source, stamp))
 
-    def _start(self, queries, use_ai, retry=None):
+    def _start(self, queries, use_ai, retry=None, months=None):
+        if months is not None and (type(months) is not int or months not in (3, 12, 36)):
+            raise ValueError("評分期限應為 3、12 或 36 個月")
         if not isinstance(use_ai, bool):
             raise ValueError("AI 設定無效")
         if use_ai and not os.getenv("OPENAI_API_KEY"):
@@ -103,10 +105,12 @@ class Jobs:
             self.started, self.elapsed = time.monotonic(), 0
             self.tasks = [{"query": q, "state": "waiting"} for q in queries]
             self.lines.clear()
-            threading.Thread(target=self._run, args=(use_ai, retry), daemon=True).start()
+            threading.Thread(target=self._run, args=(use_ai, retry, months), daemon=True).start()
 
-    def _run(self, use_ai, retry=None):
+    def _run(self, use_ai, retry=None, months=None):
         args = [sys.executable, "-u", "-m", "quantpilot.research", "--output", str(self.root)]
+        if months is not None:
+            args.extend(["--score-months", str(months)])
         if not use_ai:
             args.append("--no-ai")
         if retry:
@@ -397,11 +401,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == "/api/watchlist":
                     return self.json(200, workspace.watchlist(self.server.root, data))
                 elif path == "/api/batch":
-                    self.server.jobs.batch(data.get("symbols"), data.get("ai", False))
+                    self.server.jobs.batch(data.get("symbols"), data.get("ai", False), data.get("scoreMonths"))
                 elif path == "/api/retry-source":
                     self.server.jobs.retry(data)
                 elif path == "/api/run":
-                    self.server.jobs.start(data.get("query"), data.get("ai", False))
+                    self.server.jobs.start(data.get("query"), data.get("ai", False), data.get("scoreMonths"))
                 elif path == "/api/cancel":
                     self.server.jobs.cancel()
                 elif path == "/api/approve":

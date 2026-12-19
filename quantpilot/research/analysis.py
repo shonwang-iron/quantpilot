@@ -222,10 +222,10 @@ def validation(points):
                 flat_mae_pct=mean(abs(a) for _, a, _, _ in points) if points else None)
 
 
-def historical_scenarios(prices):
+def historical_scenarios(prices, market="TW"):
     """Empirical return bands, with a purged expanding-window evaluation."""
     from . import evaluation
-    segments = evaluation.segment_ids(prices)
+    segments = evaluation.segment_ids(prices, market)
     closes = [r["adjusted"] for r in prices]
     output = []
     for months, horizon in HORIZONS.items():

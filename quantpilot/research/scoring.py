@@ -18,12 +18,43 @@ def label(total):
     return next(name for bound, name in TIERS if total >= bound)
 
 
-def stock(asset, model, tech, mood, sector, rows, flows, asof):
-    weights = WEIGHTS.copy()
-    reason = "股票固定以未來 12 個月為研究期間，使用七維預設權重。圖表的歷史期間不改變評分。"
+HORIZONS = (3, 12, 36)
+
+
+def preset(base, horizon, long_term, short_term):
+    if horizon not in HORIZONS:
+        raise ValueError("評分期限應為 3、12 或 36 個月")
+    shift = {3: -5, 12: 0, 36: 5}[horizon]
+    weights = base.copy()
+    for longer, shorter in zip(long_term, short_term):
+        weights[longer] += shift
+        weights[shorter] -= shift
+    return weights
+
+
+def finish(values, weights, labels, horizon, reason):
+    result = combine(values, weights, {k: labels[k] for k in weights})
+    if result["total"] is not None:
+        result["total"] = round(result["total"], 2)
+    result.update(label=label(result["total"]), horizon=horizon, reason=reason,
+                  missing=[k for k in weights if result["items"][k]["score"] is None])
+    return result
+
+
+def stock(asset, model, tech, mood, sector, rows, flows, asof, horizon=12):
+    weights = preset(WEIGHTS, horizon, ("fundamental", "industry"), ("technical", "risk"))
+    reason = f"{horizon} 個月研究。"
+    if asset["market"] == "US":
+        del weights["flow"]
+        weights["fundamental"] += 5
+        weights["valuation"] += 5
+        reason += "美股採六維，無台股三大法人項，基本面與估值各增 5 個百分點。"
+    else:
+        reason += "台股採七維，法人資料缺漏時保留缺項。"
     if model["profile"] == "金融業":
-        weights.update(fundamental=20, valuation=20)
-        reason = "金融業 12 個月研究，基本面不套用一般企業槓桿比率，移 5 個百分點至 PB 估值。"
+        weights["fundamental"] -= 5
+        weights["valuation"] += 5
+        reason += "金融業不套用一般企業槓桿比率，基本面移 5 個百分點至 PB 估值。"
     values = {}
 
     def add(key, value, why, **inputs):
@@ -75,9 +106,8 @@ def stock(asset, model, tech, mood, sector, rows, flows, asof):
     if len(samples) == 5:
         ratio = 100*sum(r["net"] for r in samples)/sum(r["volume"] for r in samples)
         add("flow", 50+2*ratio, f"五日三大法人淨買超占成交股數 {ratio:.2f}%，50 ＋ 2 × 占比百分數。", days=samples)
-    else:
-        add("flow", None, f"近五個交易日需完整法人與成交股數，已配對 {len(samples)} 日。" if asset["market"] == "TW"
-            else "未取得同口徑的美股資金流。", days=samples)
+    elif "flow" in weights:
+        add("flow", None, f"近五個交易日需完整法人與成交股數，已配對 {len(samples)} 日。", days=samples)
 
     w = mood["windows"]["30"]
     idx = w.get("index") if w["count"] >= 5 else None
@@ -97,16 +127,11 @@ def stock(asset, model, tech, mood, sector, rows, flows, asof):
     else:
         add("risk", None, "至少需 60 筆日報酬才能評估下行風險。")
 
-    rating = combine(values, weights, LABELS)
-    if rating["total"] is not None:
-        rating["total"] = round(rating["total"], 2)
-    rating.update(label=label(rating["total"]), horizon=12, reason=reason, asof=asof,
-                  missing=[k for k in weights if values[k]["score"] is None])
-    return rating
+    return dict(finish(values, weights, LABELS, horizon, reason), asof=asof)
 
 
 def summary(rating):
-    return dict(score=rating["total"], coverage=rating["coverage"], score_version=rating["version"],
+    return dict(score=rating["total"], coverage=rating["coverage"], score_months=rating.get("horizon"), score_version=rating["version"],
                 dimensions={k: v["score"] for k, v in rating["items"].items()},
                 rationales={k: v["rationale"] for k, v in rating["items"].items()})
 

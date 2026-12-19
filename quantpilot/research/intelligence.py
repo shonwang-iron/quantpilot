@@ -8,6 +8,7 @@ from statistics import mean
 from urllib.parse import urlsplit
 
 from .quality import day
+from .sessions import event_time
 from .sampling import reliability
 
 CHANNELS = ("官方與營運", "財經新聞", "法人觀點", "社群討論")
@@ -130,6 +131,10 @@ def prepare_events(raw, ai_events=(), asset=None):
             row["_key"] = title_key(row)
             if not row["_key"]:
                 continue
+            if asset and asset.get("market") in ("TW", "US"):
+                if len(row.get("published") or "") > 10:
+                    row.setdefault("published_at", row["published"])
+                row.update(event_time(row, asset["market"]))
             row["published"] = day((row.get("published") or "")[:10])
             kind = row.get("kind")
             row["tier"] = source_tier(row)

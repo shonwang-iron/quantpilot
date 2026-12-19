@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import date
 from math import isfinite
 
-from . import etf, market, valuation
+from . import availability, etf, market, valuation
 from .quality import day, positive
 from .sampling import history_rows
 
@@ -39,7 +39,7 @@ def company(asset, data, facts, cutoff):
 
     sources = {r.get("kind"): r for r in data.get("sources", [])}
     for row in data.get("monthly", []):
-        if (row.get("filed") or "") <= cutoff:
+        if availability.eligible(row, cutoff, asset["market"]):
             put("monthly_revenue", "月度", "千元", row["period"], row["value"], sources.get("月營收", {}))
     for row in data.get("multiples", []):
         put("dividend_yield", "月末", "%", row["date"], row.get("dividend_yield"), sources.get("歷史估值", {}))
@@ -114,7 +114,7 @@ def company(asset, data, facts, cutoff):
     return dict(series=series, refs=refs, valuationRef=reference(sources.get("歷史估值", {})))
 
 
-def fund_profile(data, rows, cutoff, currency):
+def fund_profile(data, rows, cutoff, currency, region="TW"):
     fund = data.get("fund", {})
     inputs = data.get("inputs", {})
     hold = fund.get("holdings_evidence", {})
@@ -136,7 +136,7 @@ def fund_profile(data, rows, cutoff, currency):
         premium = 100*(rows[-1]["close"]/flow["nav"]-1)
     matching = (rows and index and inputs.get("benchmark") == index and inputs.get("currency") == currency
                 and inputs.get("basis") == "total_return" and day(inputs.get("date")) and inputs["date"] <= cutoff)
-    tracking = etf.tracking(inputs.get("tracking", []), min(inputs["date"],rows[-1]["date"])) if matching else None
+    tracking = etf.tracking(inputs.get("tracking", []), min(inputs["date"], rows[-1]["date"]), region) if matching else None
     return dict(index=index, holdings=reference(hold) if available else {}, weight=sum(holdings.values()) if holdings else None,
                 top=[[k, names.get(k), holdings[k]] for k in top], sectors=dict(sectors), premium=premium,
                 flow=reference(flow.get("evidence", {})), profile=fund.get("profile", {}),
@@ -146,7 +146,7 @@ def fund_profile(data, rows, cutoff, currency):
 
 def profile(asset, data, facts, rows, cutoff):
     if asset["type"] == "ETF":
-        return fund_profile(data, rows, cutoff, asset["currency"])
+        return fund_profile(data, rows, cutoff, asset["currency"], asset["market"])
     if asset["type"] == "指數":
         inputs = data.get("inputs", {})
         if rows and inputs.get("date") == rows[-1]["date"]:

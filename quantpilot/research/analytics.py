@@ -4,7 +4,7 @@ from datetime import date
 from math import log, sqrt
 from statistics import correlation, pstdev
 
-from . import capital, etf, industry, market
+from . import capital, etf, industry, market, sessions
 from .quality import assess, day, positive
 
 
@@ -99,13 +99,13 @@ def fund_view(asset, data, saved, rows, cutoff):
     matched = (aligned and inputs.get("benchmark") and inputs["benchmark"] == fund.get("index")
                and inputs.get("basis") == "total_return")
     tracking = sorted(inputs.get("tracking", []), key=lambda r: r["date"]) if matched else []
-    stats = etf.tracking(tracking, min(inputs["date"], rows[-1]["date"])) if tracking and rows else None
+    stats = etf.tracking(tracking, min(inputs["date"], rows[-1]["date"]), asset["market"]) if tracking and rows else None
     series = []
     if stats:
         tracking = tracking[-253:]
         for i, point in enumerate(tracking):
             nav, index = [100*(point[k]/tracking[0][k]-1) for k in ("nav", "index")]
-            trailing = etf.tracking(tracking[max(0, i-60):i+1], point["date"])
+            trailing = etf.tracking(tracking[max(0, i-60):i+1], point["date"], asset["market"])
             series.append(dict(date=point["date"], nav=nav, index=index, gap=nav-index,
                                error=trailing["error"] if trailing else None))
     peers = []
@@ -141,7 +141,11 @@ def build(report):
     windows = capital.windows(rows, flows, fund.get("activity", []), extra, end)
     base = calendar_returns(rows, asset["type"] == "指數")
     history = [[r["date"], r["close"]] for r in rows[-253:]] if not check["blocks"] else []
-    logs = [log(b[1]/a[1]) for a, b in zip(base["levels"], base["levels"][1:])][-252:]
+    stable = sessions.recent(rows, asset["market"])
+    base["continuousStart"] = stable[0]["date"] if stable else None
+    stable = stable[-253:]
+    field = "close" if asset["type"] == "指數" else "adjusted"
+    logs = [log(b[field]/a[field]) for a, b in zip(stable, stable[1:])]
     return dict(windows=windows, sources=[v["evidence"] for v in extra.values()], series=series,
                 relations=relations(series), fund=fund, returns=base, history=history, ref=market.evidence(data),
                 volatility=100*sqrt(252)*pstdev(logs) if len(logs) >= 20 else None, sample=len(logs))

@@ -2,9 +2,11 @@
 
 import calendar
 from datetime import date, timedelta
+
 from math import sqrt
 from statistics import pstdev
 
+from . import sessions
 from .analysis import latest_facts
 from .quality import day, positive
 
@@ -104,7 +106,7 @@ def overview(asset, data, rows, check, model, today):
     result["returns"] = {"close": returns(rows, "close")}
     if not is_index:
         result["returns"]["adjusted"] = returns(rows, "adjusted")
-    if len(rows) >= 2 and (end-date.fromisoformat(rows[-2]["date"])).days <= 7:
+    if len(rows) >= 2 and sessions.continuous(rows[-2], rows[-1], asset["market"]):
         result["change"] = 100*(check["price"]/rows[-2]["close"]-1)
         result["previous"] = rows[-2]["date"]
     start = (end - timedelta(weeks=52)).isoformat()
@@ -116,11 +118,13 @@ def overview(asset, data, rows, check, model, today):
         result["range"] = [min(r["low"] for r in sample), max(r["high"] for r in sample)]
     if len(sample) >= 21:
         closes = [r["adjusted"] for r in sample]
-        daily = [b/a - 1 for a, b in zip(closes, closes[1:])]
+        daily = [b["adjusted"]/a["adjusted"] - 1 for a, b in zip(sample, sample[1:])
+                 if sessions.continuous(a, b, asset["market"])]
         peak, worst = closes[0], 0
         for value in closes:
             peak = max(peak, value)
             worst = min(worst, value/peak-1)
-        result.update(volatility=pstdev(daily)*sqrt(252)*100, drawdown=worst*100,
-                      riskDays=len(sample))
+        result["drawdown"] = worst*100
+        if len(daily) >= 20:
+            result.update(volatility=pstdev(daily)*sqrt(252)*100, riskDays=len(daily)+1)
     return result

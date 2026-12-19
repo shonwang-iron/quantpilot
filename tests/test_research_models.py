@@ -19,7 +19,7 @@ def rows(n=600):
 
 
 def fact(metric, amount, year, unit="元", instant=False):
-    r = dict(metric=metric, value=amount, period=f"{year}-12-31", unit=unit,
+    r = dict(metric=metric, value=amount, period=f"{year}-12-31", filed=f"{year}-12-31", unit=unit,
              evidence={"url": "https://example.org/test", "source": "測試"})
     if not instant:
         r["start"] = f"{year}-01-01"

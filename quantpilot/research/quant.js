@@ -39,7 +39,8 @@ function validationRows(root,groups,label,unit){
 function forwardView(root,q,d){
   const perf=q.performance,unit=d.type==="指數"?"點":d.currency;
   qNote(root,"每月 21 個交易日。誤差與寬度以百分點計，外界覆蓋率指原始情境上下界。還原報酬以基期收盤換算等值，含配息調整。");
-  qTitle(root,"正式到期預測 · 追蹤中 "+(perf.pending||0)+" 筆 · 排除 "+(perf.excluded||0)+" 筆");
+  const settled=(perf.stats||[]).reduce((n,s)=>n+(s.origins||0),0);
+  qTitle(root,"報告 v"+d.reportVersion+" · 正式到期 "+settled+" 筆 · 追蹤中 "+(perf.pending||0)+" 筆 · 排除 "+(perf.excluded||0)+" 筆");
   for(const reasons of [perf.pendingReasons,perf.exclusions])if(qReasons(reasons))qNote(root,qReasons(reasons));
   if(perf.stats?.length){
     qNote(root,"正式預測的期間可能重疊，按首次發布版本結算。");
@@ -47,6 +48,11 @@ function forwardView(root,q,d){
     if(perf.recent?.length&&!perf.stats.some(g=>g.points))root.append(modelTable(["舊版模型","月","發布","到期","預估","實際"],
       perf.recent.map(r=>[r.method,r.months,r.issued,r.maturity,pct(r.center),pct(r.actual)])));
   }else qNote(root,"尚無到期紀錄，更新研究時會核對。");
+  qTitle(root,"校準進度 · "+q.version);
+  qNote(root,"有效樣本是互不重疊的已到期目標，與正式預測分開。至少 39 筆校準與 40 筆保留測試，三層覆蓋率均符合才顯示校準區間。最少日線假設無缺日。");
+  root.append(modelTable(["月","狀態","有效","校準／測試","尚缺","最少日線","判定依據"],
+    q.progress.map(r=>[r.months,r.status,r.valid,r.fit+"／"+r.test,r.missing,r.minimum,r.reason])));
+  qNote(root,"模擬百分位描述假設分布，不能代替校準區間。");
   qTitle(root,"歷史回測 · 逐期往前驗證");
   qNote(root,"每個起點只用已結束的報酬，從 60 筆開始擴展訓練。驗證期間互不重疊。僅回測歷史中位數，未套用今天的財報或 AI 假設。行情可能經事後修訂。");
   const groups=q.historical,missing=[1,3,6,12,36].filter(m=>!groups.some(g=>g.months===m));

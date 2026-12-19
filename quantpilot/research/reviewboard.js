@@ -32,7 +32,8 @@ function moodTrend(root,mood,days){
   list.append(element("summary","事件與原始來源 · "+events.length+" 件"));
   for(const e of events){
     const row=element("div",undefined,"event");
-    row.append(element("small",[e.level,e.status,e.source,"發布 "+e.date,"發生 "+(e.actual||"未提供")].filter(Boolean).join(" · ")),
+    row.append(element("small",[e.level,e.status,e.source,"發布 "+(e.timing?.local_time||e.date),e.timing?.session,
+      "可反應 "+(e.timing?.effective_session||"未知"),"首次取得 "+(e.first||"未保存"),"發生 "+(e.actual||"未提供")].filter(Boolean).join(" · ")),
       referenceLink(e.url,e.title),element("p","推估方向 "+e.direction+" · "+(e.method||"方法未載明")+" · 價格反映 "+(e.priced||"未知"),"muted"));
     list.append(row);
   }
@@ -104,6 +105,9 @@ function scorePanel(d){
   const keys=Object.keys(r.items);
   root.append(element("h3",(r.total==null?"":num(r.total)+" 分 · ")+r.label+"　涵蓋率 "+num(r.coverage)+"%"),
     element("p",d.date+" · "+d.scoreVersion+" · "+(r.reason||(r.weights?"沿用原始快照權重。":"舊版未保存權重，僅列原始分數。")),"muted"));
+  if(r.evidence) root.append(element("p",r.evidence,"muted"));
+  if(r.horizon&&r.evidence) root.append(element("small","分級下限 · 90 高度正向、80 正向、70 偏正向、60 中立、50 偏負向，低於 50 負向。","muted"));
+  if(r.missing?.length) root.append(element("p","待補項目 · "+r.missing.map(k=>r.labels[k]).join("、"),"quality-warn"));
   const layout=element("div",undefined,"rating-layout"),radar=element("div"),bars=element("div");
   layout.append(radar,bars);root.append(layout);
   ratingRadar(radar,r.items,r.labels);

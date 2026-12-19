@@ -3,7 +3,7 @@
 import math
 from statistics import mean
 
-from . import evaluation, simulation
+from . import evaluation, simulation, sessions
 from .analysis import HORIZONS, valuation_stress
 from .quality import positive
 
@@ -15,13 +15,15 @@ DRIVERS = {
 }
 
 
-def risk(rows, benchmark):
+def risk(rows, benchmark, market="TW"):
     if len(rows) < 61:
         return {}
     def daily(series):
         return {(a["date"], b["date"]): 100*(b["adjusted"]/a["adjusted"]-1)
-                for a, b in zip(series, series[1:])}
+                for a, b in zip(series, series[1:]) if sessions.continuous(a, b, market)}
     r = daily(rows[-757:])
+    if len(r) < 60:
+        return {}
     tail = simulation.distribution(sorted(r.values()))
     values = dict(n=len(r), var=tail["var"], cvar=tail["cvar"],
                   downside=math.sqrt(252*mean(min(0, v)**2 for v in r.values())), beta=None)
@@ -47,8 +49,8 @@ def risk(rows, benchmark):
     return values
 
 
-def bootstrap(prices, paths=simulation.PATHS):
-    return simulation.run(prices, paths)
+def bootstrap(prices, paths=simulation.PATHS, market="TW"):
+    return simulation.run(prices, paths, market)
 
 
 def constituent_models(data):
@@ -95,7 +97,7 @@ def describe(group, band):
                                "依 AI 引用假設，未提供的成長率或估值倍數不另推算")
 
 
-def project(model, price, prices, hist, ai, data):
+def project(model, price, prices, hist, ai, data, market="TW"):
     candidates = []
     if not prices or not positive(price):
         return [], []
@@ -109,7 +111,7 @@ def project(model, price, prices, hist, ai, data):
         candidates.extend(constituent_models(data))
     candidates.extend(ai)
     candidates.extend(hist)
-    candidates.extend(bootstrap(prices))
+    candidates.extend(bootstrap(prices, market=market))
     selected = {}
     for group in candidates:
         m = group["months"]
@@ -129,5 +131,5 @@ def project(model, price, prices, hist, ai, data):
             for m in sorted(selected)], candidates
 
 
-def monitor(existing, models, prices, issued):
-    return evaluation.monitor(existing, models, prices, issued)
+def monitor(existing, models, prices, issued, market="TW"):
+    return evaluation.monitor(existing, models, prices, issued, market)

@@ -343,8 +343,9 @@ function returnView(root,a,d){
   root.append(table,note);
   signalPlot(root,"年度報酬 · %",yearly,["value"],["年度"],true);
   analysisPicker(root,"滾動期間",[20,60,120,252].map(n=>[n+" 交易日",n]),(plot,n)=>{
-    const points=levels.slice(n).map(([date,price],i)=>({date,value:100*(price/levels[i][1]-1),note:"起日 "+levels[i][0]}));
+    const stable=levels.filter(([date])=>date>=a.returns.continuousStart);
+    const points=stable.slice(n).map(([date,price],i)=>({date,value:100*(price/stable[i][1]-1),note:"起日 "+stable[i][0]}));
     signalPlot(plot,"滾動報酬 · %",points,["value"],["報酬"]);
-    plot.append(element("small","依快照已有交易日筆數計算，未按日曆補值。歷史報酬不保證未來表現。","muted"));
+    plot.append(element("small","只計末段連續交易日，不跨缺日補值。歷史報酬不保證未來表現。","muted"));
   });
 }
