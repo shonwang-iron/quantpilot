@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from . import funds, providers as p
-from .quality import SOURCES, available, event_provider, fact_provider
+from .quality import CAPITAL, SOURCES, available, event_provider, fact_provider
 
 
 def snapshot_path(root, key, stamp):
@@ -49,6 +49,16 @@ def fetch(asset, data, client, key):
             raise ValueError("未取得有效交易所收盤")
         replace_source(data, key, source)
         data.pop("alignment", None)
+    elif key in CAPITAL:
+        from . import capital
+        end = (data.get("quote") or {}).get("date") or max((r["date"] for r in data.get("prices", [])), default=None)
+        if not end:
+            raise ValueError("請先取得行情日期")
+        label = CAPITAL[key]
+        series = capital.fetch(client, asset["symbol"], label, end)
+        data.setdefault("capital", {})[label] = series
+        data["sources"] = [r for r in data.get("sources", []) if not (
+            r.get("kind") == "籌碼" and r.get("title") == label)] + [series["evidence"]]
     elif key == "institutions":
         data[key] = p.tw_institutions(asset, client, (data.get("quote") or {}).get("date"))
         if not (data[key] or {}).get("net_shares"):

@@ -14,7 +14,10 @@ from .quality import day
 APPLE = ("https://www.apple.com/newsroom/2025/08/"
          "apple-increases-us-commitment-to-600-billion-usd-announces-ambitious-program/")
 ROLES = ("上游", "下游", "競爭者", "相關企業")
+INDICATORS = {"產業規模", "市占率", "供給", "需求", "庫存", "資本支出", "總經", "評級", "市場預期",
+              "地區權重", "年費率", "經理費率", "大戶持股", "外資持股", "融資餘額", "融券餘額"}
 FIELDS = {
+    "indicators": ("metric", "name", "unit", "period", "note"),
     "nodes": ("role", "name", "relation"),
     "series": ("period",),
     "outlook": ("text",),
@@ -61,7 +64,7 @@ def validate(doc, key, cutoff):
             if group == "nodes" and (r["role"] not in ROLES or not isinstance(r.get("key", ""), str)
                     or r.get("key") and not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.-]{0,14}", r["key"])):
                 raise ValueError("企業角色或代號不符")
-            if group in ("series", "peers") and (type(r.get("value")) not in (int, float)
+            if group in ("series", "peers", "indicators") and (type(r.get("value")) not in (int, float)
                                                   or not math.isfinite(r["value"])):
                 raise ValueError("產業及同業觀測值須為有限數字")
             if group == "series" and (day(r["period"]) != r["period"] or r["period"] > r["date"]
@@ -75,7 +78,18 @@ def validate(doc, key, cutoff):
                 raise ValueError("請提供影響方向及 1～5 級影響程度")
             if group in ("series", "outlook"):
                 seen.add(r["period"] if group == "series" else r["years"])
-            extra = {"nodes": ("key",), "series": ("value",), "peers": ("value",),
+            if group == "indicators":
+                token = (r["metric"], r["name"], r["period"])
+                if (r["metric"] not in INDICATORS or token in seen or day(r["period"]) != r["period"]
+                        or r["period"] > r["date"] or abs(r["value"]) > 1e18):
+                    raise ValueError("請確認指標類別、觀測日期、數值及重複資料")
+                if r["metric"] in {"市占率", "地區權重", "年費率", "經理費率", "大戶持股", "外資持股"} and (
+                        r["unit"] != "%" or not 0 <= r["value"] <= 100):
+                    raise ValueError("比例須以 % 表示並介於 0～100")
+                if r["metric"] in {"融資餘額", "融券餘額"} and (r["unit"] != "張" or r["value"] < 0):
+                    raise ValueError("餘額請使用非負張數")
+                seen.add(token)
+            extra = {"nodes": ("key",), "series": ("value",), "peers": ("value",), "indicators": ("value",),
                      "impacts": ("impact",), "outlook": ("years",)}[group]
             if set(r) - {*fields, *extra, "source", "date", "url"}:
                 raise ValueError(group + " 有未知欄位")
@@ -172,7 +186,8 @@ def analyse(asset, data, ai, cutoff):
     series = sorted(local.get("series", []), key=lambda r: r["period"])
     stage, reason = cycle(series, cutoff)
     return dict(sector=sector or "產業未分類", cycle=stage, reason=reason, nodes=nodes,
-                peers=peers, impacts=impacts, series=series, outlook=outlook)
+                peers=peers, impacts=impacts, series=series, outlook=outlook,
+                indicators=[r for r in local.get("indicators", []) if r["date"] <= cutoff])
 
 
 def flow_history(history, latest, cutoff):

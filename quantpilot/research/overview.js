@@ -100,7 +100,7 @@ function historyView(item,d){
   basis.append(new Option(d.type==="指數"?"指數點位":"來源收盤價","close"));
   if(d.type!=="指數")basis.append(new Option("還原價","adjusted"));
   if(d.type!=="指數")basis.value="adjusted";
-  const hidden=new Set(),tools=element("div");
+  const hidden=new Set(optionalStudies),tools=element("div");
   studyControls(tools,hidden,draw);
   const comparison=relativeView(item,d,refresh);
   const zoom=button("放大",()=>{scale=Math.min(8,scale*2);draw();},"quiet");
@@ -221,7 +221,7 @@ function researchBoard(item,d){
   grid.append(relative,insights(item,d));
   if(d.type!=="指數")grid.append(modelPanel(item,d),riskPanel(d));
   else grid.append(riskPanel(d),...assetCharts(d));
-  board.append(marketOverview(item,d),sourceHealth(item,d),history);
+  board.append(marketOverview(item,d),sourceHealth(item,d),history,analyticsPanel(item,d));
   if(d.type!=="指數"){
     const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));board.append(profile);
   }

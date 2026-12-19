@@ -6,7 +6,7 @@ from math import isfinite, log, sqrt
 from statistics import pstdev
 
 from .analysis import ema
-from .quality import day
+from .quality import day, positive
 
 SPANS = (5, 10, 20, 60, 120, 240)
 
@@ -35,6 +35,48 @@ def markers(dates, events, facts):
     return by_date
 
 
+def directional(rows):
+    """Wilder 14-session ATR/ADX and 9-session stochastic KD on adjusted ranges."""
+    tr = plus = minus = adx = count = 0
+    high_low = []
+    prior = None
+    k = d = 50
+    for row in rows:
+        obs = {}
+        if (not all(positive(row.get(key)) for key in ("high", "low", "close"))
+                or not row["low"] <= row["close"] <= row["high"]):
+            tr = plus = minus = adx = count = 0
+            prior = None
+            high_low.clear()
+            k = d = 50
+            yield obs
+            continue
+        close = row["adjusted"]
+        hi, lo = (row[key]*close/row["close"] for key in ("high", "low"))
+        high_low = high_low[-8:]+[(hi, lo)]
+        if len(high_low) == 9:
+            top, bottom = max(h for h, _ in high_low), min(l for _, l in high_low)
+            raw = 100*(close-bottom)/(top-bottom) if top > bottom else 50
+            k = (2*k+raw)/3
+            d = (2*d+k)/3
+            obs.update(k=k, d=d)
+        if prior:
+            count += 1
+            up, down = hi-prior[0], prior[1]-lo
+            weight = min(count, 14)
+            tr += (max(hi, prior[2])-min(lo, prior[2])-tr)/weight
+            plus += ((up if up > max(0, down) else 0)-plus)/weight
+            minus += ((down if down > max(0, up) else 0)-minus)/weight
+            if count >= 14:
+                obs["atr"] = tr
+                dx = 100*abs(plus-minus)/(plus+minus) if plus+minus else 0
+                adx += (dx-adx)/min(count-13, 14)
+                if count >= 27:
+                    obs["adx"] = adx
+        prior = hi, lo, close
+        yield obs
+
+
 def timeline(rows, events=(), facts=()):
     prices = [r["adjusted"] for r in rows]
     volumes = [r.get("volume") for r in rows]
@@ -45,6 +87,9 @@ def timeline(rows, events=(), facts=()):
     returns = [log(b/a) for a, b in zip(prices, prices[1:])]
     line = []
     gain = loss = 0
+    smooth = ema(prices, 20)
+    ranges = directional(rows)
+    obv = 0
     for i, price in enumerate(prices):
         stamp = dates[i]
         ma = {str(n): sum(prices[i+1-n:i+1])/n for n in SPANS if i+1 >= n}
@@ -54,7 +99,18 @@ def timeline(rows, events=(), facts=()):
             loss = (loss*min(i-1, 13)+max(-delta, 0))/min(i, 14)
         rsi = (100*gain/(gain+loss) if gain+loss else 50) if i >= 14 else None
         flags = []
-        t = dict(date=stamp, ma=ma, rsi=rsi, flags=flags, events=news.get(stamp, []))
+        t = dict(date=stamp, ma=ma, rsi=rsi, flags=flags, events=news.get(stamp, []), **next(ranges))
+        if i >= 19:
+            spread = 2*pstdev(prices[i-19:i+1])
+            t.update(ema20=smooth[i], upper=ma["20"]+spread, lower=ma["20"]-spread)
+        if type(volumes[i]) in (int, float) and isfinite(volumes[i]) and volumes[i] >= 0:
+            if obv is None:
+                obv = 0
+            elif i:
+                obv += volumes[i]*((price > prices[i-1])-(price < prices[i-1]))
+            t["obv"] = obv
+        else:
+            obv = None
         if i >= 34:
             t.update(dif=dif[i], signal=signal[i], histogram=dif[i]-signal[i])
         if i >= 20:

@@ -582,6 +582,7 @@ def macro_data(client):
         if values:
             day, value = values[-1]
             result[name] = {"value": value, "date": day, "unit": "%" if series == "DGS10" else "指數",
+                            "history": values[-(1260 if series == "DGS10" else 60):],
                             "evidence": evidence(name, url, "FRED", day, day, True, "總體經濟")}
             if series == "CPIAUCSL" and len(values) >= 13 and values[-13][1]:
                 result[name]["yoy"] = (value / values[-13][1] - 1) * 100
@@ -682,6 +683,9 @@ def collect(asset, client):
             reconcile_history(asset, data, client)
             data["institutions"] = client.attempt("三大法人", lambda: tw_institutions(
                 asset, client, data["quote"]["date"]))
+        from . import capital
+        end = (data.get("quote") or {}).get("date") or (data["prices"][-1]["date"] if data["prices"] else None)
+        capital.collect(client, asset, data, end)
         data["facts"] = client.attempt("台股財務", lambda: tw_fundamentals(asset, client), [])
         if asset["type"] == "股票":
             data["facts"] += client.attempt("台股歷史財務", lambda: tw_history_financials(asset, client), [])

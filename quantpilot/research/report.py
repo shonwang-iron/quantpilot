@@ -3,7 +3,7 @@
 import math
 from datetime import date
 
-from . import digest, scoring
+from . import capital, digest, scoring
 from .quality import assess, day
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
@@ -212,7 +212,10 @@ def build(asset, data, ai, errors, previous=None, state=None):
     multiples = {k: v["current"] for k, v in model.get("multiples", {}).items()}
     pe = multiples.get("pe")
     sector = industry.analyse(asset, data, ai, today.isoformat())
-    flows = industry.flow_history(state.get("history", []), data.get("institutions"), today.isoformat())
+    history = state.get("history", [])
+    flows = capital.institutions(data, history, today.isoformat())
+    fund_stats = capital.fund_snapshot(data, today.isoformat()) if fund_mode else {}
+    fund_history = capital.fund_history(history, fund_stats) if fund_mode else {}
     if is_index or asset["type"] not in ("股票", "ETF"):
         rating = schema.unrated()
         if not is_index:
@@ -228,7 +231,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     review = scoring.comparison(rating, previous, state.get("history", []))
     relations = {r["role"] + "／" + r["name"]: r["relation"] for r in sector["nodes"]}
     snapshot = {"date": today.isoformat(), "price": price, "price_date": price_date,
-                "report_version": schema.REPORT_VERSION, **scoring.summary(rating),
+                "report_version": schema.REPORT_VERSION, "fund_stats": fund_stats, **scoring.summary(rating),
                 "type": asset["type"], "currency": asset["currency"], "pb": multiples.get("pb"), "ps": multiples.get("ps"),
                 "price_forecasts": {str(g["months"]): [[b["low_return"], b["high_return"]] for b in g["bands"]]
                                     for g in scenarios if g["basis"] == "close"},
@@ -288,6 +291,15 @@ def build(asset, data, ai, errors, previous=None, state=None):
         add("flow", table(("三大法人", "買賣超股數", "日期"),
                      [(k, fmt(v), inst["date"]) for k, v in inst["net_shares"].items()]),
             para(evidence_link(inst["evidence"]), "資料來源"))
+    if (flows or fund_history.get("fund")) and valid_rows:
+        windows = capital.windows(valid_rows, flows, fund_history.get("fund", []), {}, asof)
+        add("flow", table(("日曆日", "觀測期間", "項目", "已觀測合計", "有效日／日線數"), [
+            (days+" 日", w["start"]+" ～ "+w["end"], label, fmt(w["summary"][key]["sum"]),
+             str(w["summary"][key]["count"])+"/"+str(len(w["days"]))+(" · 行情未覆蓋全期" if w["partial"] else ""))
+            for days, w in windows.items() for key, label in (
+                ("total", "三大法人淨額（股）"), ("units", "申贖單位"), ("amount", "估計申贖額 "+asset["currency"]))
+            if (key == "total" and flows) or (key != "total" and fund_mode)]),
+            para("只加總可配對日，缺值不補零。分母為已取得行情日數。每日明細與餘額見研究總覽的籌碼與量價。", "資料限制"))
     if rating.get("reason"):
         add(3, para(rating["reason"]+" 版本 "+rating["version"]+"。涵蓋率衡量權重完整度，並非統計信心。", "評分方法"))
     if rating.get("horizon"):
@@ -386,6 +398,15 @@ def build(asset, data, ai, errors, previous=None, state=None):
         add(7, table(("年", "未來情境推論", "發布日", "來源（待核實）"),
                      [(r["years"], r["text"], r["date"] or "未知", r["source"] + " " + " ".join(r.get("urls") or [r["url"]]))
                       for r in sector["outlook"]]))
+    if sector["indicators"]:
+        for section, metrics in (("flow", {"外資持股", "大戶持股", "融資餘額", "融券餘額"}),
+                                 (6, {"地區權重", "年費率", "經理費率"}), (4, {"評級", "市場預期"}),
+                                 (7, {"市占率", "供給", "需求", "庫存", "資本支出", "產業規模", "總經"})):
+            entries = [r for r in sector["indicators"] if r["metric"] in metrics]
+            if entries:
+                add(section, table(("本機補充，待核實", "觀測日", "數值", "口徑與假設", "發布日", "來源"),
+                    [(r["metric"]+" · "+r["name"], r["period"], fmt(r["value"], r["unit"]),
+                      r["note"], r["date"], r["source"]+" "+r["url"]) for r in entries]))
     def citation(r):
         return " ".join([r["status"], r["source"], r["date"] or "日期未知", *r["urls"]])
     if sector["impacts"]:
@@ -486,7 +507,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
         sources.append(data["fund"]["holdings_evidence"])
     sources += [r["evidence"] for r in data.get("macro", {}).values()]
     sources += [dict(s, origin="AI") for s in ai.get("sources", [])]
-    for group in ("nodes", "peers", "impacts", "series", "outlook"):
+    for group in ("nodes", "peers", "impacts", "series", "outlook", "indicators"):
         for row in sector[group]:
             for url in row.get("urls") or [row["url"]]:
                 sources.append(dict(source=row["source"], url=url, published=row["date"],
@@ -529,7 +550,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
         charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 16 節")
     return {"version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,
-            "alternatives": alternatives, "industry": sector, "flows": flows,
+            "alternatives": alternatives, "industry": sector, "flows": flows, "fund_history": fund_history,
             "snapshot": snapshot, "rating": rating, "score_review": review, "sentiment": mood, "scenarios": scenarios,
             "events": events, "changes": changes, "errors": errors}
 

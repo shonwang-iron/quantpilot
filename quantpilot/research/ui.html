@@ -260,6 +260,12 @@
         file = "reviewboard.js";
         await load(file, "__SRI_REVIEWBOARD__");
         if (typeof scorePanel !== "function") throw new Error();
+        file = "analytics.js";
+        await load(file, "__SRI_ANALYTICS__");
+        if (typeof analyticsPanel !== "function") throw new Error();
+        file = "scenario.js";
+        await load(file, "__SRI_SCENARIO__");
+        if (typeof scenarioLab !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

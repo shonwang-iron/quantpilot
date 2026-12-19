@@ -153,6 +153,7 @@ def spdr_holdings(symbol, client):
         name = row.get(columns["Name"], "")
         if name and weight is not None and 0 < weight <= 100:
             rows.append({"symbol": row.get(columns["Ticker"]), "name": name, "weight": weight,
+                         "region": row.get(columns.get("Country", "")) or row.get(columns.get("Location", "")),
                          "sector": row.get(columns.get("Sector", "")) or None})
     metadata = " ".join(str(v) for row in table[:header] for v in row.values())
     match = re.search(r"(?:As of|as of)\s+([A-Za-z]+ \d{1,2} \d{4})", metadata)

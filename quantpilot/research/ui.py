@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import industry, lab, manual, quality, refresh, render, workspace
+from . import analytics, industry, lab, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -299,11 +299,19 @@ class Handler(BaseHTTPRequestHandler):
                 name = "ui.html" if path == "/" else path[1:]
                 return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
-            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series"):
+            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series", "analytics"):
                 folder = safe_path(self.server.root, parts[3], parts[4])
                 if folder != self.server.root / parts[3] / parts[4]:
                     raise ValueError("報告路徑無效")
                 try:
+                    if parts[2] == "analytics":
+                        file = folder / "report.json"
+                        if file.resolve() != file or not (folder / "dashboard.html").is_file():
+                            raise ValueError("報告路徑無效")
+                        doc = read_object(file)
+                        if doc["asset"]["market"]+"-"+doc["asset"]["symbol"] != parts[3]:
+                            raise ValueError("報告代號不符")
+                        return self.json(200, analytics.build(doc))
                     if parts[2] == "series":
                         args = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         months = int(args.get("months", ["3"])[0])

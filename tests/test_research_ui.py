@@ -95,8 +95,9 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 8)
-        for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js", "/reviewboard.js", "/ui.js", "/ui.css"):
+        self.assertEqual(page.count("sha256-"), 10)
+        for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
+                     "/reviewboard.js", "/analytics.js", "/scenario.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 
@@ -336,6 +337,14 @@ class UITests(unittest.TestCase):
         self.assertEqual(json.loads(body)["price"], 99)
         self.assertIsNone(json.loads(body)["mood"])
         self.assertEqual(self.request("GET", "/api/snapshot/TW-2330/..")[0], 400)
+        before = path.read_bytes()
+        status, body = self.request("GET", "/api/analytics/" + item["key"] + "/" + item["stamp"])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["history"], [])
+        self.assertNotIn("本機論點", str(json.loads(body)))
+        self.assertNotIn("private", body)
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual(self.request("GET", "/api/analytics/TW-2330/..")[0], 400)
         rows = json.loads(self.request("GET", "/api/reports")[1])
         self.assertEqual(rows[0]["latest"]["price"], 99)
         self.assertEqual(self.request("GET", "/desk.js")[0], 200)
