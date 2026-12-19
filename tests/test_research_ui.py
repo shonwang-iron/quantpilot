@@ -85,7 +85,11 @@ class UITests(unittest.TestCase):
                           "Origin": "http://evil.example"})[0], 403)
         with patch.object(self.server.jobs, "start") as start:
             self.assertEqual(self.post("/api/run", {"query": "0050", "ai": False})[0], 200)
-            start.assert_called_once_with("0050", False)
+            start.assert_called_once_with("0050", False, None)
+            self.assertEqual(self.post("/api/run", {"query": "AAPL", "scoreMonths": 36})[0], 200)
+            start.assert_called_with("AAPL", False, 36)
+        for value in (True, 1, "12", 18, 12.0):
+            self.assertEqual(self.post("/api/batch", {"symbols": ["AAPL"], "scoreMonths": value})[0], 400)
 
     def test_matching_page_status_and_versioned_assets(self):
         info = json.loads(self.request("GET", "/api/version")[1])

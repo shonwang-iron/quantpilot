@@ -3,6 +3,8 @@
 from datetime import date
 import math
 
+from . import sessions
+
 CAPITAL = {"institution_history": "法人歷史", "foreign_ownership": "外資持股",
            "margin": "融資融券", "large_ownership": "大戶持股"}
 
@@ -113,6 +115,15 @@ def assess(asset, data, errors=(), today=None):
         if asset["market"] == "TW" and asset["type"] != "指數" and rows:
             warnings.append("無交易所收盤可交叉核對")
     stamp = official or end
+    calendar = sessions.audit(rows, asset["market"])
+    if calendar["count"]:
+        warnings.append(f"日線缺少 {calendar['count']} 個預期交易日，可能停牌或來源缺漏。日報酬不跨缺口。")
+    if not calendar["supported"]:
+        warnings.append("超出內建交易日曆年份，僅排除週末，可能把休市列為缺日。")
+    from . import availability
+    excluded = len(data.get("facts", [])) - len(availability.known(data, stamp or today.isoformat(), asset["market"]))
+    if excluded:
+        warnings.append(f"{excluded} 筆財務資料缺發布日或超過基準日，僅保留供查閱，不納入時點計算。")
     alignment = data.get("alignment") or {}
     if any(r.get("adjustment_basis") == "unit_factor" for r in rows):
         warnings.append("交易所補取開高低收，前後日還原因子均為 1 且未見除息或分割，補取日還原價按因子 1 推算。")
@@ -120,7 +131,8 @@ def assess(asset, data, errors=(), today=None):
         blocks.append("近期日線缺漏，暫停計算")
     if not stamp:
         blocks.append("無有效行情")
-    elif (today - date.fromisoformat(stamp)).days > 7:
+    elif ((today - date.fromisoformat(stamp)).days > 7
+          and next(sessions.missing(stamp, today.isoformat(), asset["market"]), None)):
         blocks.append("行情逾 7 個日曆日，請查核休市、停牌或來源延遲")
     if not rows:
         blocks.append("缺少可用日線")
@@ -139,7 +151,7 @@ def assess(asset, data, errors=(), today=None):
     if not pe_ok:
         warnings.append("本益比與收盤日不同，停用該估值假設")
     health = source_health(asset, data, errors, end, official, bench_errors)
-    if end and (blocks or (official and official != end)) and health[0]["status"] == "已取得":
+    if end and (blocks or calendar["count"] or (official and official != end)) and health[0]["status"] == "已取得":
         health[0]["status"] = "需核對"
     if quote and not official:
         for item in health:
@@ -147,7 +159,7 @@ def assess(asset, data, errors=(), today=None):
                 item["status"] = "異常"
     check = dict(date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
                  alignedDate=rows[-1]["date"] if rows else None, alignment=data.get("alignment"),
-                 warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
+                 calendar=calendar, excludedFacts=excluded, warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
                  intraday=data.get("intraday"), retry=data.get("retry"))
     return rows, bench, check
 

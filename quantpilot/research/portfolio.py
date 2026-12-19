@@ -1,8 +1,8 @@
 """Read-only risk diagnostics from aligned, same-market snapshots. No holdings are traded."""
-from datetime import date
 from math import isfinite, sqrt
 from statistics import correlation, mean, pstdev
 
+from . import sessions
 from .simulation import distribution
 
 MIN_OBS = 60
@@ -30,10 +30,10 @@ def check_weights(weights, n):
     return weights
 
 
-def paired(rows, field):
+def paired(rows, field, market="TW"):
     result = {}
     for a, b in zip(rows, rows[1:]):
-        if 0 < (date.fromisoformat(b["date"])-date.fromisoformat(a["date"])).days <= 14:
+        if sessions.continuous(a, b, market):
             result[a["date"], b["date"]] = 100*(b[field]/a[field]-1)
     return result
 
@@ -69,7 +69,7 @@ def analyze(members, weights=None):
     if any(indices) and not all(indices):
         raise ValueError("指數只可與其他點位指數比較")
     basis = "close" if all(indices) else "adjusted"
-    series = [paired(m["rows"], basis) for m in members]
+    series = [paired(m["rows"], basis, m["asset"]["market"]) for m in members]
     common = sorted(set.intersection(*(set(s) for s in series)))[-1260:]
     metadata = [dict(key=m["key"], name=m["asset"]["name"], stamp=m["stamp"], weight=w,
                      ref=m["source"], observations=len(s), end=m["end"])

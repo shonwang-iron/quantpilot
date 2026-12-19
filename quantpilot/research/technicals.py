@@ -6,32 +6,36 @@ from math import isfinite, log, sqrt
 from statistics import pstdev
 
 from .analysis import ema
-from .quality import day, positive
+from . import availability, sessions
+from .quality import positive
 
 SPANS = (5, 10, 20, 60, 120, 240)
 
 
-def markers(dates, events, facts):
+def markers(dates, events, facts, market="TW"):
     """Keep publication dates. A market holiday maps forward, never to the prior close."""
     by_date = defaultdict(list)
     seen = set()
 
     def add(stamp, title, kind, source):
-        if not day(stamp) or not dates or not dates[0] <= stamp <= dates[-1]:
+        timing = sessions.event_time(dict(source, published=stamp), market)
+        effective = timing.get("effective_session")
+        if not effective or not dates or not dates[0] <= effective <= dates[-1]:
             return
+        stamp = timing["published"]
         key = stamp, source.get("url"), title
         if key not in seen:
             seen.add(key)
-            by_date[dates[bisect_left(dates, stamp)]].append(dict(
+            by_date[dates[bisect_left(dates, effective)]].append(dict(**timing,
                 date=stamp, title=title, kind=kind, source=source.get("source"), url=source.get("url")))
 
     for event in events:
         if event.get("level") in ("L2", "L3") or event.get("kind") == "官方重大公告":
-            add((event.get("published") or "")[:10], event.get("title"), event.get("level") or "公告", event)
+            add(event.get("published"), event.get("title"), event.get("level") or "公告", event)
     for fact in facts:
         if fact.get("metric") in ("revenue", "eps", "net_income", "monthly_revenue"):
-            add(fact.get("filed"), "月營收" if fact["metric"] == "monthly_revenue" else "財報申報",
-                "財報", fact.get("evidence", {}))
+            add(availability.published(fact), "月營收" if fact["metric"] == "monthly_revenue" else "財報申報",
+                "財報", {**fact.get("evidence", {}), **fact})
     return by_date
 
 
@@ -77,11 +81,22 @@ def directional(rows):
         yield obs
 
 
-def timeline(rows, events=(), facts=()):
+def timeline(rows, events=(), facts=(), market="TW"):
+    news = markers([r["date"] for r in rows], events, facts, market)
+    result = []
+    start = 0
+    for i in range(1, len(rows)):
+        if not sessions.continuous(rows[i-1], rows[i], market):
+            result.extend(_segment(rows[start:i], news))
+            start = i
+    if rows:
+        result.extend(_segment(rows[start:], news))
+    return result
+
+
+def _segment(rows, news):
     prices = [r["adjusted"] for r in rows]
     volumes = [r.get("volume") for r in rows]
-    dates = [r["date"] for r in rows]
-    news = markers(dates, events, facts)
     dif = [a-b for a, b in zip(ema(prices, 12), ema(prices, 26))]
     signal = ema(dif, 9)
     returns = [log(b/a) for a, b in zip(prices, prices[1:])]
@@ -91,7 +106,7 @@ def timeline(rows, events=(), facts=()):
     ranges = directional(rows)
     obv = 0
     for i, price in enumerate(prices):
-        stamp = dates[i]
+        stamp = rows[i]["date"]
         ma = {str(n): sum(prices[i+1-n:i+1])/n for n in SPANS if i+1 >= n}
         if i:
             delta = price-prices[i-1]

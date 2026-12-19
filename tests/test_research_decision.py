@@ -63,10 +63,30 @@ class ScoreTests(unittest.TestCase):
     def test_finance_and_no_us_flow_proxy(self):
         self.model["profile"] = "金融業"
         r = self.evaluate(dict(ASSET, market="US"))
-        self.assertEqual(r["weights"]["valuation"], 20)
+        self.assertEqual(r["weights"]["valuation"], 25)
         self.assertEqual(r["items"]["fundamental"]["score"], 90)
-        self.assertEqual(r["missing"], ["flow"])
+        self.assertEqual(r["missing"], [])
+        self.assertNotIn("flow", r["weights"])
+        self.assertIsNotNone(r["total"])
         self.assertIn("PB", r["reason"])
+
+    def test_market_and_horizon_presets(self):
+        versions = set()
+        for market in ("TW", "US"):
+            asset = dict(ASSET, market=market)
+            for horizon, technical in ((3, 15), (12, 10), (36, 5)):
+                rating = scoring.stock(asset, self.model, analysis.technical(self.rows), self.mood, self.sector,
+                                       self.rows, self.flows, DAY.isoformat(), horizon)
+                self.assertEqual(rating["coverage"], 100)
+                self.assertEqual(rating["weights"]["technical"], technical)
+                self.assertEqual("flow" in rating["items"], market == "TW")
+                versions.add(schema.score_version(asset, horizon))
+        self.assertEqual(len(versions), 6)
+        self.model["scores"].pop("valuation")
+        missing = self.evaluate(dict(ASSET, market="US"))
+        self.assertEqual(missing["coverage"], 80)
+        self.assertEqual(missing["missing"], ["valuation"])
+        self.assertIsNone(missing["total"])
 
     def test_same_version_only_and_change_reason(self):
         r = dict(self.evaluate(), version="stock-7-v2")

@@ -8,7 +8,7 @@ from functools import lru_cache
 from .analysis import LABELS, financials, latest_facts, technical
 from . import etf, valuation, forecast, industry, schema, market
 from .instruments import resolve_index, benchmark
-from . import digest, profiles, technicals, portfolio, simulation, analysis
+from . import availability, evaluation, sessions, digest, profiles, technicals, portfolio, simulation, analysis
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events, history_rows
@@ -89,10 +89,12 @@ def quant_view(report):
     data = report.get("research", {}).get("data", {})
     prices, _, check = assess(report["asset"], data, report.get("errors", []), date.fromisoformat(report["date"]))
     groups = report.get("alternatives", []) if not check["blocks"] else []
-    preview = "quantVersion" not in report
+    region = report["asset"]["market"]
+    preview = report.get("quantVersion", 0) < 2
     if preview and not check["blocks"]:
-        groups = analysis.historical_scenarios(prices) + simulation.run(prices)
-    return dict(origin=check["date"], preview=preview, ref=market.evidence(data), blocks=check["blocks"],
+        groups = analysis.historical_scenarios(prices, region) + simulation.run(prices, market=region)
+    return dict(progress=evaluation.progress(groups, check["blocks"]), version=evaluation.VERSION,
+                origin=check["date"], preview=preview, ref=market.evidence(data), blocks=check["blocks"],
                 history=[(r["date"], r["adjusted"]/prices[-1]["adjusted"]*prices[-1]["close"])
                          for r in prices[-126:]] if not check["blocks"] else [],
                 price=prices[-1]["close"] if prices and not check["blocks"] else None,
@@ -143,7 +145,7 @@ def _history(path, modified):
     data = report.get("research", {}).get("data", {})
     prices, bench, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
     rows = market.history_only(prices, check)
-    line = technicals.timeline(rows, report.get("events", []), data.get("facts", []))
+    line = technicals.timeline(rows, report.get("events", []), data.get("facts", []), asset["market"])
     return dict(asof=report["date"], asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
                 inputs=data.get("inputs", {}),
                 index=benchmark(asset), benchRef=next((s for s in data.get("sources", [])
@@ -163,6 +165,8 @@ def _summary(path, modified):
     today = date.fromisoformat(report["date"])
     prices, benchmark, check = assess(asset, data, report.get("errors", []), today)
     check["legacy"] = "quality" not in report
+    check["upgrade"] = report.get("quantVersion", 0) < 2
+    check["revisions"] = report.get("quality", {}).get("revisions")
     mood = report.get("sentiment", {})
     items = report.get("events", [])
     if check["legacy"] and data.get("events") and not report.get("research", {}).get("ai"):
@@ -199,7 +203,7 @@ def _summary(path, modified):
     outlook = {} if check["blocks"] else next((g for g in report.get("scenarios", []) if g["months"] == 12), {})
     if check["blocks"]:
         tech = {}
-    valid = [] if check["blocks"] else prices
+    valid = [] if check["blocks"] else sessions.recent(prices, asset["market"])
     model = report.get("model")
     if model is None:
         if asset["type"] == "指數":
@@ -207,7 +211,8 @@ def _summary(path, modified):
         elif asset["type"] == "ETF":
             model = etf.analyse(asset, data, valid, technical(valid), check["date"] or report["date"])
         else:
-            model = valuation.stock(asset, data, financials(facts), check, [])
+            known = availability.known(data, check["date"] or report["date"], asset["market"])
+            model = valuation.stock(asset, dict(data, facts=known), financials(known), check, [])
     for m in model["metrics"]:
         metrics[m["name"]] = [m["value"], m["unit"], m["period"]]
     for key, v in model.get("multiples", {}).items():
@@ -241,7 +246,7 @@ def _summary(path, modified):
         "model": model, "preview": "model" not in report, "rating": rating,
         "reportVersion": report.get("version", 1), "scoreVersion": snap.get("score_version", "legacy"),
         "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
-        "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark),
+        "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark, asset["market"]),
         "selected": selected, "models": [] if check["blocks"] else report.get("alternatives", selected),
         "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
         "date": report["date"], "quoteDate": check["date"], "price": check["price"] if data else snap.get("price"),
@@ -251,6 +256,8 @@ def _summary(path, modified):
                            events=[dict(title=e["title"], date=e["published"][:10], url=e.get("url"),
                                         source=e.get("source"), level=e.get("level", "L1"), status=digest.status(e),
                                         direction=e.get("sentiment") or "未評估", method=e.get("method"),
+                                        timing=sessions.event_time(e, asset["market"]),
+                                        first=e.get("first_obtained") or e.get("obtained"),
                                         actual=e.get("event_date"), priced=e.get("priced_in"), kind=e.get("kind"),
                                         score=e.get("score")) for e in events]),
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),

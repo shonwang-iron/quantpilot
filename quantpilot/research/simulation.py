@@ -1,15 +1,15 @@
 """Reproducible historical block resampling. All summaries use the full simulated population."""
-from datetime import date
 from math import expm1, isfinite, log, sqrt
 from random import Random
 from statistics import mean, pstdev
 
+from . import sessions
 from .analysis import HORIZONS
 
 PATHS = 10000
 SEED = 73
 BLOCK = 21
-VERSION = "block21-v2"
+VERSION = "block21-v3"
 MIN_BARS = 505
 
 
@@ -35,18 +35,15 @@ def distribution(ordered, bins=28):
                 percentiles=[quantile_sorted(ordered, q) for q in (.05, .25, .50, .75, .95)])
 
 
-def sample(prices):
+def sample(prices, market="TW"):
     """Only use a contiguous recent history, without bridging long trading suspensions."""
     rows = prices[-1261:]
-    for i in range(len(rows)-1, 0, -1):
-        if (date.fromisoformat(rows[i]["date"])-date.fromisoformat(rows[i-1]["date"])).days > 14:
-            return rows[i:]
-    return rows
+    return sessions.recent(rows, market)
 
 
-def run(prices, paths=PATHS):
+def run(prices, paths=PATHS, market="TW"):
     paths = max(PATHS, paths)
-    rows = sample(prices)
+    rows = sample(prices, market)
     if len(rows) < MIN_BARS:
         return []
     levels = [log(r["adjusted"]) for r in rows]

@@ -94,7 +94,7 @@ def approve(root, query, token, *, quiet=False):
         print("已確認本機正式投資論點。")
 
 
-def run(query, root, no_ai=False, retry=None):
+def run(query, root, no_ai=False, retry=None, score_months=None):
     print("正在辨識標的…", flush=True)
     client = Client(progress=lambda message: print(message, flush=True))
     if retry:
@@ -148,7 +148,11 @@ def run(query, root, no_ai=False, retry=None):
             data["industry"] = industry.load(local, key, datetime.now().date().isoformat())
         except (ValueError, OSError, OverflowError, RecursionError) as exc:
             client.errors.append("產業資料：" + str(exc))
-    report = build(asset, data, result, client.errors, previous, state)
+    if score_months is None:
+        score_months = (original.get("rating", {}).get("horizon") if retry else
+                        (previous or {}).get("score_months")) or 12
+    report = build(asset, data, result, client.errors, previous, state, score_months)
+    state["observations"] = report.pop("_observations")
     state["forecast_log"] = report.pop("_forecast_log")
     for review in (supplement or {}).get("reviews", []):
         schema.section(report, "thesis")["blocks"].append({"type": "text", "kind": "L3 補充研究",
@@ -180,6 +184,7 @@ def main():
     parser.add_argument("symbol", nargs="?", help="股票名稱或代號，也可輸入 更新研究")
     parser.add_argument("--output", type=Path, default=Path("research_output"), help="本機研究資料夾")
     parser.add_argument("--no-ai", action="store_true", help="停用付費 AI 網路研究")
+    parser.add_argument("--score-months", type=int, choices=(3, 12, 36), help="評分期限，預設沿用前次，首次為 12 個月")
     parser.add_argument("--retry-source", choices=quality.SOURCES, help="僅重取指定公開來源")
     parser.add_argument("--from-stamp", help="最新研究快照時間碼")
     parser.add_argument("--approve-thesis", metavar="ID", help="確認指定待審核論點")
@@ -200,7 +205,7 @@ def main():
                 if not re.fullmatch(r"(TW|US)-[A-Z0-9.\-]+", key) or ".." in key:
                     raise ValueError("尚無前次研究，請先輸入標的")
                 query = key.split("-", 1)[1]
-            return run(query, root, args.no_ai)
+            return run(query, root, args.no_ai, score_months=args.score_months)
         if args.symbol:
             execute(args.symbol)
             return

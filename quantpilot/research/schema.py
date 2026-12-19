@@ -49,8 +49,11 @@ def topic(report, number):
     return dict(blocks=[b for sec in sections for b in sec["blocks"] if b.get("topic", key) == key])
 
 
-def score_version(asset):
-    return {"股票": "stock-7-v2", "ETF": "etf-v1", "指數": "index-unrated"}.get(asset["type"], "unknown")
+def score_version(asset, horizon=12):
+    model = {"股票": "stock", "ETF": "etf"}.get(asset["type"])
+    if not model:
+        return "index-unrated" if asset["type"] == "指數" else "unknown"
+    return f"{model}-{asset['market'].lower()}-v{3 if model == 'stock' else 2}-{horizon}m"
 
 
 def index_model():

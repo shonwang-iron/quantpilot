@@ -15,6 +15,7 @@ from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .instruments import benchmark, resolve_index
+from . import sessions
 from html.parser import HTMLParser
 
 TW_API = "https://openapi.twse.com.tw/v1/"
@@ -264,14 +265,17 @@ def reconcile_history(asset, data, client):
     """Prefer a full replacement series, then check a bounded exchange gap."""
     from .quality import day, positive, clean
     quote = data.get("quote") or {}
-    target = day(quote.get("date"))
-    if not target or target > date.today().isoformat() or not positive(quote.get("price")):
-        return
     old = data.get("prices", [])
+    target = day(quote.get("date")) if quote else (old[-1]["date"] if old else None)
+    if not target or target > date.today().isoformat() or (quote and not positive(quote.get("price"))):
+        return
     from .market import evidence as history_reference
     original = history_reference(data)
-    gaps = [d for d in original.get("missing", []) if d <= target and
-            (date.fromisoformat(target) - date.fromisoformat(d)).days <= 7]
+    market = asset["market"]
+    observed = [r for r in old if r["date"] <= target]
+    gaps = sorted({d for d in original.get("missing", []) + sessions.audit(observed, market)["latest"]
+                   if d <= target and (date.fromisoformat(target) - date.fromisoformat(d)).days <= 7
+                   and sessions.trading(date.fromisoformat(d), market)})
     if any(row["date"] == target for row in old) and not gaps:
         return
     def aligned():
@@ -280,12 +284,14 @@ def reconcile_history(asset, data, client):
         supplements = []
         for stamp in sorted(set(gaps + [target])):
             if not any(r["date"] == stamp for r in rows):
+                if not quote:
+                    raise ValueError("重取後仍缺開市日行情")
                 bar, exchange = exchange_bar(asset, client, rows, ref, stamp, quote)
                 rows.append(bar)
                 rows.sort(key=lambda r: r["date"])
                 supplements.append(exchange)
         matched = next((r for r in rows if r["date"] == target), None)
-        if (issues or not matched or abs(matched["close"]/quote["price"]-1) > .005
+        if (issues or not matched or (quote and abs(matched["close"]/quote["price"]-1) > .005)
                 or any(r.get("unadjusted") for r in rows)
                 or not {r["date"] for r in old if r["date"] <= target}.issubset({r["date"] for r in rows})):
             raise ValueError("重取後仍缺日線、價格衝突或歷史不完整，保留原序列")
@@ -351,7 +357,8 @@ def tw_fundamentals(asset, client):
         value = number(value)
         if value is not None:
             facts.append({"metric": metric, "value": value, "unit": unit, "period": period,
-                          "evidence": evidence(title, url, "臺灣證券交易所", period, period, True)})
+                          "evidence": evidence(title, url, "臺灣證券交易所",
+                              period if title == "每日估值" else roc_date(row.get("出表日期")), period, True)})
     url = TW_API + "exchangeReport/BWIBBU_ALL"
     rows = client.attempt("台股估值", lambda: client.json(url), [])
     row = next((r for r in rows if r.get("Code") == symbol), {})
@@ -599,6 +606,7 @@ def sec_filings(asset, client):
         asset["sector"] = "金融"
     recent = payload["filings"]["recent"]
     result = []
+    accepted = dict(zip(recent["accessionNumber"], recent.get("acceptanceDateTime", [])))
     for form, filed, accession, document in zip(recent["form"], recent["filingDate"],
                                                 recent["accessionNumber"], recent["primaryDocument"]):
         if form not in ("10-K", "10-Q", "8-K", "20-F", "6-K", "N-PORT"):
@@ -607,6 +615,7 @@ def sec_filings(asset, client):
             int(cik), accession.replace("-", ""), urllib.parse.quote(document))
         result.append(evidence(form + " 公告", link, "SEC EDGAR", filed, None, True,
                                "官方重大公告", summary="申報文件，內容須查閱原文。", impact=2,
+                               published_at=accepted.get(accession),
                                sentiment="neutral", horizon="待評估", priced_in="未知"))
     return result[:20]
 
@@ -707,6 +716,8 @@ def collect(asset, client):
     elif asset["type"] != "ETF":
         data["facts"] = client.attempt("SEC 財報", lambda: sec_fundamentals(asset, client), [])
         data["events"] += client.attempt("SEC 公告", lambda: sec_filings(asset, client), [])
+    if not data.get("quote") and data.get("prices"):
+        reconcile_history(asset, data, client)
     data["events"] += client.attempt("新聞搜尋", lambda: news_rss(asset, client), [])
     data["events"] += client.attempt("Reddit 公開討論", lambda: reddit(asset, client), [])
     target = benchmark(asset)

@@ -330,9 +330,9 @@ window.addEventListener("beforeunload", event => {
 $("research-form").addEventListener("submit", event => {
   event.preventDefault();
   const query = $("query").value.trim();
-  if (query) action("/api/run", {query, ai:$("ai").checked});
+  if (query) action("/api/run", {query, ai:$("ai").checked, scoreMonths:Number($("score-months").value)||null});
 });
-$("update").addEventListener("click", () => action("/api/run", {query:"更新研究", ai:$("ai").checked}));
+$("update").addEventListener("click", () => action("/api/run", {query:"更新研究", ai:$("ai").checked, scoreMonths:Number($("score-months").value)||null}));
 $("cancel").addEventListener("click", () => action("/api/cancel", {}));
 $("refresh").addEventListener("click", () => loadReports().catch(error => showError(error.message)));
 initDesk();

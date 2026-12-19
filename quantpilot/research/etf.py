@@ -1,11 +1,10 @@
 """Fund-specific diagnostics. Never treat the broad market as the fund's target index."""
 
 from collections import defaultdict
-from datetime import date
 from math import log10, sqrt
 from statistics import mean, median, stdev
 
-from .analysis import combine
+from . import scoring, sessions
 from .quality import day, positive
 
 WEIGHTS = dict(quality=20, diversity=15, tracking=15, costs=10, liquidity=10,
@@ -22,7 +21,7 @@ def exposures(fund):
     return dict(weights)
 
 
-def tracking(rows, cutoff):
+def tracking(rows, cutoff, market="TW"):
     # Paired, same-currency, distribution-adjusted NAV and total-return index levels.
     ordered = sorted(rows, key=lambda r: r["date"])
     if len(ordered) < 61 or len({r["date"] for r in ordered}) != len(ordered):
@@ -31,7 +30,7 @@ def tracking(rows, cutoff):
            or not positive(r.get("index")) for r in ordered):
         return None
     ordered = ordered[-253:]
-    if any((date.fromisoformat(b["date"])-date.fromisoformat(a["date"])).days > 7
+    if any(not sessions.continuous(a, b, market)
            for a, b in zip(ordered, ordered[1:])):
         return None
     active = [(b["nav"]/a["nav"]-b["index"]/a["index"])*100 for a, b in zip(ordered, ordered[1:])]
@@ -42,6 +41,8 @@ def tracking(rows, cutoff):
 
 def analyse(asset, data, rows, tech, cutoff):
     fund, inputs = data.get("fund", {}), data.get("inputs", {})
+    if not day(inputs.get("date")) or inputs["date"] > cutoff:
+        inputs = {}
     profile, flow = fund.get("profile", {}), fund.get("flow", {})
     scores, metrics = {}, []
     def add(name, value, unit, period, method):
@@ -72,9 +73,9 @@ def analyse(asset, data, rows, tech, cutoff):
         fee = inputs["expense_pct"]
         add("年度總費用率", fee, "%", inputs["date"], "補充資料，非個別經理費")
         score("costs", 100-100*fee, f"100－100 × 總費用率 {fee:g}%")
-    if profile.get("rules") and fund.get("index"):
+    if profile.get("rules") and fund.get("index") and day(profile_day) and profile_day <= cutoff:
         score("rules", 100, "已揭露指數名稱及定期調整規則，只衡量揭露完整度")
-    track = tracking(inputs.get("tracking", []), cutoff) if inputs.get("benchmark") == fund.get("index") and fund.get("index") else None
+    track = tracking(inputs.get("tracking", []), cutoff, asset["market"]) if inputs.get("benchmark") == fund.get("index") and fund.get("index") else None
     if track:
         desc = f"{track['start']} 起共 {track['n']} 個日報酬，淨值與標的指數均含息"
         add("年化追蹤誤差", track["error"], "%", track["end"], desc)
@@ -101,9 +102,11 @@ def analyse(asset, data, rows, tech, cutoff):
                 holdings_date=date_h, tracking=track, fund_profile=profile, index=fund.get("index"))
 
 
-def rating(model, mood):
+def rating(model, mood, horizon=12):
     values = dict(model.get("scores", {}))
     w = mood["windows"]["30"]
     if w["count"] >= 5 and w["index"] is not None:
         values["sentiment"] = dict(score=50+w["index"]/2, rationale="50＋30 日情緒指數／2")
-    return combine(values, WEIGHTS, LABELS)
+    weights = scoring.preset(WEIGHTS, horizon, ("quality", "tracking"), ("liquidity", "risk"))
+    return scoring.finish(values, weights, LABELS, horizon,
+                          f"{horizon} 個月研究。ETF 採九維基金權重，依持股、追蹤與費用等資料評估。")

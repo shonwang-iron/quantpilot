@@ -43,6 +43,8 @@
         <label for="query">股票、ETF 或指數名稱與代號</label>
         <div class="row"><input id="query" maxlength="80" placeholder="2330、0050、AAPL、加權指數、^GSPC" required>
           <button id="start" type="submit">開始研究</button><button class="secondary" id="update" type="button">更新上次研究</button></div>
+        <label for="score-months">評分期限（指數不評分）</label>
+        <select id="score-months"><option value="">沿用前次，首次 12 個月</option><option value="3">短期 3 個月</option><option value="12">中期 12 個月</option><option value="36">長期 36 個月</option></select>
         <label class="check"><input type="checkbox" id="ai"> 使用 OpenAI API 自動研究（可能收費）</label>
         <p id="ai-note" class="muted">預設使用公開資料。</p>
       </form>
@@ -93,6 +95,8 @@
         <label for="batch">額外代號（選填）</label>
         <textarea id="batch" rows="2" maxlength="1800" placeholder="2330, 0050, NVDA，也可用空格或換行分隔"></textarea>
         <p class="muted">合併勾選及輸入的代號，去重後逐檔執行。單檔失敗會繼續下一檔。</p>
+        <label for="batch-months">評分期限（指數不評分）</label>
+        <select id="batch-months"><option value="">沿用前次，首次 12 個月</option><option value="3">短期 3 個月</option><option value="12">中期 12 個月</option><option value="36">長期 36 個月</option></select>
         <label class="check"><input type="checkbox" id="batch-ai" disabled> 批次使用 OpenAI API（逐檔計費，另含可能的 L3 補充研究）</label>
         <div class="row actions"><button id="batch-run" class="run">開始批次研究</button>
           <button id="retry" class="secondary run" hidden>重試失敗項目</button></div>

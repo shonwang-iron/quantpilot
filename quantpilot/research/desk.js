@@ -78,11 +78,11 @@ function watchCount() {
   $("select-all").checked=!!watches.length&&selected.size===watches.length;
   $("select-all").indeterminate=selected.size>0&&selected.size<watches.length;
 }
-function runSymbols(values,ai) {
+function runSymbols(values,ai,scoreMonths) {
   const symbols=[...new Set(values.map(s=>s.trim().toUpperCase().replace(/\.(TW|US)$/,"")).filter(Boolean))];
   if(!symbols.length){showError("請勾選自選股或輸入至少一個代號。");return;}
   if(ai&&!confirm("為 "+symbols.length+" 檔標的啟用可能收費的 AI 網路研究？"))return;
-  action("/api/batch",{symbols,ai});
+  action("/api/batch",{symbols,ai,scoreMonths});
 }
 function jobProgress(status) {
   $("progress").hidden=status.phase==="idle";
@@ -157,6 +157,17 @@ function sourceHealth(item, data) {
   top.append(element("h2","資料健康中心"),
     element("span",flagged ? flagged+" 項來源需留意" : "各來源已有資料","quality-state"));
   section.append(top,element("p",q.reason+" · 報價日 "+(q.date||"未知")+" · 來源日線 "+(q.historyDate||"未知")+" · 採用至 "+(q.alignedDate||"未知"),"muted"));
+  if(q.upgrade) section.append(element("p","舊版快照保留原始評分和預測。新版交易日檢查與回測僅供預覽，重新研究可建立新版紀錄。","quality-warn"),updateButton(codeOf(item)));
+  const c=q.calendar, rev=q.revisions;
+  if(c) section.append(element("p",c.market+" 交易日曆 "+c.first+"–"+c.last+" · 末段連續 "+c.consecutive+" 筆 · 預期缺日 "+c.count+
+    (c.count?" · 最近缺日 "+c.latest.join("、")+"。跨缺日報酬已排除，技術指標重新累計。":"。")));
+  if(rev){
+    const detail=element("details");
+    detail.append(element("summary",rev.compared?"與前次共有資料比對 · "+rev.count+" 筆異動":"首次建立修訂比對基準"),
+      element("p","比對最近 252 筆收盤／還原價與同期間財務數值。可能由除權息或來源修訂造成，最多列出八筆。","muted"));
+    for(const row of rev.examples)detail.append(element("p",row.key+" · "+row.before+" → "+row.after));
+    section.append(detail);
+  }
   if(q.alignment)section.append(element("p","自動核對 · "+q.alignment.target+" "+q.alignment.status));
   if(q.retry) section.append(element("p","本次只更新 "+q.retry.name+"，其他公開資料沿用前次快照。"));
   if(q.legacy) section.append(element("small","舊版快照依研究當日檢查。未使用 AI 且保留原始新聞時，情緒依新版規則重算。原報告與評分不變。","muted"));
@@ -164,6 +175,7 @@ function sourceHealth(item, data) {
   if(q.blocks.length) section.append(element("p","技術與情境暫停 · "+q.blocks.join("、"),"quality-block"));
   if(q.warnings.length) section.append(element("p",q.warnings.join("。"),"quality-warn"));
   const details=element("details"), summary=element("summary","檢視 "+q.sources.length+" 個資料來源與重試選項");
+  if(c?.count||q.blocks.length)details.open=true;
   details.append(summary,element("p","顯示研究時取得的資料。重試僅更新所選來源，成功後另存快照，不會使用付費 AI。","muted"));
   for(const s of [...q.sources].sort((a,b)=>Number(a.status==="已取得")-Number(b.status==="已取得"))){
     const row=element("div",undefined,"health-source");
@@ -534,8 +546,8 @@ function initDesk(){
   $("more").onclick=()=>{reportLimit+=20;drawArchive();};
   $("watch-form").onsubmit=e=>{e.preventDefault();changeWatch($("symbol").value,"add");};
   $("select-all").onchange=()=>{selected=new Set($("select-all").checked?watches:[]);drawWatch();};
-  $("batch-run").onclick=()=>runSymbols([...selected,...$("batch").value.split(/[\s,，、;；]+/)],$("batch-ai").checked);
-  $("retry").onclick=()=>runSymbols(failed,$("batch-ai").checked);
+  $("batch-run").onclick=()=>runSymbols([...selected,...$("batch").value.split(/[\s,，、;；]+/)],$("batch-ai").checked,Number($("batch-months").value)||null);
+  $("retry").onclick=()=>runSymbols(failed,$("batch-ai").checked,Number($("batch-months").value)||null);
   $("log-box").onclick=()=>{$("log-box").dataset.touched="1";};
   window.addEventListener("hashchange",navigate);
 }

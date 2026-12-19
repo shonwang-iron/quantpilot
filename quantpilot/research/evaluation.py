@@ -1,14 +1,14 @@
 """Forward-only validation of the adjusted-return median. No current fundamentals in replay."""
 
 from collections import Counter, defaultdict
-from datetime import date
 from math import ceil
 from statistics import mean
 
+from . import sessions
 from .analysis import HORIZONS, quantile, validation
 from .quality import day, positive
 
-VERSION = "empirical-v2"
+VERSION = "empirical-v3"
 CALIBRATION = 39
 MIN_TEST = 40
 TOLERANCE = {50: 10, 80: 8, 95: 5}
@@ -49,12 +49,35 @@ def calibrate(points, center):
     return answer
 
 
-def segment_ids(prices):
+def progress(groups, blocks=()):
+    """Report all horizons even if no empirical model could be fitted."""
+    walks = {g["months"]: g["walk"] for g in groups if "walk" in g}
+    rows = []
+    for months, days in HORIZONS.items():
+        walk = walks.get(months, {}) if not blocks else {}
+        check = walk.get("calibration") or calibrate([], 0)
+        n = check["fit"] + check["test"]
+        needed = CALIBRATION + MIN_TEST
+        minimum = MIN_TRAIN + days*(needed+1)
+        status = ("資料未齊" if blocks else "樣本不足" if n < needed else
+                  "已通過" if check["passed"] else "覆蓋未過")
+        reason = "、".join(blocks) or (check["reason"] if walk else "無足夠連續行情建立模型")
+        exclusions = walk.get("exclusions", {})
+        if exclusions:
+            reason += "。排除 " + "、".join(f"{k} {v} 筆" for k, v in exclusions.items())
+        if minimum > 3660:
+            reason += "。十年日線不足，優先參考估值或假設情境"
+        rows.append(dict(months=months, days=days, minimum=minimum, valid=n, fit=check["fit"],
+                         test=check["test"], missing=max(0, needed-n), status=status, reason=reason,
+                         start=check["testStart"], end=check["testEnd"]))
+    return rows
+
+
+def segment_ids(prices, market="TW"):
     """Mark discontinuities once, without changing the historical grid of origins."""
     ids = [0]
     for a, b in zip(prices, prices[1:]):
-        gap = (date.fromisoformat(b["date"])-date.fromisoformat(a["date"])).days
-        ids.append(ids[-1]+int(not 0 < gap <= 14))
+        ids.append(ids[-1]+int(not sessions.continuous(a, b, market)))
     return ids
 
 
@@ -69,7 +92,7 @@ def replay(prices, months, returns, center):
             skips["有效訓練報酬不足"] += 1
             continue
         if returns[i] is None:
-            skips["驗證期間行情中斷超過 14 日"] += 1
+            skips["驗證期間缺少開市日行情"] += 1
             continue
         low, pred, high = [100*quantile(sample, q) for q in (.1, .5, .9)]
         origin, end = prices[i], prices[i+horizon]
@@ -101,7 +124,7 @@ def identity(row):
     return (row["method"], row.get("version", "legacy"), row["months"], row["basis"])
 
 
-def monitor(existing, models, prices, issued):
+def monitor(existing, models, prices, issued, market="TW"):
     """Snapshot and settle each model once. Unversioned historical records remain separate."""
     saved = [dict(r) for r in existing]
     positions = {p["date"]: i for i, p in enumerate(prices)}
@@ -141,9 +164,9 @@ def monitor(existing, models, prices, issued):
             continue
         elif row["basis"] == "close" and abs(prices[i]["close"]/row["price"]-1) > .005:
             reason = "基期價格遭修訂或分割"
-        elif any((date.fromisoformat(b["date"])-date.fromisoformat(a["date"])).days > 14
+        elif any(not sessions.continuous(a, b, market)
                  for a, b in zip(prices[i:i+h], prices[i+1:i+h+1])):
-            reason = "期間行情中斷超過 14 日"
+            reason = "預測期間缺少開市日行情"
         else:
             basis = row["basis"]
             base = row["price"] if basis == "close" else prices[i][basis]
