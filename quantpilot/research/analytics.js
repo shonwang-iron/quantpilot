@@ -3,6 +3,12 @@
 function analyticsPanel(item,d){
   const root=panel("進階研究"), tabs=element("div",undefined,"periods"),body=element("div");
   root.classList.add("analytics");
+  const help=button("功能說明",()=>{
+    const current=tabs.querySelector('[aria-pressed="true"]');
+    openGuide(current?.dataset.study||"籌碼與量價");
+  },"quiet");
+  help.setAttribute("aria-haspopup","dialog");
+  root.querySelector("h2").append(help);
   const pages={"籌碼與量價":flowView,"產業與總經":industryTrends,"議題與預期":topicView,
     ...(d.type==="ETF"?{"ETF 結構":fundTrends}:{}),"報酬日曆":returnView,"情境試算":scenarioLab};
   let pending,quant;
@@ -32,6 +38,7 @@ function analyticsPanel(item,d){
         pending=null;quant=null;cache.delete(title);slot.replaceChildren(element("p","無法載入，請重試。"+e.message,"error"));
       }
     },"quiet");
+    b.dataset.study=title;
     b.setAttribute("aria-pressed","false");tabs.append(b);
   }
   body.append(element("p","選擇上方項目查閱本機資料或調整情境。試算只保留在目前頁面。","muted"));

@@ -13,13 +13,13 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 PORT = 8765
 FILES = {"ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
          "reviewboard.js": "text/javascript", "analytics.js": "text/javascript", "scenario.js": "text/javascript",
-         "quant.js": "text/javascript", "desk.js": "text/javascript", "explore.js": "text/javascript", "ui.css": "text/css"}
+         "guide.js": "text/javascript", "quant.js": "text/javascript", "desk.js": "text/javascript", "explore.js": "text/javascript", "ui.css": "text/css"}
 
 
 def git_revision():
@@ -60,7 +60,7 @@ class Bundle:
         page = page.replace("__CSRF_TOKEN__", token)
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
-        for name in ("desk", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "ui"):
+        for name in ("desk", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         self.files["ui.html"] = page.encode()

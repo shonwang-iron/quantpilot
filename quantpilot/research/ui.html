@@ -14,6 +14,11 @@
     <nav id="nav" aria-label="主導覽">
       <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
       <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#lab">研究工具</a>
+      <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
+        </svg>功能介紹
+      </button>
     </nav>
     <div class="row service-actions">
       <button id="restart" disabled>重新啟動服務</button>
@@ -158,6 +163,36 @@
       <h2>待確認投資論點</h2><p class="muted">請先閱讀研究報告及 L3 補充研究。確認後只更新本機正式論點。</p>
       <div id="pending"></div>
     </section>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <div class="guide-head">
+        <h2 id="guide-title">功能介紹</h2>
+        <button class="quiet" type="button" id="guide-index" aria-controls="guide-topics" aria-expanded="false">功能目錄</button>
+        <button class="quiet" type="button" id="guide-close" aria-label="關閉功能介紹" autofocus>×</button>
+      </div>
+      <div class="guide-body">
+        <div id="guide-topics">
+          <label class="guide-search">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+            </svg>
+            <input type="search" id="guide-search" aria-label="搜尋功能" placeholder="搜尋功能，例如 ETF" autocomplete="off">
+          </label>
+          <div id="guide-list" role="group" aria-label="功能目錄"></div>
+          <p id="guide-empty" role="status" hidden>找不到符合的功能。試試「行情」、「AI」或「風險」。</p>
+        </div>
+        <article id="guide-detail" aria-labelledby="guide-topic">
+          <div id="guide-category"></div>
+          <h3 id="guide-topic" tabindex="-1"></h3>
+          <p id="guide-summary"></p>
+          <ol id="guide-steps"></ol>
+          <div class="guide-tip"><strong>使用提醒</strong><p id="guide-note"></p></div>
+          <div class="row guide-actions">
+            <button type="button" id="guide-go"></button>
+            <button type="button" class="quiet" id="guide-next"></button>
+          </div>
+        </article>
+      </div>
+    </dialog>
   </main>
   <script>
   // Keep recovery independent of the two application scripts.
@@ -269,6 +304,9 @@
         file = "quant.js";
         await load(file, "__SRI_QUANT__");
         if (typeof quantView !== "function") throw new Error();
+        file = "guide.js";
+        await load(file, "__SRI_GUIDE__");
+        if (typeof initGuide !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

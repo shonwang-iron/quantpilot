@@ -1,0 +1,201 @@
+"use strict";
+
+// A destination only opens an existing view or control. Research always needs an explicit start.
+const guideGroups=[
+  ["開始使用",[
+    {id:"start",title:"建立第一份研究",summary:"輸入股票、ETF 或指數的名稱或代號，建立一份可隨時回看的研究快照。",
+      steps:["按「新增研究」，輸入 2330、0050、AAPL 或加權指數。","確認是否使用付費 AI，再按「開始研究」。執行期間可展開紀錄查看進度。","完成後在「研究總覽」切換標的，先核對行情日期，再查看走勢與評分。"],
+      note:"預設使用公開資料。勾選 OpenAI API 可能產生費用。開啟表單不會發送研究請求。"},
+    {id:"overview",title:"研究總覽",summary:"快速掌握最近一份研究的行情、風險與重要事件，並判斷資料是否需要更新。",
+      steps:["用上方選單切換標的，查看報價日、漲跌幅及研究日期。","比較不同期間的報酬，往下對照技術圖與市場情緒。","想看已儲存的最新結果，按「重新整理」。需要再抓公開資料時，按「重新研究」。"],
+      note:"畫面呈現研究時保存的快照。切換期間只會重畫本機資料，無法更新行情。"},
+    {id:"health",title:"資料健康中心",target:".health",summary:"查出圖表空白、行情日期不一致或情境暫停的原因。",
+      steps:["比對報價日、來源日線與實際採用日期。","展開資料來源清單，查看受影響的分析與缺少的欄位。","若有「重新取得」按鈕，可單獨重試該來源。成功後到「研究報告」核對新快照。"],
+      note:"官方收盤與日線無法對齊時，系統可能保留舊走勢並暫停新預測。空白或 N/A 表示資料不足或不適用。"},
+    {id:"watch",title:"自選與批次",summary:"把常看的標的加入自選，一次更新多份研究。",
+      steps:["輸入代號按「加入自選」，或在總覽按星號。","勾選標的，也可在額外代號欄以逗號或空格分隔代號。","核對清單與 AI 選項，按「開始批次研究」。完成後可只重試失敗項目。"],
+      note:"批次 AI 與單檔 AI 分開設定。啟用後會逐檔計費，重大事件的補充研究也可能增加費用。"},
+    {id:"archive",title:"研究報告",summary:"找回特定日期的完整報告，追溯當時的資料來源與判斷。",
+      steps:["以名稱、代號或日期搜尋，依市場或報告類型篩選。","核對標的與時間，按「開啟報告」查看該版研究。","先讀研究摘要，再跳到關心的章節。報告末節列出來源與限制。"],
+      note:"新報告有 16 節。舊報告沿用原有格式，重新研究會另存一份快照。"},
+    {id:"compare",title:"歷史比較",summary:"對照同一標的的兩份研究，確認價格、財務、評分與重大事件有哪些變化。",
+      steps:["選擇已有兩份以上報告的標的。","指定較早與較新的報告，核對行情日期和財報期間。","查看較新值減較早值的差異，必要時開啟兩份原始報告核對依據。"],
+      note:"評分版本不同或未知時，只並列原值。若選單沒有標的，請先為同一標的完成第二次研究。"}
+  ]],
+  ["解讀研究總覽",[
+    {id:"chart",title:"技術走勢與下行風險",target:".history-card",summary:"把 K 線、均線、成交量與風險指標放在同一條時間軸，對照價格變化與重要事件。",
+      steps:["選擇 1 個月至 5 年的期間，核對圖上實際涵蓋的日期。","切到「整合技術圖」，開關 MA、RSI、MACD、KD、布林通道或回撤。","按「放大」並移動檢視區段。聚焦圖表後可用左右鍵逐日查看。"],
+      note:"還原價考量配息或分割調整。資料不足時長均線會留空。事件標記以日期為準，未區分盤前與盤後。"},
+    {id:"fundamentals",title:"基本面與估值",target:".profile-card",summary:"檢查獲利、現金流與估值是否同步變化。總覽會依股票、ETF 或指數切換內容。",
+      steps:["選股票時，先比對相同財報期間的營收、EPS 與毛利率。","切換本益比 PE 或股價淨值比 PB，查看歷史估值位置。","選 ETF 時改看持股、產業集中度和追蹤品質。指數則查看可得的指數估值。"],
+      note:"缺少完整持股時，已揭露部位不會放大到 100%。追蹤誤差需要至少 61 筆同幣別含息淨值與指定指數配對。"},
+    {id:"mood",title:"市場情緒與樣本",target:"#mood-panel",summary:"觀察新聞和討論的情緒方向，區分討論量增加與觀點改變。",
+      steps:["在「市場情緒與樣本」切換 7、30、90 日。","先看有效樣本和來源分布，再看正向、中性、負向比例與情緒趨勢。","從事件連結核對原文，注意公告、媒體報導和傳聞的差別。"],
+      note:"指數範圍為 −100 至 +100。有效樣本少於 5 筆會顯示未評估。討論熱度無法直接換算成上漲機率。"},
+    {id:"models",title:"情境與模型比較",target:"#projection-panel",summary:"比較同一期間的樂觀、基準和悲觀情境，了解哪些假設會改變分析結論。",
+      steps:["選擇 1、3、6、12 或 36 個月。","對照三種情境的報酬範圍、觸發條件與主要風險。","核對模型使用的價格或還原報酬口徑。想換假設時，另開「情境試算」。"],
+      note:"情境範圍反映選定假設。若要查詢通過校準的統計區間，請到「樣本外驗證」。"},
+    {id:"score",title:"綜合評分",target:"#score-panel",summary:"用雷達圖和分項依據找出優勢、風險，以及還缺哪些證據。",
+      steps:["先讀評分版本和涵蓋率，再看各維度的分數與權重。","股票採七維評分，ETF 採九項基金評分，指數不套用公司評分。","若有同版歷史報告，對照前次的分項變化和計算依據。"],
+      note:"涵蓋率是已有資料可評估的權重。缺少必要項目時總分留空。研究分數不能換算成上漲機率。"}
+  ]],
+  ["進階研究",[
+    {title:"籌碼與量價",summary:"把法人買賣超、持股比例與成交量放在一起，檢查價格變化是否有資金流支持。",
+      steps:["選擇 7、30 或 90 天，先查看有效資料日數。","比對每日與累積買賣超，再查看外資持股、大戶持股及融資融券。","對照股價、成交量與 OBV。選 ETF 時也可查可用的申贖資料。"],
+      note:"缺少的交易日不補零。持股與融資餘額屬於單日觀測，不能當成每日流量累加。"},
+    {title:"產業與總經",summary:"比較產業供需、景氣循環與總體經濟指標，找出值得追查的同步變化。",
+      steps:["挑選有資料的序列，核對單位和觀測月份。","查看趨勢和關聯熱圖，選取格子查閱配對樣本。","若缺少產業序列，展開「補充產業、籌碼、評級及基金資料」查看填寫方式。"],
+      note:"產業週期需要最近連續三季的產業營收年增率。相關程度無法證明因果關係。"},
+    {title:"議題與預期",summary:"找出最近最受關注的新聞主題，追蹤分析師評級與市場預期變化。",
+      steps:["比較不同期間的熱門議題與情緒熱圖。","選取熱圖格子，回看事件標題、分類方式與原始來源。","若有評級或市場預期序列，先核對機構、指標與目標年度，再比較變化。"],
+      note:"評級與預期需要有來源的歷史資料。缺少資料時不能解讀成市場看法沒有改變。"},
+    {title:"ETF 結構",summary:"追蹤基金持股集中度、資產規模、申贖、折溢價和追蹤誤差。",
+      steps:["先在總覽切換至 ETF，例如 0050 或 SPY。","比較不同日期的持股及規模，核對已揭露權重。","查看申贖與折溢價，並核對指定追蹤指數、幣別及費用口徑。"],
+      note:"此頁籤只在 ETF 顯示。部分歷史圖需累積多次研究，申贖額是單位變動乘淨值的估算。"},
+    {title:"報酬日曆",summary:"按月、按年或用固定交易日視窗，觀察報酬分布和下跌集中在哪些時期。",
+      steps:["在月度報酬熱圖選取數值，查看實際起迄日。","比較年度長條圖，確認當年資料截止日。","切換 20、60、120 或 252 個交易日查看滾動報酬。"],
+      note:"最新月與年度只計算到最後一筆行情。缺月留空，指數採點位報酬。"},
+    {title:"情境試算",summary:"調整價格、年化報酬與波動率，觀察不同假設如何改變未來情境扇形圖。",
+      steps:["設定起始價格與試算月數，再調整年化報酬及波動率。","股票可測試 EPS、PE 與 DCF 折現假設。ETF 可調整費用、集中度及匯率。","比較調整前後的結果，按「還原全部假設」回到初始值。"],
+      note:"試算只影響目前頁面。它不會改寫研究、預測紀錄或正式投資論點。"}
+  ]],
+  ["驗證與風險",[
+    {title:"樣本外驗證",summary:"檢查過去預測的誤差，分開閱讀歷史回測和當時正式發布的到期預測。",
+      steps:["先確認模型版本、報酬口徑及到期筆數。","切換期間，對照預測與實際結果。比較 MAE、RMSE 和零報酬基準，數值越小代表該樣本誤差越小。","查看各期校準結果，分辨樣本不足和覆蓋率未過關。"],
+      note:"每期先取 39 筆校準，另需至少 40 筆測試。50%、80%、95% 三層都通過才顯示區間。舊快照試算不回填正式預測。"},
+    {title:"蒙地卡羅",summary:"在歷史報酬特性延續的假設下，觀察不同期間可能出現的期末分布與尾端損失。",
+      steps:["選擇模擬期間，先看歷史樣本區間與年化波動。","圖上抽樣展示 40 條路徑，統計使用完整 10,000 條路徑。","查看期末報酬中位數、虧損比例與最差 5% 的平均損失 CVaR。"],
+      note:"至少需要 505 筆有效連續行情和有變化的區塊報酬。模擬比例只在這些假設下成立，無法預見歷史上未發生的衝擊。"},
+    {title:"組合風險",summary:"用不同配置比較波動、資產相關性、VaR、CVaR 及歷史壓力測試。",
+      steps:["先研究要加進組合的標的，再更新主標的，確保比較快照不晚於主快照。","加入同市場及同幣別的標的，最多共六檔。按「等權試算」，或輸入合計 100% 的正權重後按「套用權重」。","核對共同樣本和相關性，再切換壓力測試標的，查看最差連續區間。"],
+      note:"至少需要 60 筆起迄日相同的日報酬。假設每天再平衡，未計交易成本。試算不會下單或改變持倉。"}
+  ]],
+  ["AI 與研究工具",[
+    {id:"assistant",title:"AI 分析",summary:"自行挑選要交給外部 AI 的資料和分析方向，再把回覆存回指定報告。",
+      steps:["選擇報告，按「手動 AI 分析」，核對標的與報告日期。","選分析模式、資料與方向，填寫補充問題。按「重新產生提示詞」後複製到外部工具。","貼回 AI 回覆，選對 Markdown、純文字或 JSON 格式，按「儲存至這份報告」。"],
+      note:"先檢查提示詞再交給外部工具。回覆會標示未查證，不會改變評分或正式論點。L3 事件另需補充研究和人工確認。"},
+    {id:"lab",title:"研究工具",summary:"在本機比較新聞情緒分類、Ridge 逐期驗證與新聞訊號回測。",
+      steps:["選擇本機研究資料、匯入新聞或使用「合成示範」練習。","選情緒引擎及研究項目。若缺套件，查看「套件與模型」。","按「執行分析」，核對有效樣本、時間範圍和基準結果。"],
+      note:"合成示範只供操作練習。工具不會寫回正式研究或下單，策略結果也不代表未來報酬。"}
+  ]]
+];
+
+const guideTopics=guideGroups.flatMap(([category,entries])=>entries.map(entry=>({
+  ...entry,category,key:entry.id||entry.title,
+  search:[category,entry.title,entry.summary,...entry.steps,entry.note].join(" ").toLowerCase()
+})));
+
+function guideDestination(topic){
+  const reports=latestItems();
+  if(topic.id==="start")return {launch:true,label:"開啟新增研究"};
+  if(topic.id&&pages[topic.id]&&topic.id!=="overview")return {page:topic.id,label:"前往"+topic.title};
+  if(!reports.length)return {launch:true,label:"先建立研究"};
+  if(topic.key==="ETF 結構"&&!reports.some(r=>r.key===$("instrument").value&&r.latest.type==="ETF")){
+    return reports.some(r=>r.latest.type==="ETF")?
+      {page:"overview",target:"#instrument",label:"前往選擇 ETF"}:{launch:true,label:"先建立 ETF 研究"};
+  }
+  return {page:"overview",target:topic.target||(!topic.id?".analytics":".overview-head"),
+    study:topic.id?null:topic.title,label:"前往"+topic.title};
+}
+
+async function followGuide(topic){
+  const to=guideDestination(topic);
+  $("guide").close();
+  if(to.launch){$("new-study").click();return;}
+  if(pageKey()!==to.page){
+    history.pushState(null,"","#"+to.page);
+    await navigate();
+    if(pageKey()!==to.page)return;
+  }
+  const section=to.target&&$("overview").querySelector(to.target);
+  const tab=to.study&&Array.from(section?.querySelectorAll("[data-study]")||[]).find(b=>b.dataset.study===to.study);
+  if(tab)tab.click();
+  const node=tab||section||$("title");
+  if(!node.matches("button,select"))node.tabIndex=-1;
+  node.focus({preventScroll:true});
+  (section||node).scrollIntoView({block:"start"});
+}
+
+function guideDirectory(visible){
+  $("guide").classList.toggle("browsing",visible);
+  $("guide-index").setAttribute("aria-expanded",String(visible));
+  $("guide-index").textContent=visible?"返回介紹":"功能目錄";
+}
+function guideFilter(){
+  const words=$("guide-search").value.toLowerCase().trim().split(/\s+/);
+  const list=$("guide-list");
+  for(const group of list.children){
+    const buttons=Array.from(group.querySelectorAll("button"));
+    for(const b of buttons){
+      const topic=guideTopics[Number(b.value)];
+      b.hidden=!words.every(w=>topic.search.includes(w));
+    }
+    group.hidden=buttons.every(b=>b.hidden);
+  }
+  $("guide-empty").hidden=!!list.querySelector("button:not([hidden])");
+  list.scrollTop=0;
+}
+function showGuideTopic(index,focus=true){
+  const topic=guideTopics[index],next=(index+1)%guideTopics.length;
+  guideDirectory(false);
+  $("guide-category").textContent=topic.category;
+  $("guide-topic").textContent=topic.title;
+  $("guide-summary").textContent=topic.summary;
+  $("guide-steps").replaceChildren(...topic.steps.map(s=>element("li",s)));
+  $("guide-note").textContent=topic.note;
+  $("guide-go").textContent=guideDestination(topic).label;
+  $("guide-go").onclick=()=>followGuide(topic);
+  $("guide-next").textContent="接著看　"+guideTopics[next].title+" →";
+  $("guide-next").onclick=()=>{
+    $("guide-search").value="";
+    guideFilter();showGuideTopic(next);
+  };
+  for(const b of $("guide-list").querySelectorAll("button")){
+    const current=Number(b.value)===index;
+    b.setAttribute("aria-current",String(current));
+    if(current)b.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
+  $("guide-detail").scrollTop=0;
+  if(focus)$("guide-topic").focus({preventScroll:true});
+}
+function openGuide(key){
+  const index=guideTopics.findIndex(t=>t.key===key);
+  $("guide-search").value="";
+  guideDirectory(false);
+  $("guide").showModal();
+  guideFilter();
+  showGuideTopic(Math.max(0,index),false);
+}
+function initGuide(){
+  const dialog=$("guide"),search=$("guide-search"),list=$("guide-list");
+  for(const [category] of guideGroups){
+    const group=element("div");
+    group.append(element("h3",category));
+    guideTopics.forEach((t,i)=>{
+      if(t.category!==category)return;
+      const b=button(t.title,()=>showGuideTopic(i),"quiet");
+      b.value=i;
+      b.setAttribute("aria-controls","guide-detail");
+      group.append(b);
+    });
+    list.append(group);
+  }
+  search.oninput=guideFilter;
+  search.onkeydown=e=>{
+    if(e.isComposing)return;
+    const results=Array.from(list.querySelectorAll("button:not([hidden])"));
+    const term=search.value.trim().toLowerCase();
+    const first=results.find(b=>b.textContent.toLowerCase().includes(term))||results[0];
+    if(e.key==="Enter"&&first){e.preventDefault();first.click();}
+    if(e.key==="ArrowDown"&&first){e.preventDefault();first.focus();}
+  };
+  $("guide-open").disabled=false;
+  $("guide-open").onclick=()=>openGuide(pageKey()==="overview"?"start":pageKey());
+  $("guide-close").onclick=()=>dialog.close();
+  $("guide-index").onclick=()=>{
+    const show=!dialog.classList.contains("browsing");
+    guideDirectory(show);
+    if(show)list.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    else $("guide-topic").focus({preventScroll:true});
+  };
+}

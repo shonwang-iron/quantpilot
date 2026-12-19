@@ -37,12 +37,13 @@ function navigate(scroll=true) {
   $("archive-title").textContent=page==="assistant"?"選擇要交給 AI 分析的報告":"所有報告";
   $("manual").hidden=page!=="assistant" || !target;
   $("pending-section").hidden=!["overview","assistant"].includes(page)||!$("pending").childElementCount;
-  if(page==="overview") drawOverview();
+  const ready=page==="overview"?drawOverview():null;
   if(page==="compare") drawCompare();
   if(page==="watch") drawWatch();
   if(page==="lab") drawLab();
   if(page==="archive"||page==="assistant") drawArchive();
   if(scroll)window.scrollTo(0,0);
+  return ready;
 }
 async function changeWatch(symbol,action) {
   try {
@@ -188,6 +189,7 @@ function sourceHealth(item, data) {
 }
 function moodPanel(data) {
   const section=panel("市場情緒與樣本"), mood=data.moodDetail;
+  section.id="mood-panel";
   const tabs=element("div",undefined,"periods"), view=element("div");
   section.append(tabs,view);
   function display(days) {
@@ -377,6 +379,7 @@ function riskPanel(data) {
 }
 function projectionPanel(data){
   const p=panel("情境與模型比較"), tabs=element("div",undefined,"periods"),view=element("div");
+  p.id="projection-panel";
   p.append(tabs,view);
   function show(months){
     for(const b of tabs.children)b.setAttribute("aria-pressed",String(+b.dataset.months===months));
@@ -515,6 +518,7 @@ async function drawCompare(){
   }catch(error){if(id===compareVersion)root.append(element("p",error.message,"error"));}
 }
 function initDesk(){
+  initGuide();
   try{document.documentElement.dataset.theme=localStorage.getItem("qp:theme")||"light";}catch{}
   $("theme").onclick=()=>{
     const root=document.documentElement;
