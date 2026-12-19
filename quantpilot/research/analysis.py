@@ -41,7 +41,7 @@ def technical(prices, benchmark=None):
     if any(x <= 0 or not math.isfinite(x) for x in closes):
         raise ValueError("價格須為有限正數")
     averages = {str(n): mean(closes[-n:]) if len(closes) >= n else None
-                for n in (5, 20, 60, 120, 240)}
+                for n in (5, 10, 20, 60, 120, 240)}
     rsi = None
     if len(closes) >= 15:
         changes = [b - a for a, b in zip(closes, closes[1:])]

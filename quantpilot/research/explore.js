@@ -74,7 +74,8 @@ function observations(root,rows,config){
   const label=(x,y,t,anchor="middle")=>shape("text",{x,y,"text-anchor":anchor},t);
   for(let i=0;i<=(lo===hi?0:4);i++){
     const v=lo+(hi-lo)*i/4;
-    line(87,y(v),825,y(v),"var(--line)");label(80,y(v)+4,num(v),"end");
+    const axisText=Math.abs(v)>=1e8?num(v/1e8)+"億":Math.abs(v)>=1e4?num(v/1e4)+"萬":num(v);
+    line(87,y(v),825,y(v),"var(--line)");label(80,y(v)+4,axisText,"end");
   }
   if(lo<0&&hi>0)line(87,y(0),825,y(0),"var(--muted)");
   label(87,288,rows[0].date,"start");
@@ -107,6 +108,18 @@ function seriesPlot(root,rows,title,colors,levels){
     if(levels)for(let j=1;j<levels.length;j++){
       shape("rect",{x:87,y:y(levels[j]),width:738,height:y(levels[j-1])-y(levels[j]),
         fill:j<=2?"var(--accent)":"var(--warn)",opacity:j===1||j===4?.22:.09});
+    }
+    if(rows.length>180){
+      colors.forEach((color,j)=>{
+        let d="",pen=false;
+        rows.forEach((r,i)=>{
+          const v=r.values[j];
+          if(Number.isFinite(v))d+=(pen?"L":"M")+x(i).toFixed(2)+" "+y(v).toFixed(2);
+          pen=Number.isFinite(v);
+        });
+        shape("path",{d,stroke:color,"stroke-width":2,fill:"none"});
+      });
+      return;
     }
     rows.forEach((r,i)=>colors.forEach((c,j)=>{
       const v=r.values[j];

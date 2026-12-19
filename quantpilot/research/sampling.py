@@ -57,7 +57,7 @@ def basis(row):
     return "月度" if metric.startswith("monthly_") else "當期"
 
 
-def history_rows(facts):
+def history_rows(facts, *, full=False):
     """Keep like periods together. Only sum complete calendar years of additive flows."""
     groups = defaultdict(dict)
     for row in facts:
@@ -85,7 +85,7 @@ def history_rows(facts):
     for (metric, unit, kind), series in sorted(groups.items()):
         periods = sorted(series, reverse=True)
         limit = {"單季": 8, "期末": 8, "累計": 8, "年度": 5}.get(kind, 1)
-        for period in periods[:limit]:
+        for period in (periods if full else periods[:limit]):
             row = series[period]
             prior = None
             if kind in ("年度", "單季", "期末", "累計", "月度"):

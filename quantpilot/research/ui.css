@@ -134,6 +134,28 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 .board-fold>.card>div,.research-board .scroll{max-width:100%;min-width:0}
 .research-board .chart-controls,.research-board .periods{flex-wrap:wrap}
 .switches{gap:5px}
+.profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.profile-grid .card{margin:0}
+.profile-card select,.history-card select{max-width:100%;min-width:0}
+.profile-card :is(select,strong,small,meter),.history-card .study-news>*{display:block;margin:7px 0}
+.profile-card meter{width:100%;height:14px;accent-color:var(--accent)}
+.profile-card h2,.history-card h2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.history-card .figure svg.studies{max-height:none;width:100%;min-width:640px;cursor:crosshair}
+.history-card .figure svg.studies text{font-size:11px;fill:var(--muted)}
+.study-switches{flex-wrap:wrap;margin:10px 0;font-size:.86rem}
+.study-switches button{font-size:.84rem;padding:4px 9px}
+.history-card .readout{font-size:.89rem;display:flex;gap:3px 14px;flex-wrap:wrap;position:sticky;top:0;z-index:1}
+.profile-card .figure svg{min-width:0}
+.profile-card .figure text{font-size:17px}
+.profile-card .figure text[text-anchor=end]{font-size:14px}
+.history-card .readout span{white-space:nowrap;max-width:100%}
+@media(max-width:680px){.history-card .readout{gap:2px 10px;font-size:.8rem;max-height:142px;overflow:auto}.profile-card .figure svg{min-width:460px}}
+.history-card summary,.profile-card summary{color:var(--accent);cursor:pointer;margin-top:10px}
+.history-card details p{padding-block:5px}
+.sector-weight{display:grid;grid-template-columns:1.1fr 2fr 64px;gap:10px;align-items:center;font-size:.9rem}
+.sector-weight span:last-child{text-align:right}
+.sources-line{font-size:.85rem}
+@media(max-width:980px){.profile-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:980px){
  .quote-strip{grid-template-columns:1fr}
  .indicators{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
