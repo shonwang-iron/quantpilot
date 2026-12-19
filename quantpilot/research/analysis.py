@@ -224,30 +224,27 @@ def validation(points):
 
 def historical_scenarios(prices):
     """Empirical return bands, with a purged expanding-window evaluation."""
+    from . import evaluation
+    segments = evaluation.segment_ids(prices)
     closes = [r["adjusted"] for r in prices]
     output = []
     for months, horizon in HORIZONS.items():
         if len(closes) < 2 * horizon + 60:
             continue
-        returns = [closes[i + horizon] / closes[i] - 1 for i in range(len(closes) - horizon)]
-        if len(returns) < 60:
+        returns = [closes[i+horizon]/closes[i]-1 if segments[i] == segments[i+horizon] else None
+                   for i in range(len(closes)-horizon)]
+        valid = [v for v in returns if v is not None]
+        if len(valid) < evaluation.MIN_TRAIN:
             continue
-        bands = [(name, quantile(returns, lo) * 100, quantile(returns, hi) * 100)
+        bands = [(name, quantile(valid, lo) * 100, quantile(valid, hi) * 100)
                  for name, lo, hi in (("Bear", .1, .35), ("Base", .35, .65), ("Bull", .65, .9))]
-        points = []
-        first = max(horizon + 30, int(len(returns) * .7))
-        for i in range(first, len(returns), max(21, horizon // 4)):
-            # At origin i, only labels ending before i are available.
-            training = returns[:max(0, i - horizon)]
-            if len(training) < 30:
-                continue
-            median = quantile(training, .5)
-            points.append((median*100, returns[i]*100, quantile(training, .1)*100, quantile(training, .9)*100))
-        output.append({"months": months, "method": "歷史調整價報酬分位帶",
+        center = quantile(valid, .5)*100
+        walk = evaluation.replay(prices, months, returns, center)
+        output.append({"months": months, "method": "歷史調整價報酬分位帶", "version": evaluation.VERSION,
                        "bands": [{"case": name, "low_return": lo, "high_return": hi}
                                  for name, lo, hi in bands],
-                       "samples": len(returns), "overlapping": True,
-                       "basis": "adjusted", "center": quantile(returns, .5)*100, "validation": validation(points)})
+                       "samples": len(valid), "overlapping": True,
+                       "basis": "adjusted", "center": center, "validation": walk["stats"], "walk": walk})
     return output
 
 

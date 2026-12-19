@@ -7,7 +7,7 @@ from . import capital, digest, scoring
 from .quality import assess, day
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
-from . import valuation, etf, forecast, industry, schema
+from . import valuation, etf, forecast, portfolio, industry, schema
 from .analysis import HORIZONS, financials, historical_scenarios, prepare_events, sentiment, technical
 
 METRICS = {
@@ -113,10 +113,10 @@ def summarize_changes(previous, current):
 def performance_table(rows):
     def percentage(x):
         return fmt(x*100, "%") if x is not None else "—"
-    return table(("模型", "月", "起點", "MAE", "RMSE", "方向一致", "區間覆蓋", "平均寬度", "零報酬 MAE"),
-                 [(r["method"], r["months"], r["origins"], fmt(r["mae_pct"]), fmt(r["rmse_pct"]),
+    return table(("模型", "月", "起點", "MAE", "RMSE", "方向一致", "區間覆蓋", "平均寬度", "零報酬 MAE", "零報酬 RMSE"),
+                 [(r["method"]+" · "+r["version"]+" · "+("還原" if r["basis"] == "adjusted" else "收盤"), r["months"], r["origins"], fmt(r["mae_pct"]), fmt(r["rmse_pct"]),
                    percentage(r["direction"]), percentage(r["coverage"]), fmt(r["width_pct"]),
-                   fmt(r["flat_mae_pct"])) for r in rows])
+                   fmt(r["flat_mae_pct"]), fmt(r["flat_rmse_pct"])) for r in rows])
 
 
 def add_model_sections(add, model, risk, performance, alternatives, data, currency):
@@ -168,7 +168,10 @@ def add_model_sections(add, model, risk, performance, alternatives, data, curren
               fmt(g["center"], "%"), fmt(g["bands"][0]["low_return"], "%")+"～"+fmt(g["bands"][-1]["high_return"], "%"),
               g["bands"][1].get("assumptions", "歷史分位帶")) for g in alternatives]))
     add(11, para(f"實際預測追蹤中 {performance['pending']} 筆，排除 {performance['excluded']} 筆。"
-                 "同一基準日、期間及方法保留首次觀察。每月採 21 個交易日。誤差、寬度單位為百分點。", "到期追蹤"))
+                 "同一基準日、期間、口徑及模型版本保留首次觀察。每月採 21 個交易日。誤差、寬度單位為百分點。", "到期追蹤"))
+    for label, key in (("追蹤中", "pendingReasons"), ("排除", "exclusions")):
+        if performance[key]:
+            add(11, table((label+"原因", "筆數"), list(performance[key].items())))
     if performance["stats"]:
         add(11, performance_table(performance["stats"]),
             table(("模型", "月", "研究日", "基準日", "到期日", "預估中樞", "實際報酬"),
@@ -467,8 +470,32 @@ def build(asset, data, ai, errors, previous=None, state=None):
     else:
         add(11, para("價格或估值資料不足，無法建立有依據的價格情境。"))
     if hist:
-        add(11, para("以下擴展視窗回測只驗證歷史還原報酬分位帶。重疊起點不獨立，起點少於 10 個僅供描述。", "樣本外回測"),
-            performance_table([dict(method=g["method"], months=g["months"], **g["validation"]) for g in hist]))
+        add(11, para("逐期回測只使用當時已結束的還原報酬。訓練可重疊，驗證目標不重疊。"
+                     "下表覆蓋率為原始情境外界。可能受資料商事後修訂影響。", "樣本外回測"),
+            performance_table([dict(method=g["method"], months=g["months"], version=g["version"],
+                                    basis=g["basis"], **g["validation"]) for g in hist]),
+            para("各期先用 39 筆絕對誤差固定半徑，另留至少 40 筆測試。50%、80%、95% 覆蓋率"
+                 "須分別落在 ±10、±8、±5 百分點內，三層全通過才列出校準區間。", "區間校準"))
+        checks = [(g["months"], g["walk"]["calibration"]) for g in hist]
+        add(11, table(("月", "校準筆數", "測試筆數", "測試覆蓋率（50／80／95）", "判定"),
+             [(m, c["fit"], c["test"], "／".join(fmt(t["coverage"]*100, "%") if t["coverage"] is not None
+              else "—" for t in c["checks"]) or "—", c["reason"]) for m, c in checks]))
+        intervals = [(m, str(t["level"])+"%", *[fmt(v, "%") for v in t["bounds"]])
+                     for m, c in checks for t in c["intervals"] if c["passed"]]
+        if intervals:
+            add(11, table(("月", "目標覆蓋率", "校準報酬下界", "校準報酬上界"), intervals))
+    sims = [(g["months"], g["simulation"]) for g in alternatives if "simulation" in g]
+    if sims:
+        s = sims[0][1]
+        add(11, para(f"{s['start']} 至 {s['end']}，年化對數波動 {s['volatility']:.2f}%。"
+                     f"重抽 21 日還原報酬區塊，種子 {s['seed']}，每期 {s['n']} 條路徑。"
+                     "僅反映模型條件，無法涵蓋未發生過的衝擊。尾損以正值表示損失。", "蒙地卡羅"),
+            table(("月", "條件式虧損比例", "P5", "P25", "P50", "P75", "P95", "VaR 95%", "CVaR 95%"),
+                  [(m, fmt(t["loss"]*100, "%"), *[fmt(v, "%") for v in t["percentiles"]],
+                    fmt(t["var"], "%"), fmt(t["cvar"], "%")) for m, t in sims]))
+    else:
+        add(11, para("行情品質、連續樣本或變異不足，未執行蒙地卡羅。僅供檢視可用的假設情境。", "資料限制"))
+    add(13, table(("風險", "模型未涵蓋的因素"), list(portfolio.DISCLOSURES.items())))
     if is_index:
         add(11, para("指數僅使用點位與可用情境，無公司估值。情境範圍不代表統計信賴區間。", "研究方法"))
     else:
@@ -548,7 +575,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     if pe_series.get("points"):
         points = [dict(x=d, y=v) for d, v in pe_series["points"]]
         charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 16 節")
-    return {"version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
+    return {"quantVersion": 1, "version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,
             "alternatives": alternatives, "industry": sector, "flows": flows, "fund_history": fund_history,
             "snapshot": snapshot, "rating": rating, "score_review": review, "sentiment": mood, "scenarios": scenarios,

@@ -8,7 +8,7 @@ from functools import lru_cache
 from .analysis import LABELS, financials, latest_facts, technical
 from . import etf, valuation, forecast, industry, schema, market
 from .instruments import resolve_index, benchmark
-from . import digest, profiles, technicals
+from . import digest, profiles, technicals, portfolio, simulation, analysis
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events, history_rows
@@ -56,6 +56,53 @@ def summary(folder):
     return _summary(path, path.stat().st_mtime_ns)
 
 
+def _compare(folder, key, exchange):
+    if (not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}", key) or ".." in key
+            or key[:2] != exchange or key == folder.parent.name):
+        raise ValueError("比較標的代號或市場不符")
+    target = folder.parent.parent / key
+    if target.resolve() != target or not target.is_dir():
+        raise ValueError("找不到比較標的")
+    candidates = [p for p in target.iterdir() if re.fullmatch(r"\d{8}T\d{12}Z", p.name)
+                  and p.name <= folder.name and (p/"dashboard.html").is_file()
+                  and (p/"report.json").is_file() and (p/"report.json").resolve() == p/"report.json"]
+    return max(candidates)/"report.json" if candidates else None
+
+
+def portfolio_view(folder, peers, weights):
+    portfolio.check_weights(weights, 1+len(peers))
+    members = []
+    for key in [folder.parent.name, *peers]:
+        path = (folder/"report.json" if not members else _compare(folder, key, folder.parent.name[:2]))
+        if not path or path.resolve() != path or not (path.parent/"dashboard.html").is_file():
+            raise ValueError(key+" 缺少截至本次研究的有效快照")
+        data = _history(path, path.stat().st_mtime_ns)
+        if members and data["asof"] > members[0]["asof"]:
+            raise ValueError(key+" 報告日期晚於本次研究")
+        if not data["end"]:
+            raise ValueError(key+" 未通過行情品質檢查，無法試算組合")
+        members.append(dict(data, key=key, stamp=path.parent.name))
+    return portfolio.analyze(members, weights)
+
+
+def quant_view(report):
+    data = report.get("research", {}).get("data", {})
+    prices, _, check = assess(report["asset"], data, report.get("errors", []), date.fromisoformat(report["date"]))
+    groups = report.get("alternatives", []) if not check["blocks"] else []
+    preview = "quantVersion" not in report
+    if preview and not check["blocks"]:
+        groups = analysis.historical_scenarios(prices) + simulation.run(prices)
+    return dict(origin=check["date"], preview=preview, ref=market.evidence(data), blocks=check["blocks"],
+                history=[(r["date"], r["adjusted"]/prices[-1]["adjusted"]*prices[-1]["close"])
+                         for r in prices[-126:]] if not check["blocks"] else [],
+                price=prices[-1]["close"] if prices and not check["blocks"] else None,
+                historical=[{k: g[k] for k in ("months", "method", "version", "basis", "center", "walk")}
+                            for g in groups if "walk" in g],
+                simulated=[dict(months=g["months"], version=g["version"], **g["simulation"])
+                           for g in groups if "simulation" in g],
+                performance=report.get("performance", {}), risks=portfolio.DISCLOSURES)
+
+
 def series(folder, months, basis, peer="", sector=""):
     path = folder / "report.json"
     if path.is_symlink() or not (folder / "dashboard.html").is_file():
@@ -71,19 +118,10 @@ def series(folder, months, basis, peer="", sector=""):
     for key, role, kind in ((peer, "比較標的", asset["type"]), (sector, "產業指數", "指數")):
         if not key:
             continue
-        if (not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}", key) or ".." in key
-                or key[:2] != asset["market"] or key == folder.parent.name):
-            raise ValueError("比較標的代號或市場不符")
-        target = folder.parent.parent / key
-        if target.resolve() != target or not target.is_dir():
-            raise ValueError("找不到比較標的")
-        candidates = [p for p in target.iterdir() if re.fullmatch(r"\d{8}T\d{12}Z", p.name)
-                      and p.name <= folder.name and (p/"dashboard.html").is_file()
-                      and (p/"report.json").is_file() and (p/"report.json").resolve() == p/"report.json"]
-        if not candidates:
+        ref = _compare(folder, key, asset["market"])
+        if not ref:
             errors.append(key+" 沒有早於本次研究的快照")
             continue
-        ref = max(candidates)/"report.json"
         other = _history(ref, ref.stat().st_mtime_ns)
         if other["asset"]["type"] != kind or (kind != "指數" and other["asset"]["currency"] != asset["currency"]):
             errors.append(key+" 類型或幣別不符")
@@ -106,7 +144,7 @@ def _history(path, modified):
     prices, bench, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
     rows = market.history_only(prices, check)
     line = technicals.timeline(rows, report.get("events", []), data.get("facts", []))
-    return dict(asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
+    return dict(asof=report["date"], asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
                 inputs=data.get("inputs", {}),
                 index=benchmark(asset), benchRef=next((s for s in data.get("sources", [])
                 if s.get("series") == "benchmark"), {}), multiples=(report.get("model") or {}).get("multiples", {}),
@@ -175,6 +213,11 @@ def _summary(path, modified):
     for key, v in model.get("multiples", {}).items():
         if v.get("percentile") is not None:
             metrics[key.upper()+" 歷史百分位"] = [v["percentile"], "%", check["date"]]
+    for group in report.get("alternatives", []) + report.get("scenarios", []):
+        group.pop("walk", None)
+        group.pop("simulation", None)
+    for series in report.get("performance", {}).get("stats", []):
+        series.pop("points", None)
     selected = [] if check["blocks"] else report.get("scenarios", [])
     visible = market.history_only(prices, check)
     claims = [b.get("text", "") for b in schema.section(report, "summary")["blocks"]

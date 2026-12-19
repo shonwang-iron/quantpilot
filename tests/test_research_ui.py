@@ -95,9 +95,9 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 10)
+        self.assertEqual(page.count("sha256-"), 11)
         for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
-                     "/reviewboard.js", "/analytics.js", "/scenario.js", "/ui.js", "/ui.css"):
+                     "/reviewboard.js", "/analytics.js", "/scenario.js", "/quant.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 
@@ -345,6 +345,16 @@ class UITests(unittest.TestCase):
         self.assertNotIn("private", body)
         self.assertEqual(before, path.read_bytes())
         self.assertEqual(self.request("GET", "/api/analytics/TW-2330/..")[0], 400)
+        for api in ("quant", "portfolio"):
+            self.assertEqual(self.request("GET", "/api/"+api+"/TW-2330/..")[0], 400)
+        suffix = item["key"]+"/"+item["stamp"]
+        status, body = self.request("GET", "/api/quant/"+suffix)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["blocks"])
+        self.assertNotIn("本機論點", body)
+        for query in ("?peer=../other", "?weight=nan", "?peer=US-ABC", "?weight=0", "?bad=1"):
+            self.assertEqual(self.request("GET", "/api/portfolio/"+suffix+query)[0], 400)
+        self.assertEqual(path.read_bytes(), before)
         rows = json.loads(self.request("GET", "/api/reports")[1])
         self.assertEqual(rows[0]["latest"]["price"], 99)
         self.assertEqual(self.request("GET", "/desk.js")[0], 200)

@@ -5,7 +5,14 @@ function analyticsPanel(item,d){
   root.classList.add("analytics");
   const pages={"籌碼與量價":flowView,"產業與總經":industryTrends,"議題與預期":topicView,
     ...(d.type==="ETF"?{"ETF 結構":fundTrends}:{}),"報酬日曆":returnView,"情境試算":scenarioLab};
-  let pending;
+  let pending,quant;
+  const extra={"樣本外驗證":"validation","蒙地卡羅":"simulation","組合風險":"portfolio"};
+  for(const [title,kind] of Object.entries(extra)){
+    pages[title]=async slot=>{
+      quant??=request("/api/quant/"+item.key+"/"+item.stamp);
+      await quantView(slot,await quant,d,item,kind);
+    };
+  }
   const cache=new Map();
   for(const [title,render] of Object.entries(pages)){
     const b=button(title,async()=>{
@@ -14,12 +21,15 @@ function analyticsPanel(item,d){
       const slot=element("div","讀取本機快照…");
       body.replaceChildren(slot);cache.set(title,slot);
       try{
-        pending??=request("/api/analytics/"+item.key+"/"+item.stamp);
-        const a=await pending;
-        slot.replaceChildren();
-        render(slot,a,d,item);
+        const view=element("div");
+        if(extra[title])await render(view);
+        else{
+          pending??=request("/api/analytics/"+item.key+"/"+item.stamp);
+          render(view,await pending,d,item);
+        }
+        slot.replaceChildren(view);
       }catch(e){
-        pending=null;cache.delete(title);slot.replaceChildren(element("p","無法載入，請重試。"+e.message,"error"));
+        pending=null;quant=null;cache.delete(title);slot.replaceChildren(element("p","無法載入，請重試。"+e.message,"error"));
       }
     },"quiet");
     b.setAttribute("aria-pressed","false");tabs.append(b);

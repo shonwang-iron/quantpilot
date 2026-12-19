@@ -266,6 +266,9 @@
         file = "scenario.js";
         await load(file, "__SRI_SCENARIO__");
         if (typeof scenarioLab !== "function") throw new Error();
+        file = "quant.js";
+        await load(file, "__SRI_QUANT__");
+        if (typeof quantView !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();
