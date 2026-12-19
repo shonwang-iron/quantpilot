@@ -97,6 +97,7 @@ function ratingRadar(root,items,labels){
 
 function scorePanel(d){
   const root=panel("綜合評分"),r=d.rating, review=d.scoreReview||{}, prev=review.previous;
+  root.id="score-panel";
   if(!r?.items||!Object.keys(r.items).length){
     root.append(element("p",r?.label||"快照缺少評分依據。","muted"));return root;
   }

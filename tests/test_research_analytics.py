@@ -150,6 +150,35 @@ class SeriesTests(unittest.TestCase):
                 industry.validate(dict(docs, indicators=[dict(row, **change)]), key, END)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_guide_topics_and_destinations(self):
+        code = (ui_bundle.ASSETS/"guide.js").read_text(encoding="utf8")
+        desk = (ui_bundle.ASSETS/"desk.js").read_text(encoding="utf8")
+        self.assertNotIn("request(", code)
+        check = """
+const assert=require("node:assert/strict");
+const $=()=>({value:"TW-2330"});
+const topic=key=>guideTopics.find(t=>t.key===key);
+assert.equal(new Set(guideTopics.map(t=>t.key)).size,guideTopics.length);
+for(const t of guideTopics){
+  assert.ok(t.summary && t.note && t.steps.length && t.search.includes(t.title.toLowerCase()));
+  if(t.target || !t.id)assert.ok(guideDestination(t).launch);
+}
+for(const page of Object.keys(pages))assert.ok(topic(page));
+assert.ok(guideDestination(topic("start")).launch);
+reportItems.push({key:"TW-2330",latest:{type:"股票"}});
+assert.ok(guideDestination(topic("ETF 結構")).launch);
+reportItems.push({key:"TW-0050",latest:{type:"ETF"}});
+assert.equal(guideDestination(topic("ETF 結構")).target,"#instrument");
+reportItems[0].latest.type="ETF";
+for(const page of Object.keys(pages))assert.equal(guideDestination(topic(page)).page,page);
+for(const t of guideTopics.filter(t=>!t.id)){
+  assert.equal(guideDestination(t).study,t.title);
+}
+"""
+        subprocess.run(["node", "-"], input=(desk+"\nlet reportItems=[];\n"+code+check).encode("utf8"),
+                       check=True, timeout=15)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_scenario_math_and_no_writes(self):
         code = (ui_bundle.ASSETS/"scenario.js").read_text(encoding="utf8")
         self.assertNotIn("request(", code)
