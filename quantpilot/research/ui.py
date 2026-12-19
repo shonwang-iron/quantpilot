@@ -299,19 +299,25 @@ class Handler(BaseHTTPRequestHandler):
                 name = "ui.html" if path == "/" else path[1:]
                 return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
-            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series", "analytics"):
+            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series", "analytics", "quant", "portfolio"):
                 folder = safe_path(self.server.root, parts[3], parts[4])
                 if folder != self.server.root / parts[3] / parts[4]:
                     raise ValueError("報告路徑無效")
                 try:
-                    if parts[2] == "analytics":
+                    if parts[2] == "portfolio":
+                        args = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=12)
+                        if set(args) - {"peer", "weight"}:
+                            raise ValueError("組合試算參數無效")
+                        weights = [float(v) for v in args["weight"]] if "weight" in args else None
+                        return self.json(200, workspace.portfolio_view(folder, args.get("peer", []), weights))
+                    if parts[2] in ("analytics", "quant"):
                         file = folder / "report.json"
                         if file.resolve() != file or not (folder / "dashboard.html").is_file():
                             raise ValueError("報告路徑無效")
                         doc = read_object(file)
                         if doc["asset"]["market"]+"-"+doc["asset"]["symbol"] != parts[3]:
                             raise ValueError("報告代號不符")
-                        return self.json(200, analytics.build(doc))
+                        return self.json(200, workspace.quant_view(doc) if parts[2] == "quant" else analytics.build(doc))
                     if parts[2] == "series":
                         args = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         months = int(args.get("months", ["3"])[0])

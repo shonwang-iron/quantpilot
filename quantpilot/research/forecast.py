@@ -1,11 +1,10 @@
 """Horizon-specific model selection, downside risk and immutable forecast observations."""
 
 import math
-import random
-from collections import defaultdict
 from statistics import mean
 
-from .analysis import HORIZONS, quantile, validation, valuation_stress
+from . import evaluation, simulation
+from .analysis import HORIZONS, valuation_stress
 from .quality import positive
 
 CASES = ("Bear", "Base", "Bull")
@@ -23,8 +22,8 @@ def risk(rows, benchmark):
         return {(a["date"], b["date"]): 100*(b["adjusted"]/a["adjusted"]-1)
                 for a, b in zip(series, series[1:])}
     r = daily(rows[-757:])
-    tail = quantile(list(r.values()), .05)
-    values = dict(n=len(r), var=-tail, cvar=-mean(v for v in r.values() if v <= tail),
+    tail = simulation.distribution(sorted(r.values()))
+    values = dict(n=len(r), var=tail["var"], cvar=tail["cvar"],
                   downside=math.sqrt(252*mean(min(0, v)**2 for v in r.values())), beta=None)
     base = daily(benchmark)
     dates = sorted(r.keys() & base.keys())
@@ -48,28 +47,8 @@ def risk(rows, benchmark):
     return values
 
 
-def bootstrap(prices, paths=1000):
-    """Resample consecutive 21-session blocks. Fixed seed for reproducible sensitivity tests."""
-    if len(prices) < 505:
-        return []
-    log = [math.log(r["adjusted"]) for r in prices[-1261:]]
-    blocks = [y-x for x, y in zip(log, log[21:])]
-    rng = random.Random(73)
-    values = [0.0]*paths
-    groups = []
-    for m in range(1, 37):
-        for i in range(paths):
-            values[i] += rng.choice(blocks)
-        if m not in HORIZONS or len(log) < HORIZONS[m]+1:
-            continue
-        returns = [100*math.expm1(v) for v in values]
-        bounds = [quantile(returns, q) for q in (.10, .35, .65, .90)]
-        bands = [dict(case=k, low_return=lo, high_return=hi, weight=None,
-                      assumptions=f"{paths} 條路徑，每月重抽 21 交易日的連續還原報酬")
-                 for k, lo, hi in zip(CASES, bounds, bounds[1:])]
-        groups.append(dict(months=m, method="區塊重抽蒙地卡羅", basis="adjusted", bands=bands,
-                           center=quantile(returns, .5)))
-    return groups
+def bootstrap(prices, paths=simulation.PATHS):
+    return simulation.run(prices, paths)
 
 
 def constituent_models(data):
@@ -135,6 +114,7 @@ def project(model, price, prices, hist, ai, data):
     for group in candidates:
         m = group["months"]
         group.setdefault("basis", "close")
+        group.setdefault("version", evaluation.version(group))
         bands = group["bands"]
         for b in bands:
             b.setdefault("low_price", price*(1+b["low_return"]/100))
@@ -145,40 +125,9 @@ def project(model, price, prices, hist, ai, data):
         # Prefer empirical ranges for short horizons and stock-specific estimates for longer ones.
         if m not in selected or (m <= 3 and "validation" in group):
             selected[m] = group
-    return [selected[m] for m in sorted(selected)], candidates
+    return [{k: v for k, v in selected[m].items() if k not in ("simulation", "walk")}
+            for m in sorted(selected)], candidates
 
 
 def monitor(existing, models, prices, issued):
-    """Freeze the first observation per price date, method and horizon."""
-    saved = [dict(r) for r in existing]
-    positions = {p["date"]: i for i, p in enumerate(prices)}
-    keys = {(r["origin"], r["method"], r["months"]) for r in saved}
-    for group in models:
-        key = (prices[-1]["date"], group["method"], group["months"])
-        if key in keys:
-            continue
-        saved.append(dict(origin=key[0], method=key[1], months=key[2], issued=issued,
-                          center=group["center"], price=prices[-1]["close"], basis=group["basis"],
-                          low=group["bands"][0]["low_return"], high=group["bands"][-1]["high_return"]))
-        keys.add(key)
-    by_model = defaultdict(list)
-    for item in saved:
-        if "actual" not in item and item["origin"] in positions:
-            i = positions[item["origin"]]
-            j = i+HORIZONS[item["months"]]
-            if j < len(prices) and item["issued"] < prices[j]["date"] <= issued:
-                basis = item["basis"]
-                if basis == "close" and abs(prices[i]["close"]/item["price"]-1) > .005:
-                    item["excluded"] = "基期價格遭修訂或分割"
-                    continue
-                if not item.get("excluded"):
-                    actual = 100*(prices[j][basis]/prices[i][basis]-1)
-                    item.update(actual=actual, maturity=prices[j]["date"])
-        if "actual" in item:
-            by_model[item["method"], item["months"]].append(
-                (item["center"], item["actual"], item["low"], item["high"]))
-    stats = [dict(method=k[0], months=k[1], **validation(v)) for k, v in sorted(by_model.items())]
-    closed = sorted((r for r in saved if "actual" in r), key=lambda r: r["maturity"], reverse=True)
-    return saved, dict(stats=stats, recent=closed[:25], pending=sum(
-        "actual" not in r and not r.get("excluded") for r in saved),
-        excluded=sum(bool(r.get("excluded")) for r in saved))
+    return evaluation.monitor(existing, models, prices, issued)

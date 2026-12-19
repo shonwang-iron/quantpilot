@@ -407,22 +407,7 @@ function projectionPanel(data){
   }
   show(12);return p;
 }
-function validationPanel(data){
-  const p=panel("預測追蹤與回測"), perf=data.performance;
-  const metrics=rows=>modelTable(["模型","月","起點數","MAE","RMSE","方向一致","覆蓋率","平均寬度","零報酬 MAE"],
-    rows.map(v=>[v.method,v.months,v.origins,num(v.mae_pct),num(v.rmse_pct),
-      v.direction==null?"—":num(v.direction*100)+"%",v.coverage==null?"—":num(v.coverage*100)+"%",num(v.width_pct),num(v.flat_mae_pct)]));
-  p.append(element("p","每月採 21 個交易日。誤差及寬度為百分點。舊版研究不追溯建立預測。","muted"));
-  p.append(element("h3","實際到期 · 追蹤中 "+(perf.pending??0)+" 筆 · 排除 "+(perf.excluded??0)+" 筆"));
-  if(perf.stats?.length){
-    p.append(metrics(perf.stats),modelTable(["模型","月","研究日","到期日","預估中樞","實際報酬"],
-      perf.recent.map(r=>[r.method,r.months,r.issued,r.maturity,num(r.center)+"%",num(r.actual)+"%"])));
-  }else p.append(element("p","尚無到期紀錄，下次研究時會自動比對。","muted"));
-  const historical=data.models.filter(g=>g.validation).map(g=>({...g.validation,method:g.method,months:g.months}));
-  if(historical.length)p.append(element("h3","歷史分位帶 · 樣本外回測"),metrics(historical),
-    element("small","樣本期間重疊，少於 10 個起點時僅供描述。這組回測只適用於歷史分位帶。","muted"));
-  return p;
-}
+
 function priceChart(plot,data) {
   const rows=data.prices;
   plot.replaceChildren();

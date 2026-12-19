@@ -226,7 +226,7 @@ function researchBoard(item,d){
     const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));board.append(profile);
   }
   board.append(grid,moodPanel(d),projectionPanel(d),scorePanel(d),
-    fold("進階圖表與產業研究",()=>explorer(item,d)),fold("量化分析 · 預測追蹤與回測",()=>validationPanel(d)));
+    fold("進階圖表與產業研究",()=>explorer(item,d)));
   const watch=element("div",undefined,"row switches");
   for(const code of watches){
     const r=latestItems().find(v=>codeOf(v)===code);
