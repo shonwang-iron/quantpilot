@@ -102,6 +102,30 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 .research-board .gain{color:var(--up)!important}.research-board .loss{color:var(--down)!important}
 .research-board .card,.research-board .kpi,.quote-strip>*{min-width:0;overflow-wrap:anywhere}
 .research-board .card{border-radius:12px}
+.analytics .periods{gap:6px;margin-bottom:15px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.analytics .periods button{font-size:.95rem;padding:6px 13px}
+.analytics .periods button[aria-pressed=true]{color:var(--card);background:var(--accent)}
+.analytics small,.analytics label{display:block;margin:8px 0}
+.analytics select,.analytics textarea{max-width:100%}
+.analytics .readout a{display:block}
+.analytics summary{cursor:pointer;color:var(--accent);font-weight:600;margin-top:12px}
+.analytics .event small{margin:0}
+.analytics .model-table button{padding:4px 7px;font-size:.85rem;white-space:nowrap}
+.analytics .model-table th:first-child,.analytics .model-table td:first-child{background:var(--tint);position:sticky;left:0;max-width:210px;white-space:normal}
+.analytics .model-table th{z-index:1}
+.analytics .model-table th:first-child{z-index:2}
+.analytics .model-table td:last-child{min-width:80px}
+.analytics details .model-table td{max-width:380px;white-space:normal;min-width:130px}
+.analytics .readout:empty{display:none}
+.analytics .scenario-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:6px 14px;margin:14px 0;padding:10px 16px;background:var(--tint);border-radius:9px}
+.scenario-fields label{display:flex;flex-direction:column;justify-content:flex-end;font-size:.88rem;gap:4px}
+.scenario-fields input{display:block;width:100%;min-width:0}
+.scenario-fields input:invalid{border-color:var(--risk)}
+.analysis-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.analysis-pair .figure svg{min-width:0}
+.analysis-pair .figure text{font-size:19px}
+.analysis-pair .figure text[text-anchor=end]{font-size:14px}
+@media(max-width:890px){.analysis-pair{grid-template-columns:minmax(0,1fr)}.analysis-pair .figure svg{min-width:440px}.analytics .periods button{font-size:.86rem;padding:5px 9px}}
 .review-events{margin-top:12px;max-height:370px;overflow:auto}
 .review-events summary{cursor:pointer;font-weight:600;color:var(--accent)}
 .review-events small,.review-events a{display:block}

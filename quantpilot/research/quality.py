@@ -3,8 +3,12 @@
 from datetime import date
 import math
 
+CAPITAL = {"institution_history": "法人歷史", "foreign_ownership": "外資持股",
+           "margin": "融資融券", "large_ownership": "大戶持股"}
+
 # Name, affected analysis, matching collector diagnostics.
 SOURCES = {
+    **{key: ("FinMind "+label, "籌碼與量價", (label,)) for key, label in CAPITAL.items()},
     "profile": ("元大基金概況", "ETF 費率與指數", ("元大基金概況",)),
     "multiples": ("FinMind 歷史估值", "估值百分位", ("歷史估值",)),
     "monthly": ("FinMind 歷史月營收", "月營收趨勢", ("歷史月營收",)),
@@ -33,7 +37,7 @@ def available(asset):
     etf = asset["type"] == "ETF"
     keys = ["history"]
     if tw:
-        keys += ["quote", "institutions"]
+        keys += ["quote", "institutions", *CAPITAL]
         if not etf:
             keys += ["tw", "finmind", "multiples", "monthly"]
     elif not etf:
@@ -160,6 +164,8 @@ def source_health(asset, data, errors, end, official, bench_errors):
              "macro": [x.get("date") for x in data.get("macro", {}).values()],
              "holdings": [(fund.get("holdings_evidence") or {}).get("published")] if fund.get("holdings") else [],
              "flow": [fund["flow"].get("evidence", {}).get("published")] if fund.get("flow") else []}
+    for key, label in CAPITAL.items():
+        dates[key] = list(data.get("capital", {}).get(label, {}).get("points", {}))
     for row in data.get("events", []):
         dates.setdefault(event_provider(row), []).append(row.get("published"))
     for row in data.get("facts", []):
@@ -170,6 +176,10 @@ def source_health(asset, data, errors, end, official, bench_errors):
         values = dates.get(key, [])
         latest = max(filter(None, values), default=None)
         issues = [err for err in errors if err.startswith(prefixes)]
+        if key == "large_ownership" and not values and not issues:
+            result.append(dict(id=key, name=name, status="需權限", date=None, impact=impact,
+                               detail="需有資料權限的 FINMIND_TOKEN，也可補充本機資料。", retry=False))
+            continue
         if key == "benchmark":
             issues += bench_errors
         if key == "institutions" and latest and latest != official:
