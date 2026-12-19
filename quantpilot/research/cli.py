@@ -171,7 +171,7 @@ def run(query, root, no_ai=False, retry=None):
     if state.get("pending"):
         print("待確認論點代碼 " + state["pending"]["id"] + "　" + state["pending"]["status"])
     if client.errors:
-        print("部分來源無法取得，詳見報告第 18 節。")
+        print("部分來源無法取得，詳見報告第 16 節。")
     return key
 
 

@@ -123,7 +123,7 @@ class WorkflowTests(unittest.TestCase):
         data = {"prices": prices(300), "facts": [fact("pe", 20, "2026-12-16", "倍")],
                 "events": [], "sources": []}
         result = report.build(asset, data, None, ["來源限制"])
-        self.assertEqual(len(result["sections"]), 18)
+        self.assertEqual(len(result["sections"]), 16)
         self.assertEqual(len(result["charts"]), 13)
         html = render.dashboard(result)
         self.assertNotIn("<script>alert(1)</script>", html)
@@ -132,7 +132,7 @@ class WorkflowTests(unittest.TestCase):
             folder = Path(tmp) / "report"
             render.write_report(result, folder)
             self.assertTrue((folder / "dashboard.html").exists())
-            self.assertEqual(len(json.loads((folder / "report.json").read_text(encoding="utf-8"))["sections"]), 18)
+            self.assertEqual(len(json.loads((folder / "report.json").read_text(encoding="utf-8"))["sections"]), 16)
 
     def test_update_compares_snapshot(self):
         a = {"price": 100, "facts": {}, "trends": {"需求": "中性"}, "scenarios": {}, "event_titles": []}

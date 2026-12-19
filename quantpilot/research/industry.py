@@ -111,11 +111,15 @@ def edit(folder, request):
     return {"version": hashlib.sha256(body).hexdigest()}
 
 
+def recent_quarters(series, cutoff):
+    periods = [date.fromisoformat(r["period"]) for r in series[-3:]]
+    return (len(periods) == 3 and 0 <= (date.fromisoformat(cutoff) - periods[-1]).days <= 150
+            and all(80 <= (b-a).days <= 100 for a, b in zip(periods, periods[1:])))
+
+
 def cycle(series, cutoff):
     """Descriptive proxy only. Require three consecutive, recent industry quarters."""
-    periods = [date.fromisoformat(r["period"]) for r in series[-3:]]
-    if (len(periods) < 3 or not 0 <= (date.fromisoformat(cutoff) - periods[-1]).days <= 150
-            or any(not 80 <= (b-a).days <= 100 for a, b in zip(periods, periods[1:]))):
+    if not recent_quarters(series, cutoff):
         return "未評估", "需連續三季產業營收年增率，最近季末距研究日須在 150 天內。"
     a, b, c = [r["value"] for r in series[-3:]]
     if b <= 0 and c > b:

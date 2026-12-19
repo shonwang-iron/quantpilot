@@ -105,8 +105,9 @@ def stock(asset, data, fin, check, history):
     metrics, factors = [], defaultdict(list)
     def add(name, value, unit, period, method):
         metrics.append(dict(name=name, value=value, unit=unit, period=period, method=method))
-    def factor(key, name, score):
-        factors[key].append((name, max(0, min(100, score))))
+    def factor(key, name, raw, multiplier, offset=0):
+        score = max(0, min(100, offset + multiplier*raw))
+        factors[key].append(dict(name=name, raw=raw, multiplier=multiplier, offset=offset, score=score))
     for key, label in (("revenue", "營收"), ("eps", "EPS"), ("fcf", "自由現金流"), ("dividends", "現金股利總額")):
         series = eps if key == "eps" else {d: abs(r[key]) if key == "dividends" else r[key]
                                          for d, r in flows.items() if key in r}
@@ -116,11 +117,11 @@ def stock(asset, data, fin, check, history):
                 title = f"{label} {n} 年 CAGR"
                 add(title, value, "%", max(series), "近四季或年度 EPS，其他用完整年度；兩端均須為正")
                 if n == 3 and (not financial or key == "eps") and key != "dividends":
-                    factor("fundamental", title, 50+2*value)
+                    factor("fundamental", title, value, 2, 50)
     for key, title in (("revenue", "營收年增"), ("eps", "EPS 年增")):
         yoy = fin["comparisons"].get(key+"_yoy") or fin["comparisons"].get(key+"_ytd_yoy")
         if yoy and (not financial or key == "eps"):
-            factor("fundamental", title, 50+yoy["value"])
+            factor("fundamental", title, yoy["value"], 1, 50)
     fiscal = max((d for d, row in flows.items() if "net_income" in row or "revenue" in row), default=None)
     f = flows.get(fiscal, {})
     b = balances.get(fiscal, {})
@@ -136,7 +137,7 @@ def stock(asset, data, fin, check, history):
             val = 100*income/avg
             add(label, val, "%", fiscal, "年度淨利／期初期末平均" + ("權益" if key == "equity" else "資產"))
             if key == "equity":
-                factor("fundamental", label, 30+3*val)
+                factor("fundamental", label, val, 3, 30)
     if not financial:
         for key, label in (("capex", "資本支出率"), ("operating_income", "營業利益率"), ("fcf", "自由現金流率")):
             if positive(sales) and key in f:
@@ -144,7 +145,7 @@ def stock(asset, data, fin, check, history):
         if positive(income) and "operating_cash_flow" in f:
             conversion = f["operating_cash_flow"]/income
             add("盈餘現金轉換率", conversion*100, "%", fiscal, "年度營業現金流／淨利")
-            factor("financial", "盈餘現金轉換率", conversion*80)
+            factor("financial", "盈餘現金轉換率", conversion*100, .8)
         for key, num, title in (("inventory", sales-f["gross_profit"] if sales and "gross_profit" in f else None,
                                 "存貨週轉率"), ("receivables", sales, "應收帳款週轉率")):
             if positive(average(key)) and positive(num):
@@ -152,7 +153,7 @@ def stock(asset, data, fin, check, history):
         if f.get("interest") and "operating_income" in f:
             cover = f["operating_income"]/abs(f["interest"])
             add("利息保障倍數", cover, "倍", fiscal, "營業利益／利息費用絕對值")
-            factor("financial", "利息保障倍數", cover*12.5)
+            factor("financial", "利息保障倍數", cover, 12.5)
         if all(average(k) is not None for k in ("equity", "cash", "debt")) and positive(f.get("pretax")):
             capital = average("equity")+average("debt")-average("cash")
             tax = f.get("tax", -1)/f["pretax"]
@@ -171,10 +172,10 @@ def stock(asset, data, fin, check, history):
         if positive(balance.get("current_liabilities")) and "current_assets" in balance:
             ratio = balance["current_assets"]/balance["current_liabilities"]
             add("流動比率", ratio, "倍", latest, "流動資產／流動負債")
-            factor("financial", "流動比率", ratio*50)
+            factor("financial", "流動比率", ratio, 50)
         debt = fin["derived"].get("liabilities_ratio")
         if debt:
-            factor("financial", "權益比率", 100-debt["value"])
+            factor("financial", "權益比率", 100-debt["value"], 1)
     trailing = eps[max(eps)] if eps and (date.fromisoformat(cutoff)-date.fromisoformat(max(eps))).days <= 460 else None
     if trailing is not None:
         add("近四季 EPS", trailing, asset["currency"]+"/股", max(eps), "完整年度或連續四季合計，單季相加為近似值")
@@ -205,7 +206,7 @@ def stock(asset, data, fin, check, history):
     for key in (("pb",) if financial else ("pe", "pb", "ps")):
         rank = buckets[key].get("percentile")
         if rank is not None:
-            factor("valuation", key.upper()+" 反向百分位", 100-rank)
+            factor("valuation", key.upper()+" 百分位", rank, -1, 100)
     cash = None
     if not financial and positive(f.get("fcf")) and positive(b.get("shares")):
         cash = f["fcf"]/b["shares"]
@@ -221,7 +222,8 @@ def stock(asset, data, fin, check, history):
     for k, parts in factors.items():
         if k != "valuation" and len(parts) < 2:
             continue
-        scores[k] = dict(score=mean(v for _, v in parts),
-                         rationale="等權平均 · "+"、".join(f"{name} {v:.1f} 分" for name, v in parts))
+        scores[k] = dict(score=mean(p["score"] for p in parts), factors=parts,
+                         rationale="等權平均 · "+"、".join(
+                             f"{p['name']} {p['raw']:.2f}（{p['score']:.1f} 分）" for p in parts))
     return dict(metrics=metrics, profile="金融業" if financial else "一般企業", sector=sector, scores=scores,
                 multiples=buckets, trailing=trailing, growth=growth(eps, 3), dcf=dcf, fiscal=fiscal)

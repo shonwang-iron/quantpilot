@@ -3,12 +3,12 @@
 import math
 from datetime import date
 
-from .ai import SECTIONS
-from .quality import assess
+from . import digest, scoring
+from .quality import assess, day
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
 from . import valuation, etf, forecast, industry, schema
-from .analysis import financials, historical_scenarios, prepare_events, scores, sentiment, technical
+from .analysis import HORIZONS, financials, historical_scenarios, prepare_events, sentiment, technical
 
 METRICS = {
     "cash": "現金及約當現金", "current_assets": "流動資產", "current_liabilities": "流動負債",
@@ -85,7 +85,9 @@ def summarize_changes(previous, current):
     for label, key in (("最新股價", "price"), ("30 日情緒指數", "mood30"),
                        ("完整研究評分", "score"), ("本益比", "pe")):
         if key == "score" and previous.get("score_version", "legacy") != current.get("score_version", "legacy"):
-            changes.append("評分版本不同，暫不計算總分差異。")
+            changes.append("評分版本不同，暫不計算總分差異。前次 " + previous.get("score_version", "legacy") +
+                           " " + fmt(previous.get("score")) + "，本次 " + current.get("score_version", "legacy") +
+                           " " + fmt(current.get("score")) + "。")
             continue
         a, b = previous.get(key), current.get(key)
         if a != b:
@@ -95,7 +97,7 @@ def summarize_changes(previous, current):
         if old.get(key) != new.get(key):
             changes.append(key + " 由 " + fmt(old.get(key)) + " 變為 " + fmt(new.get(key)))
     if previous.get("thesis") != current.get("thesis"):
-        changes.append("研究論點草案已變更，正式論點狀態請見第 16 節。")
+        changes.append("研究論點草案已變更，正式論點狀態請見投資論點章節。")
     for key, label in (("trends", "產業趨勢"), ("industry_state", "產業觀察"), ("scenarios", "情境區間")):
         old, new = previous.get(key, {}), current.get(key, {})
         for item in sorted(set(old) | set(new)):
@@ -139,27 +141,27 @@ def add_model_sections(add, model, risk, performance, alternatives, data, curren
         if not model["tracking"]:
             add(6, para("缺少同幣別、同日、同為含息的淨值與標的指數，無法計算追蹤誤差。", "資料限制"))
     if model.get("multiples"):
-        add(11, table(("估值倍數", "目前", "歷史月數", "第 10／50／90 百分位", "目前百分位"),
+        add("valuation", table(("估值倍數", "目前", "歷史月數", "第 10／50／90 百分位", "目前百分位"),
             [(k.upper(), fmt(v["current"]), v["n"], "／".join(fmt(x) for x in v.get("quantiles", [])[::2]) or "不足",
               fmt(v.get("percentile"), "%")) for k, v in model["multiples"].items()]),
             para("比較基準採最近 60 個可得月份的最後觀察值，不含當月。至少 12 個月份才計算百分位。", "研究方法"))
         if not model.get("dcf"):
-            add(11, para("缺少可用每股現金流、估值基準或屬金融業，未提供現金流折現。", "資料限制"))
+            add("valuation", para("缺少可用每股現金流、估值基準或屬金融業，未提供現金流折現。", "資料限制"))
     dcf = model.get("dcf")
     if dcf:
-        add(11, para(f"每股現金流 {dcf['cash']:.2f} · {dcf['basis']}。前五年成長 {dcf['growth']}%，"
+        add("valuation", para(f"每股現金流 {dcf['cash']:.2f} · {dcf['basis']}。前五年成長 {dcf['growth']}%，"
                      f"終值成長 {dcf['terminal']}%，折現率 {dcf['rate']}%。屬假設試算，非目標價。", "DCF 敏感度"),
             table(("折現率", "每股折現值 · "+currency),
                   [(fmt(r, "%"), fmt(valuation.discounted(dcf["cash"], dcf["growth"], r, dcf["terminal"])))
                    for r in (dcf["rate"]-1, dcf["rate"], dcf["rate"]+1) if 0 < r <= 100 and r > dcf["terminal"]]))
     if risk:
-        add(10, table(("下行風險", "數值"), [
+        add("risks", table(("下行風險", "數值"), [
             ("日報酬樣本", risk["n"]), ("單日歷史 VaR 95%", fmt(risk["var"], "%")),
             ("單日歷史 CVaR 95%", fmt(risk["cvar"], "%")), ("年化下行波動", fmt(risk["downside"], "%")),
             ("相對大盤 Beta", fmt(risk["beta"])), ("最大回撤起點／谷底", risk["peak"]+"／"+risk["trough"]),
             ("谷底至收復交易日", risk["recovery"] if risk["recovery"] is not None else "尚未收復")]),
             para("最近最多 756 筆還原日報酬，以第 5 百分位及以下均值取負號表示損失。"
-                 "最大回撤採全部日線。Beta 僅用相同起迄日。", "研究方法"))
+                 "最大回撤採全部日線。Beta 僅用相同起迄日。", "研究方法"), topic="technical")
     if alternatives:
         add(11, table(("候選模型", "月", "報酬口徑", "中樞", "上下界", "假設"),
             [(g["method"], g["months"], "含還原效果" if g["basis"] == "adjusted" else "價格",
@@ -196,16 +198,12 @@ def build(asset, data, ai, errors, previous=None, state=None):
     events = prepare_events(data.get("events", []), ai_events, asset)
     mood = sentiment(events, today)
     mood["signals"] = signals(events, prices if usable else [], today)
-    score_inputs = ai if usable else dict(ai, scores=[r for r in ai.get("scores", [])
-                                                    if r["category"] not in ("technical", "valuation")])
     fund_mode = asset["type"] == "ETF"
     is_index = asset["type"] == "指數"
     valid_rows = prices if usable else []
     model = (schema.index_model() if is_index else
              etf.analyse(asset, data, valid_rows, tech, price_date or today.isoformat()) if fund_mode
              else valuation.stock(asset, data, fin, quality, state.get("history", [])))
-    rating = schema.unrated() if is_index else scores(fin, tech, mood, score_inputs, fund_mode, model)
-    rating["version"] = schema.score_version(asset)
     hist = historical_scenarios(prices) if usable else []
     ai_groups = ai_scenarios(ai, price) if usable and price else []
     scenarios, alternatives = forecast.project(model, price, valid_rows, hist, ai_groups, data)
@@ -215,14 +213,27 @@ def build(asset, data, ai, errors, previous=None, state=None):
     pe = multiples.get("pe")
     sector = industry.analyse(asset, data, ai, today.isoformat())
     flows = industry.flow_history(state.get("history", []), data.get("institutions"), today.isoformat())
+    if is_index or asset["type"] not in ("股票", "ETF"):
+        rating = schema.unrated()
+        if not is_index:
+            rating["label"] = "標的類型待確認"
+    elif fund_mode:
+        rating = etf.rating(model, mood)
+        rating["reason"] = "ETF 沿用九項基金評分，依持股、追蹤與費用資料評估，不套用公司權重。"
+    else:
+        rating = scoring.stock(asset, model, tech, mood, sector, valid_rows, flows, asof)
+    rating["version"] = schema.score_version(asset)
+    if model["profile"] == "金融業":
+        rating["version"] += "-finance"
+    review = scoring.comparison(rating, previous, state.get("history", []))
     relations = {r["role"] + "／" + r["name"]: r["relation"] for r in sector["nodes"]}
     snapshot = {"date": today.isoformat(), "price": price, "price_date": price_date,
-                "report_version": schema.REPORT_VERSION, "score_version": rating["version"],
+                "report_version": schema.REPORT_VERSION, **scoring.summary(rating),
                 "type": asset["type"], "currency": asset["currency"], "pb": multiples.get("pb"), "ps": multiples.get("ps"),
                 "price_forecasts": {str(g["months"]): [[b["low_return"], b["high_return"]] for b in g["bands"]]
                                     for g in scenarios if g["basis"] == "close"},
                 "mood30": mood["windows"]["30"]["index"],
-                "score": rating["total"], "pe": pe, "thesis": ai.get("thesis") or None,
+                "pe": pe, "thesis": ai.get("thesis") or None,
                 "facts": {METRICS.get(k, k) + "（" + str(v["period"]) + "）": v["value"]
                           for k, v in fin["latest"].items()},
                 "trends": {r["name"]: r["direction"] for r in sector["impacts"]},
@@ -233,16 +244,28 @@ def build(asset, data, ai, errors, previous=None, state=None):
                               for g in scenarios for b in g["bands"]},
                 "event_titles": [e["title"] for e in events if e.get("level") in ("L2", "L3")]}
     changes = summarize_changes(previous, snapshot)
-    sections = [{"id": key, "title": title, "blocks": []}
-                for key, title in zip(schema.SECTIONS, SECTIONS, strict=True)]
-    if is_index:
-        sections[0]["title"] = "指數研究摘要"
-        sections[5]["title"] = "指數與市場資料"
-    def add(n, *blocks):
-        sections[n-1]["blocks"].extend(blocks)
+    sections = [{"id": key, "title": title, "blocks": []} for key, title in schema.TITLES.items()]
+    by_id = {s["id"]: s for s in sections}
+
+    def add(n, *blocks, topic=None):
+        # Numbered inputs refer to the stable AI topic contract, not display order.
+        key = schema.LEGACY[n-1] if isinstance(n, int) else n
+        topic = topic or {"flow": "market", "price": "market", "valuation": "scenarios"}.get(key, key)
+        by_id[schema.MERGED.get(key, key)]["blocks"].extend(dict(b, topic=topic) for b in blocks)
+
+    recent = ranked_events(events, today)
+    decision = digest.decisions(asset, tech, model, fin, sector, mood, recent, scenarios, ai, state, today.isoformat())
     add(1, para(asset["name"] + "（" + asset["symbol"] + "）" + asset["type"] +
                 "研究，資料截至 " + today.isoformat() + "。", "已確認的事實"),
-        para("市場狀態 " + tech.get("state", "未評估") + "。研究評分 " + rating["label"] + "。"))
+        para("市場狀態 " + tech.get("state", "未評估") + "。研究評分 " + rating["label"] + "。", "規則解讀"),
+        table(("決策摘要", "觀察結果", "依據與限制"), decision))
+    if valid_rows:
+        last = valid_rows[-1]
+        add("price", table(("區間", "起日", "迄日", "點位報酬" if is_index else "還原報酬"), [
+            (str(n)+" 交易日", valid_rows[-1-n]["date"], last["date"],
+             fmt(100*(last["adjusted"]/valid_rows[-1-n]["adjusted"]-1), "%"))
+            for n in (5, 20, 60, 120, 252) if len(valid_rows) > n]),
+            para("日線截至 " + last["date"] + "，短於比較期的資料不補值。", "行情基準"))
     add(2, table(("價格", "日期", "幣別", "市場狀態"),
                  [(fmt(price), price_date or "未取得", asset["currency"], tech.get("state", "未評估"))]))
     add(2, para(quality["reason"], "行情基準"))
@@ -262,9 +285,16 @@ def build(asset, data, ai, errors, previous=None, state=None):
                    for s in quality["sources"]]))
     if data.get("institutions"):
         inst = data["institutions"]
-        add(2, table(("三大法人", "買賣超股數", "日期"),
+        add("flow", table(("三大法人", "買賣超股數", "日期"),
                      [(k, fmt(v), inst["date"]) for k, v in inst["net_shares"].items()]),
             para(evidence_link(inst["evidence"]), "資料來源"))
+    if rating.get("reason"):
+        add(3, para(rating["reason"]+" 版本 "+rating["version"]+"。涵蓋率衡量權重完整度，並非統計信心。", "評分方法"))
+    if rating.get("horizon"):
+        add(3, para("90 起高度正向、80 起正向、70 起偏正向、60 起中立、50 起偏負向、低於 50 負向。"
+                    "各分項限制在 0～100 分。缺任一維度不產生完整總分，不用 AI 補分。", "評分方法"),
+            para("基本面子項採 50＋2×三年複合成長率、50＋年增率、30＋3×ROE。財務健康採盈餘現金轉換率×0.8、"
+                 "利息保障倍數×12.5、流動比率×50、權益比率。估值取 100 減歷史百分位。百分比以百分數代入。", "計分規則"))
     add(3, para(rating["label"] + "。評估權重涵蓋率 " + str(rating["coverage"]) + "%。"
                 + ("完整總分 " + fmt(rating["total"]) if rating["total"] is not None else
                    "已評項目加權得分 " + fmt(rating["weighted_points"]) + "，其餘未評估。")),
@@ -272,11 +302,14 @@ def build(asset, data, ai, errors, previous=None, state=None):
               [(rating["labels"][k], str(rating["weights"][k])+"%", fmt(v["score"]), v["rationale"])
                for k, v in rating["items"].items()]),
         para("評分代表研究條件，無法視為上漲機率或交易訊號。"))
-    recent = ranked_events(events, today)
+    if review["changes"]:
+        add(3, table(("同版維度", "前次", "本次", "前次評分依據", "本次評分依據"),
+                     [(rating["labels"][k], fmt(v["before"]), fmt(v["after"]), v["prior"] or "未記錄", v["reason"])
+                      for k, v in review["changes"].items()]))
     if recent:
         add(4, table(("發布／事件日", "類型／來源", "摘要", "方向／程度", "可信度／期限", "反映股價", "等級", "連結"),
             [((e.get("published") or "未知") + "／" + (e.get("event_date") or "未知"),
-              e.get("kind", "") + "／" + (e.get("source") or "未知") + " · " + e["tier"], e.get("summary") or e["title"],
+              e.get("kind", "") + "／" + (e.get("source") or "未知") + " · " + e["tier"] + " · " + digest.status(e), e.get("summary") or e["title"],
               e["sentiment"] + "／" + str(e["impact"]) + " · " + e["method"], (str(e.get("confidence") or
               ("官方來源" if e.get("official") else "待核實")) + "／" +
               e.get("horizon", "待評估")),
@@ -319,10 +352,11 @@ def build(asset, data, ai, errors, previous=None, state=None):
                                                   sorted(fund["sectors"].items(), key=lambda x: -x[1])]))
         if fund.get("flow"):
             flow = fund["flow"]
-            add(6, table(("項目", "數值"), [("流通單位", fmt(flow["outstanding_units"])),
+            add("flow", table(("項目", "數值"), [("流通單位", fmt(flow["outstanding_units"])),
                 ("單位淨變化", fmt(flow["net_unit_change"])), ("每單位淨值", fmt(flow["nav"])),
                 ("申贖金額粗估", fmt(flow["estimated_flow"], asset["currency"]))]),
-                para("申贖粗估為單位變化乘以淨值，需留意分割及資料日期。" + evidence_link(flow["evidence"])))
+                para("申贖粗估為單位變化乘以淨值，需留意分割及資料日期。" + evidence_link(flow["evidence"])),
+                topic="fundamentals")
         if ai.get("fund_details"):
             add(6, table(("基金項目", "資料", "期間", "來源"),
                 [(r["name"], r["value"], r["period"], " ".join(r["urls"])) for r in ai["fund_details"]]))
@@ -379,16 +413,36 @@ def build(asset, data, ai, errors, previous=None, state=None):
             para("均線及技術指標採供應商還原價，支撐壓力採近 60 日價格分位數。"
                  "交易所備援日線未還原時，分割與除息可能扭曲指標。", "研究方法"))
     add_model_sections(add, model, risk, performance, alternatives, data, asset["currency"])
+    if fund_mode:
+        add("valuation", para("ETF 採同日淨值折溢價與含息追蹤品質，缺少配對資料時不套用公司估值。", "研究方法"),
+            table(("基金指標", "數值", "期間"), [(r["name"], fmt(r["value"], r["unit"]), r["period"])
+                  for r in model["metrics"] if r["name"] in ("收盤折溢價", "年化追蹤誤差", "累積追蹤差距")]))
+    elif is_index:
+        inputs = data.get("inputs", {})
+        multiples = [k.upper()+" "+fmt(inputs[k]," 倍") for k in ("pe","pb")
+                     if usable and inputs.get("date") == price_date and finite(inputs.get(k)) and inputs[k] > 0]
+        add("valuation", para("、".join(multiples) or "缺少同日可核對的指數估值。", "外部補充資料，待核實" if multiples else "資料限制"))
+    if asset["type"] == "股票" and not any("EPS ×" in g["method"] for g in alternatives):
+        add(11, para("缺少近四季正 EPS、成長依據或歷史 PE 分位，或估值方法不適用。歷史報酬情境不含獨立估值假設。", "資料限制"))
     if scenarios:
         for group in scenarios:
             basis_label = "還原報酬等值，非預估除息後市價" if group["basis"] == "adjusted" else "價格報酬"
             add(11, para(str(group["months"]) + " 個月，" + group["method"] + " · " + basis_label, "未來情境預測"),
-                table(("情境", "價格區間", "報酬區間", "假設", "權重", "觸發／風險"),
+                table(("情境", "價格區間", "報酬區間", "假設", "權重", "觸發／風險", "失效條件"),
                 [(b["case"], (fmt(b.get("low_price")) + "～" + fmt(b.get("high_price"))),
                   fmt(b["low_return"], "%") + "～" + fmt(b["high_return"], "%"),
-                  b.get("assumptions", "歷史分位數，假設分布延續"),
-                  fmt(b.get("weight"), "%"), (b.get("triggers", "") + " " + b.get("risks", "")).strip())
+                  b.get("assumptions", "缺少假設") + " " + b.get("driver_note", ""),
+                  fmt(b.get("weight"), "%"), (b.get("triggers", "") + " " + b.get("risks", "")).strip(),
+                  b["invalidation"])
                  for b in group["bands"]]))
+            for b in group["bands"]:
+                if b.get("rationale"):
+                    add(11, para(b["case"]+" · "+b["rationale"]+" "+" ".join(b.get("urls", [])),
+                                 "AI 情境依據，待核實"))
+        covered = {g["months"] for g in scenarios}
+        gaps = [str(m) for m in HORIZONS if m not in covered]
+        if gaps:
+            add(11, para("、".join(gaps)+" 個月缺少足夠的歷史樣本或估值依據，未建立情境。", "資料限制"))
     else:
         add(11, para("價格或估值資料不足，無法建立有依據的價格情境。"))
     if hist:
@@ -401,10 +455,13 @@ def build(asset, data, ai, errors, previous=None, state=None):
                  "EPS 成長中樞採外部假設或三年成長率，限制在 −15%～20%，上下壓力各 5～15 個百分點，"
                  "PE 一年內逐步移至歷史第 10、25、75、90 百分位。情境區間非信賴區間，權重未知時不配置。"
                  "歷史報酬無法保證未來。", "研究方法"))
-    add(14, para("僅列已找到公告來源的未來事件。"))
-    if ai.get("calendar"):
+    calendar = digest.catalysts(ai, today.isoformat())
+    if calendar:
         add(14, table(("事件", "日期", "來源"),
-                      [(r["name"], r["date"], " ".join(r["urls"])) for r in ai["calendar"]]))
+                      [(r["name"], r["date"], " ".join(r["urls"])) for r in calendar]),
+            para("未來日期取自 AI 引用，請核對原始公告。", "資料限制"))
+    else:
+        add(14, para("未取得附日期與來源的未來事件。", "資料限制"))
     if data.get("macro"):
         add(15, table(("總體參考", "數值", "日期", "來源"),
             [(k, fmt(v["value"], v["unit"]) + ("，年增 " + fmt(v["yoy"], "%") if "yoy" in v else ""),
@@ -418,6 +475,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     if state.get("pending"):
         p = state["pending"]
         add(16, para("待確認代碼 " + p["id"] + "。狀態 " + p["status"] + "。"))
+    add("monitor", para(decision[-1][1], "後續觀察"))
     add(17, *[para(c, "前次比較") for c in changes])
     sources = list(data.get("sources", [])) + [r["evidence"] for r in data.get("facts", [])]
     if data.get("institutions"):
@@ -427,7 +485,7 @@ def build(asset, data, ai, errors, previous=None, state=None):
     if data.get("fund", {}).get("holdings_evidence"):
         sources.append(data["fund"]["holdings_evidence"])
     sources += [r["evidence"] for r in data.get("macro", {}).values()]
-    sources += ai.get("sources", [])
+    sources += [dict(s, origin="AI") for s in ai.get("sources", [])]
     for group in ("nodes", "peers", "impacts", "series", "outlook"):
         for row in sector[group]:
             for url in row.get("urls") or [row["url"]]:
@@ -443,7 +501,8 @@ def build(asset, data, ai, errors, previous=None, state=None):
             unique.setdefault(source["url"], source)
     add(18, table(("來源", "發布日", "事件日", "官方", "來源分級", "連結"),
                   [(s.get("source", ""), s.get("published") or "未知", s.get("event_date") or "未知",
-                    "是" if s.get("official") else "待核實", s.get("tier") or source_tier(s), url)
+                    "是" if s.get("official") and s.get("origin") != "AI" else "待核實",
+                    s.get("tier") or source_tier(s), url)
                    for url, s in unique.items()]))
     for error in errors:
         add(18, para(error, "資料限制"))
@@ -458,27 +517,27 @@ def build(asset, data, ai, errors, previous=None, state=None):
     for section in sections:
         if not section["blocks"]:
             section["blocks"].append(para("資料不足，尚未完成有來源的評估。", "資料限制"))
-    chart_ai = dict(ai, chain=sector["nodes"], trends=sector["impacts"], competitors=sector["peers"])
+    chart_ai = dict(ai, calendar=calendar, chain=sector["nodes"], trends=sector["impacts"], competitors=sector["peers"])
     charts = chart_data(asset, data, chart_ai, tech, mood, scenarios, events, state.get("history", []), price)
     if sector["series"]:
         charts[5].update(kind="line", data=[{"name": "產業營收年增率", "points": [
             {"x": r["period"], "y": r["value"]} for r in sector["series"]]}],
-            note="單位 % · 本機補充，待核實，見第 7 節")
+            note="單位 % · 本機補充，待核實，見第 8 節")
     pe_series = model.get("multiples", {}).get("pe", {})
     if pe_series.get("points"):
         points = [dict(x=d, y=v) for d, v in pe_series["points"]]
-        charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 18 節")
+        charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 16 節")
     return {"version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(), "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,
             "alternatives": alternatives, "industry": sector, "flows": flows,
-            "snapshot": snapshot, "rating": rating, "sentiment": mood, "scenarios": scenarios,
+            "snapshot": snapshot, "rating": rating, "score_review": review, "sentiment": mood, "scenarios": scenarios,
             "events": events, "changes": changes, "errors": errors}
 
 
 def chart_data(asset, data, ai, tech, mood, scenarios, events, history, price):
     currency = asset["currency"]
     stamp = date.today().isoformat()
-    source = "資料截至 " + stamp + "；來源詳見報告第 18 節"
+    source = "資料截至 " + stamp + "；來源詳見報告第 16 節"
     charts = []
     def chart(title, kind, payload, note):
         charts.append({"title": title, "kind": kind, "data": payload, "note": source + "；" + note})
@@ -527,14 +586,14 @@ def chart_data(asset, data, ai, tech, mood, scenarios, events, history, price):
     chart("正向、中性、負向情緒占比", "bar",
           [{"title": k, "value": v} for k, v in window["counts"].items()] if window["count"] else [],
           "近 30 日去重樣本數 " + str(window["count"]) + "，" + window["reliability"])
-    mood_by_day = {r["date"]: r["index"] for r in mood["daily"] if r["index"] is not None}
+    mood_by_day = {r["date"]: r["index"] for r in mood["timeline"] if r["index"] is not None}
     price_by_day = {r["date"]: r["close"] for r in series}
     matching = sorted(set(mood_by_day) & set(price_by_day))
     base = price_by_day[matching[0]] if matching else None
     chart("市場情緒與股價對照", "line", [
           line("情緒指數", [(d, mood_by_day[d]) for d in matching]),
           line("股價變化 %", [(d, (price_by_day[d]/base-1)*100) for d in matching])],
-          "每日有效樣本不足 5 筆不顯示，情緒為 -100～100，股價為相對首日變化百分比")
+          "滾動 7 日有效樣本不足 5 筆不顯示，僅連接有資料的日期。情緒為 -100～100，股價為相對首日變化百分比")
     chart("新聞事件與股價時間軸", "timeline",
           [{"title": e["title"], "date": e.get("event_date") or e.get("published"),
             "detail": "參考股價 " + fmt(price_by_day.get(e.get("event_date") or e.get("published"))),
@@ -551,5 +610,5 @@ def chart_data(asset, data, ai, tech, mood, scenarios, events, history, price):
            if r["score"] is not None and 1 <= r["score"] <= 5], "研究推論，1～5 分")
     chart("未來重大事件時間軸", "timeline",
           [{"title": r["name"], "date": r["date"], "urls": r["urls"]}
-           for r in ai.get("calendar", []) if r.get("date", "") >= stamp], "已公告日期")
+           for r in ai.get("calendar", []) if r.get("date", "") >= stamp], "AI 引用日期，待核實")
     return charts

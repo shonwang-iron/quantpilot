@@ -90,6 +90,32 @@ def constituent_models(data):
     return result
 
 
+def describe(group, band):
+    """Separate model inputs, qualitative scenarios and bounds that call for reassessment."""
+    case = band["case"]
+    empirical = group.get("basis") == "adjusted"
+    basket = group["method"] == "持股加權情境"
+    if group.get("validation") is not None:
+        band.setdefault("assumptions", f"歷史同期間還原報酬分位帶，{group.get('samples', 0)} 個重疊樣本")
+    if empirical:
+        trigger = {"Bear": "報酬落入歷史分布下段", "Base": "報酬接近歷史分布中段",
+                   "Bull": "報酬落入歷史分布上段"}[case]
+        invalid = "波動或報酬結構改變，歷史分布失去代表性"
+    elif basket:
+        trigger = "主要成分股進入相應情境"
+        invalid = "持股或權重大幅改變，原加權假設失效"
+    else:
+        trigger = DRIVERS[case][0]
+        invalid = {"Bear": "需求、獲利或估值回升超出假設", "Base": "成長或估值偏離基準假設",
+                   "Bull": "成長未達假設或估值回落"}[case]
+    band["triggers"] = band.get("triggers") or trigger
+    band["risks"] = band.get("risks") or (invalid if empirical or basket else DRIVERS[case][1])
+    band["invalidation"] = band.get("invalidation") or invalid
+    if not band.get("growth_range"):
+        band["driver_note"] = ("未單獨設定成長率或估值倍數" if empirical or basket else
+                               "依 AI 引用假設，未提供的成長率或估值倍數不另推算")
+
+
 def project(model, price, prices, hist, ai, data):
     candidates = []
     if not prices or not positive(price):
@@ -114,8 +140,7 @@ def project(model, price, prices, hist, ai, data):
             b.setdefault("low_price", price*(1+b["low_return"]/100))
             b.setdefault("high_price", price*(1+b["high_return"]/100))
             b.setdefault("weight", None)
-            b["triggers"] = b.get("triggers") or DRIVERS[b["case"]][0]
-            b["risks"] = b.get("risks") or DRIVERS[b["case"]][1]
+            describe(group, b)
         group.setdefault("center", (bands[1]["low_return"]+bands[1]["high_return"])/2)
         # Prefer empirical ranges for short horizons and stock-specific estimates for longer ones.
         if m not in selected or (m <= 3 and "validation" in group):

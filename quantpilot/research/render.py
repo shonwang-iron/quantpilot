@@ -68,7 +68,7 @@ def dashboard(report):
     encoded = json.dumps(report["charts"], ensure_ascii=False, allow_nan=False)
     encoded = encoded.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     script = Path(__file__).with_name("dashboard.js").read_text(encoding="utf-8")
-    nav = " ".join('<a href="#s%d">%d</a>' % (i, i) for i in range(1, 19))
+    nav = " ".join('<a href="#s%d">%d</a>' % (i, i) for i in range(1, len(sections)+1))
     page = """<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>""" + title + """</title><style>

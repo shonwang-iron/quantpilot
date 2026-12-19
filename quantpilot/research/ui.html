@@ -257,6 +257,9 @@
         file = "profiles.js";
         await load(file, "__SRI_PROFILES__");
         if (typeof assetCharts !== "function") throw new Error();
+        file = "reviewboard.js";
+        await load(file, "__SRI_REVIEWBOARD__");
+        if (typeof scorePanel !== "function") throw new Error();
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();

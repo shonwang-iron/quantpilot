@@ -95,8 +95,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 7)
-        for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js", "/ui.js", "/ui.css"):
+        self.assertEqual(page.count("sha256-"), 8)
+        for path in ("/desk.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js", "/reviewboard.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 

@@ -60,13 +60,13 @@ class IndustryTests(unittest.TestCase):
                     industry.edit(folder, dict(saved, content=json.dumps(dict(doc, **change))))
             self.assertEqual(industry.load(folder / "industry.json", "TW-2330", "2025-11-01"), doc)
             built = report.build(ASSET, {"industry": doc}, None, [])
-            self.assertEqual(len(built["sections"]), 18)
+            self.assertEqual(len(built["sections"]), 16)
             self.assertEqual(len(built["charts"]), 13)
             self.assertEqual(built["charts"][5]["kind"], "line")
             self.assertIn("競爭者／同業", built["snapshot"]["industry_state"])
             self.assertIn(URL, str(built["sections"][7]))
-            self.assertIn("同業", str(built["sections"][8]))
-            self.assertIn("情境", str(built["sections"][6]))
+            self.assertIn("同業", str(built["sections"][7]))
+            self.assertIn("情境", str(built["sections"][7]))
 
     def test_institution_days(self):
         a = dict(date="2025-01-01", net_shares={"投信": 5})
