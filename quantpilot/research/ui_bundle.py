@@ -13,11 +13,12 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 PORT = 8765
 FILES = {"ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
+         "reviewboard.js": "text/javascript",
          "desk.js": "text/javascript", "explore.js": "text/javascript", "ui.css": "text/css"}
 
 
@@ -59,7 +60,7 @@ class Bundle:
         page = page.replace("__CSRF_TOKEN__", token)
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
-        for name in ("desk", "explore", "overview", "lab", "charts", "profiles", "ui"):
+        for name in ("desk", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         self.files["ui.html"] = page.encode()

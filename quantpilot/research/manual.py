@@ -116,7 +116,7 @@ def prepare(report, data):
         label, numbers, limit = groups[key]
         lines.extend(["", "【" + label + "】"])
         for number in numbers:
-            section = schema.section(report, number)
+            section = schema.topic(report, number)
             blocks = section["blocks"]
             if key == "basics" and facts and asset["type"] != "ETF":
                 lines.append(brief.financial_text(facts))

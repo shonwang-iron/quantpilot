@@ -142,7 +142,7 @@ def coverage(report, facts, events, windows):
         check("mood", period + " 日情緒", n >= 20 and "低可信度" not in trust, f"{n} 筆，{trust}", n > 0)
     check("macro", "總體經濟", bool(data.get("macro")))
     for i, name in enumerate(("產業趨勢", "供應鏈", "競爭對手"), 6):
-        check("industry", name, any(b.get("kind") != "資料限制" for b in schema.section(report, i+1)["blocks"]))
+        check("industry", name, any(b.get("kind") != "資料限制" for b in schema.topic(report, i+1)["blocks"]))
     check("scenarios", "情境試算", bool(report.get("scenarios")))
     score = report.get("rating", {}).get("coverage", 0)
     check("rating", "評分涵蓋率", score == 100, f"{score}%", score > 0)

@@ -5,15 +5,15 @@ import re
 from datetime import date
 from functools import lru_cache
 
-from .analysis import financials, latest_facts, technical
+from .analysis import LABELS, financials, latest_facts, technical
 from . import etf, valuation, forecast, industry, schema, market
 from .instruments import resolve_index, benchmark
-from . import profiles, technicals
+from . import digest, profiles, technicals
 from .cli import save_json
 from .report import METRICS
 from .sampling import basis, ranked_events, history_rows
 from .quality import assess
-from .intelligence import prepare_events, sentiment, signals
+from .intelligence import prepare_events, sentiment, signals, timeline
 
 
 def symbol(value):
@@ -131,6 +131,9 @@ def _summary(path, modified):
         items = prepare_events(data["events"], asset=asset)
         mood = sentiment(items, today)
         mood["signals"] = signals(items, [] if check["blocks"] else prices, today)
+    rating = dict(report.get("rating", {}))
+    if rating.get("items") and not rating.get("labels"):
+        rating["labels"] = {k: LABELS.get(k, k) for k in rating["items"]}
     window = mood.get("windows", {}).get("30", {})
     count = window.get("count", 0)
     sources = data.get("sources", [])
@@ -192,14 +195,20 @@ def _summary(path, modified):
         "growth": growth,
         "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
         "holdingsSource": (fund.get("holdings_evidence") or {}).get("source"),
-        "model": model, "preview": "model" not in report, "rating": report.get("rating", {}),
+        "model": model, "preview": "model" not in report, "rating": rating,
         "reportVersion": report.get("version", 1), "scoreVersion": snap.get("score_version", "legacy"),
         "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
         "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark),
         "selected": selected, "models": [] if check["blocks"] else report.get("alternatives", selected),
         "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
         "date": report["date"], "quoteDate": check["date"], "price": check["price"] if data else snap.get("price"),
-        "quality": check, "moodDetail": {k: mood.get(k) for k in ("windows", "heat", "signals")},
+        "quality": check, "scoreReview": report.get("score_review", {}),
+        "moodDetail": dict({k: mood.get(k) for k in ("windows", "heat", "signals", "method")},
+                           timeline=mood.get("timeline") or timeline(items, today),
+                           events=[dict(title=e["title"], date=e["published"][:10], url=e.get("url"),
+                                        source=e.get("source"), level=e.get("level", "L1"), status=digest.status(e),
+                                        direction=e.get("sentiment") or "未評估", method=e.get("method"),
+                                        actual=e.get("event_date"), priced=e.get("priced_in")) for e in events]),
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),
         "count": count, "mood": window.get("index") if count >= 5 else None,
         "events": [{"title": e["title"], "level": e.get("level", "L1"), "date": e["published"][:10],

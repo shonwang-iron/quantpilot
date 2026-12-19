@@ -60,7 +60,7 @@ class StockTests(unittest.TestCase):
         self.assertEqual(m["multiples"]["pe"]["n"], 12)
         self.assertEqual(m["multiples"]["pe"]["percentile"], 100)
         self.assertEqual(result["rating"]["items"]["valuation"]["score"], 0)
-        self.assertTrue(result["rating"]["items"]["financial"]["score"])
+        self.assertTrue(result["model"]["scores"]["financial"]["score"])
         self.assertAlmostEqual(valuation.discounted(10,0,10,0), 100)
         with self.assertRaises(ValueError):
             valuation.discounted(10,5,2,2)
@@ -68,7 +68,7 @@ class StockTests(unittest.TestCase):
     def test_missing_data_and_financial_sector(self):
         result = report.build(dict(ASSET, sector="金融保險業"), sample(), None, [])
         self.assertIsNone(result["model"]["dcf"])
-        self.assertIsNone(result["rating"]["items"]["financial"]["score"])
+        self.assertNotIn("financial", result["model"]["scores"])
         self.assertFalse(any("EPS ×" in g["method"] for g in result["alternatives"]))
         self.assertIsNone(valuation.growth({"2020-01-01": -1, "2023-01-01": 5}, 3))
 
@@ -208,5 +208,5 @@ class ForecastTests(unittest.TestCase):
             self.assertNotIn("_forecast_log",payload)
             self.assertEqual(len(state["forecast_log"]),len(payload["alternatives"]))
             self.assertTrue(workspace.summary(latest.parent)["performance"]["pending"])
-            self.assertEqual(len(payload["sections"]),18)
+            self.assertEqual(len(payload["sections"]),16)
             self.assertEqual(len(payload["charts"]),13)

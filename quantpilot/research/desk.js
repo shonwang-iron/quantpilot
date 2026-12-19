@@ -195,7 +195,7 @@ function moodPanel(data) {
     const w=mood.windows?.[days], h=mood.heat?.[days];
     view.replaceChildren();
     if(!w?.channels||!h){view.append(element("p","快照缺少來源分類，請更新研究。","muted"));return;}
-    const score=w.index==null?"未評估":num(w.index)+" · "+w.label;
+    const score=w.count<5||w.index==null?"未評估":num(w.index)+" · "+w.label;
     view.append(element("h3",score+"　"+w.reliability),
       element("p",h.reports+" 則報導 → "+h.count+" 件事件 → "+w.count+" 筆有效樣本","muted"));
     if(h.first) view.append(element("small",h.first+" 至 "+h.last+" · 有事件的天數 "+h.days+" 天","muted"));
@@ -208,11 +208,12 @@ function moodPanel(data) {
         part.style.width=(100*w.counts[k]/w.count)+"%";
         bar.append(part);
       }
-      view.append(bar,element("small",Object.entries(w.counts).map(([k,v])=>k+" "+v+" 筆").join("　")));
+      view.append(bar,element("small",["正向","中性","負向"].map(k=>k+" "+w.counts[k]+" 筆（"+num(100*w.counts[k]/w.count)+"%）").join("　")));
     }
-    for(const [name,c] of Object.entries(w.channels)) kv(view,name+" · "+c.count+" 筆",c.index==null?"未評估":num(c.index));
+    for(const [name,c] of Object.entries(w.channels)) kv(view,name+" · "+c.count+" 筆",c.count<5||c.index==null?"未評估":num(c.index));
     if(days==="7") for(const note of mood.signals||[]) view.append(element("p",note,"muted"));
     view.append(element("small","指數 −100 至 +100，每件事件等權，未滿 5 筆不評估。情緒無法直接預測股價。","muted"));
+    moodTrend(view,mood,Number(days));
   }
   for(const days of ["7","30","90"]){
     const b=button(days+" 日",()=>display(days),"quiet"); b.value=days; tabs.append(b);
@@ -381,10 +382,22 @@ function projectionPanel(data){
     for(const b of tabs.children)b.setAttribute("aria-pressed",String(+b.dataset.months===months));
     const active=data.selected.find(g=>g.months===months);
     view.replaceChildren();
-    if(!active){view.append(element("p","此期間沒有可用模型，請核對資料健康中心。","muted"));return;}
+    if(!active){
+      const why=data.quality?.blocks?.join("、")||"缺少足夠歷史樣本或可用估值依據";
+      view.append(element("p",months+" 個月情境未評估。"+why+"。請核對資料健康中心。","muted"));return;
+    }
     view.append(element("h3",active.method),element("p",active.basis==="adjusted"?"還原報酬等值，非除息後市價。":"價格情境 · "+data.currency,"muted"));
-    view.append(modelTable(["情境","價格區間","報酬區間","假設"],active.bands.map(b=>
-      [cases[b.case],num(b.low_price)+"～"+num(b.high_price),band([b.low_return,b.high_return]),b.assumptions||"歷史分位帶"])));
+    scenarioRanges(view,data,active);
+    const table=modelTable(["情境","價格區間","報酬區間","成長與估值假設","觸發條件","風險","失效條件"],active.bands.map(b=>
+      [cases[b.case],num(b.low_price)+"～"+num(b.high_price),band([b.low_return,b.high_return]),
+        [b.assumptions,b.driver_note].filter(Boolean).join("。")||"舊快照未提供",b.triggers||"未提供",b.risks||"未提供",b.invalidation||"未提供"]));
+    table.classList.add("scenario-table");view.append(table);
+    for(const b of active.bands){
+      if(!b.rationale)continue;
+      const note=element("p",cases[b.case]+" · "+(b.weight==null?"權重未知":"假設權重 "+num(b.weight)+"%")+" · "+b.rationale,"muted");
+      (b.urls||[]).forEach((url,i)=>note.append(referenceLink(url," 來源 "+(i+1)+" ↗")));
+      view.append(note);
+    }
     for(const g of data.models.filter(x=>x.months===months&&x.method!==active.method))
       kv(view,g.method+" · "+(g.basis==="adjusted"?"還原":"價格"),band([g.bands[0].low_return,g.bands[2].high_return]));
     view.append(element("small","候選模型顯示悲觀下限到樂觀上限。情境區間不代表統計信賴區間。","muted"));
@@ -485,9 +498,17 @@ async function drawCompare(){
     }
     row("指標",formatStamp(pair[0].stamp),formatStamp(pair[1].stamp),"變化");
     row("行情日期",a.quoteDate,b.quoteDate);
+    row("評分版本",a.scoreVersion,b.scoreVersion);
     for(const [k,name,u] of [["price","收盤價 · "+a.currency,""],["score","研究評分",""],["coverage","評分涵蓋率（%）"," 個百分點"],["mood","30 日情緒",""],["count","情緒有效樣本",""]])
-      row(name,num(a[k]),num(b[k]),["score","coverage"].includes(k)&&a.scoreVersion!==b.scoreVersion?
-        "評分版本不同":change(a[k],b[k],u));
+      row(name,num(a[k]),num(b[k]),["score","coverage"].includes(k)&&(a.scoreVersion!==b.scoreVersion||a.scoreVersion==="legacy")?
+        "版本不同或未知":change(a[k],b[k],u));
+    if(a.scoreVersion===b.scoreVersion&&a.scoreVersion!=="legacy"){
+      for(const [key,current] of Object.entries(b.rating.items||{})){
+        const prior=a.rating.items?.[key];
+        const detail=v=>v?num(v.score)+" · "+v.rationale:"—";
+        row(b.rating.labels[key],detail(prior),detail(current),change(prior?.score,current.score));
+      }
+    }
     for(const key of Object.keys(a.tech))row(key,a.tech[key],b.tech[key]);
     for(const key of new Set([...Object.keys(a.metrics),...Object.keys(b.metrics)])){
       const x=a.metrics[key],y=b.metrics[key];

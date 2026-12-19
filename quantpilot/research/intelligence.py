@@ -122,6 +122,7 @@ def prepare_events(raw, ai_events=(), asset=None):
     for origin, items in (("AI", ai_events), ("公開資料", raw)):
         for original in items:
             row = dict(original)
+            row["origin"] = origin
             title = clean_text(row.get("title"))
             row["title"] = title
             if not title or SPAM.search(title):
@@ -168,7 +169,7 @@ def prepare_events(raw, ai_events=(), asset=None):
         for r in group:
             evidence.setdefault(r.get("url") or (r["_key"], r.get("source")),
                                 {k: r.get(k) for k in ("url", "title", "source", "published", "tier",
-                                                       "event_date", "official")})
+                                                       "event_date", "official", "origin")})
         lead["reports"] = list(evidence.values())
         lead["level"] = max(r["level"] for r in group)
         lead["impact"] = max(r["impact"] for r in group)
@@ -204,6 +205,23 @@ def signals(events, prices, today):
         if delta * change < 0:
             comparison += "，方向背離"
     return [trend, comparison]
+
+
+def timeline(events, today):
+    """Per-day observed coverage and trailing 7-day sentiment. Missing scores stay null."""
+    groups = defaultdict(list)
+    for event in events:
+        stamp = day((event.get("published") or "")[:10])
+        if stamp and stamp <= today.isoformat():
+            groups[stamp].append(event)
+    result = []
+    for i in range(89, -1, -1):
+        end = today-timedelta(days=i)
+        stamp = end.isoformat()
+        days = [(end-timedelta(days=j)).isoformat() for j in range(7)]
+        valid = [r for d in days for r in groups[d] if r.get("score") is not None]
+        result.append(dict(date=stamp, observed=len(groups[stamp]), count=len(valid), index=index(valid)))
+    return result
 
 
 def sentiment(events, today=None):
@@ -250,7 +268,7 @@ def sentiment(events, today=None):
             unconfirmed=sum(r.get("kind") in ("投資社群討論", "尚未證實的市場傳聞") for r in group))
         if days == 30:
             topics = Counter(e.get("kind", "一般新聞") for e in group)
-    return dict(windows=windows, heat=heat, topics=dict(topics.most_common()),
+    return dict(windows=windows, heat=heat, topics=dict(topics.most_common()), timeline=timeline(events, today),
                 daily=[dict(date=d, index=index(rows), count=len(rows)) for d, rows in sorted(daily.items())],
                 method="近 7／30／90 日依發布日取樣；同網址或兩日內高度近似且數字相符的報導合併，"
                        "每事件等權。正向 +1、中性 0、負向 −1，平均乘 100。傳聞、關聯或語意不明不計分。"

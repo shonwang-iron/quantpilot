@@ -272,7 +272,8 @@ def valuation_stress(price, pe, *, eps=None, multiples=None, growth=0):
             lo = base*(1+(central+a)/100)**(months/12)*low
             hi = base*(1+(central+b)/100)**(months/12)*high
             cases.append(dict(case=name, low_price=lo, high_price=hi, low_return=(lo/price-1)*100,
-                              high_return=(hi/price-1)*100, weight=None,
+                              high_return=(hi/price-1)*100, weight=None, growth_range=[central+a, central+b],
+                              pe_range=[low, high],
                               assumptions=f"EPS {base:.2f}，年增 {central+a:.1f}～{central+b:.1f}%，期末 PE {low:.2f}～{high:.2f} 倍"))
         result.append(dict(months=months, method="EPS × 歷史 PE 敏感度" if multiples else "假設性 EPS × PE 壓力測試",
                            bands=cases, basis="close"))

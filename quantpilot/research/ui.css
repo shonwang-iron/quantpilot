@@ -102,6 +102,19 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 .research-board .gain{color:var(--up)!important}.research-board .loss{color:var(--down)!important}
 .research-board .card,.research-board .kpi,.quote-strip>*{min-width:0;overflow-wrap:anywhere}
 .research-board .card{border-radius:12px}
+.review-events{margin-top:12px;max-height:370px;overflow:auto}
+.review-events summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.review-events small,.review-events a{display:block}
+.rating-layout{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin:15px 0}
+.rating-layout .figure svg{min-width:0}
+.rating-layout .figure text{font-size:22px}
+.rating-row{display:grid;grid-template-columns:10em 1fr 4em;align-items:center;gap:8px;padding:6px 0;font-size:.92rem}
+.rating-row strong{text-align:right}
+.rating-row span:nth-child(2),.rating-row i{display:block;border-radius:5px;height:9px;background:var(--line)}
+.rating-row i{background:var(--accent)}
+.rating-evidence.model-table,.scenario-table.model-table{max-height:none}
+.rating-evidence.model-table td:last-child,.scenario-table.model-table td:nth-child(n+4){white-space:pre-line;min-width:145px;vertical-align:top}
+@media(max-width:850px){.rating-layout{grid-template-columns:minmax(0,1fr)}.rating-layout .figure text{font-size:25px}}
 .research-board .overview-head{border-top:3px solid var(--accent);padding:19px 24px}
 .overview-head>.row:first-child{font-size:.92rem}
 .quote-strip{display:grid;grid-template-columns:1fr 4fr;align-items:center;margin:12px 0 14px;padding-bottom:18px;border-bottom:1px solid var(--line)}

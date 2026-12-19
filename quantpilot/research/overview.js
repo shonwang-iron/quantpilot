@@ -38,7 +38,7 @@ function chartContext(node,key,d){
   };
   const [en,purpose,...lines]=refs[key];
   node.prepend(sectionTitle(key,en),element("small",purpose+" · 研究日 "+d.date));
-  chartNote(node,lines,"本機研究快照 · "+(o.source||"各項原始來源見報告第 18 節"));
+  chartNote(node,lines,"本機研究快照 · "+(o.source||"各項原始來源見報告末節"));
 }
 function marketOverview(item,d){
   const o=d.overview,index=d.type==="指數",fund=d.type==="ETF",v=o.valuation;
@@ -201,7 +201,7 @@ function insights(item,d){
     line.append(element("small",[e.level,e.date,e.source].filter(Boolean).join(" · ")),referenceLink(e.url,e.title));
     p.append(line);
   }
-  const more=link(item,"查看全部事件 ↗");more.href+="#s4";more.className="quiet";p.append(more);
+  const more=link(item,"查看全部事件 ↗");more.href+=d.reportVersion>=3?"#s9":"#s4";more.className="quiet";p.append(more);
   return p;
 }
 function fold(label,render){
@@ -221,12 +221,11 @@ function researchBoard(item,d){
   grid.append(relative,insights(item,d));
   if(d.type!=="指數")grid.append(modelPanel(item,d),riskPanel(d));
   else grid.append(riskPanel(d),...assetCharts(d));
-  grid.append(projectionPanel(d),moodPanel(d));
   board.append(marketOverview(item,d),sourceHealth(item,d),history);
   if(d.type!=="指數"){
     const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));board.append(profile);
   }
-  board.append(grid,
+  board.append(grid,moodPanel(d),projectionPanel(d),scorePanel(d),
     fold("進階圖表與產業研究",()=>explorer(item,d)),fold("量化分析 · 預測追蹤與回測",()=>validationPanel(d)));
   const watch=element("div",undefined,"row switches");
   for(const code of watches){
