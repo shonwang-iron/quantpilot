@@ -9,6 +9,7 @@ async function quantView(root,q,d,item,kind){
   if(q.preview)qNote(root,"舊快照以當時保存的行情重新試算，未回填正式預測。");
   if(q.blocks.length)qNote(root,q.blocks.join("、"));
   if(kind==="validation")return forwardView(root,q,d);
+  riskIndicators(root,q.indicators,item.key);
   if(kind==="simulation")simulationView(root,q,d);
   else if(!q.blocks.length)await portfolioView(root,item,d);
   else qNote(root,"行情未通過檢查，暫停組合試算。");
@@ -209,14 +210,95 @@ async function portfolioView(root,item,d){
   else qNote(root,"目前只有單一標的。可先建立其他標的的研究，再更新本次研究後比較。");
   root.append(fields,equal,apply,view);edit();await calculate();
 }
+function riskIndicators(root,rows,key){
+  if(!rows?.length)return;
+  qTitle(root,"八大風險指標 · "+key);
+  qNote(root,"主標的快照 · 各指標單位不同，分開解讀。資料不足不計為零，利率與匯率未換算個別損益。");
+  const grid=element("div",undefined,"risk-grid");
+  for(const r of rows){
+    const card=element("article"),line=element("div",undefined,"risk-head");
+    line.append(element("strong",r.kind),element("small",r.date||"—"));
+    const value=element("strong",Number.isFinite(r.value)?num(r.value)+r.unit:r.status,"risk-value");
+    if(r.status!=="可觀察")value.classList.add("muted");
+    card.append(line,element("div",r.label),value,element("small",r.note));
+    if(r.ref?.url)card.append(referenceLink(r.ref.url,r.ref.source||"原始資料"));
+    else if(r.ref?.source)card.append(element("small",r.ref.source));
+    grid.append(card);
+  }
+  root.append(grid);
+}
+function exposureView(root,x){
+  qTitle(root,"穿透曝險與重疊持股");
+  qNote(root,"主標的行情日 "+x.date+" · 按試算權重與同日官方持股計算，與下方歷史報酬樣本分開。僅穿透一層，未揭露部位不放大。");
+  const summary=element("div",undefined,"risk-grid");
+  for(const [label,value] of [["可辨識曝險",x.covered],["未辨識部位",x.unknown],["多個來源持有的已知曝險",x.overlapping]]){
+    const cell=element("article");
+    cell.append(element("span",label),element("strong",num(value)+"%","risk-value"));
+    summary.append(cell);
+  }
+  root.append(summary);
+  for(const s of x.sources){
+    const line=element("div");
+    datedSource(line,s.ref,s.key+" · "+(s.reason||"持股可辨識 "+num(s.coverage)+"%"));
+    root.append(line);
+  }
+  if(!x.rows.length){qNote(root,"無可驗證的穿透部位，請更新持股或確認標的類型。");return;}
+  const overlaps=x.rows.filter(r=>Object.keys(r.parts).length>1);
+  function table(rows){
+    return modelTable(["代號","合計曝險","直接持有","透過 ETF 持有（占組合）"],
+      rows.map(r=>[r.key,num(r.weight)+"%",r.parts[r.key]?num(r.parts[r.key])+"%":"—",
+        Object.entries(r.parts).filter(([k])=>k!==r.key).map(([k,w])=>k+" "+num(w)+"%").join("、")||"—"]));
+  }
+  if(overlaps.length)root.append(table(overlaps));
+  else qNote(root,"已辨識部位未發現重疊，仍須核對未揭露部分。");
+  if(overlaps.length!==x.rows.length){
+    const all=element("details");
+    all.append(element("summary","全部可辨識部位 · "+x.rows.length+" 檔"),table(x.rows));
+    root.append(all);
+  }
+  qTitle(root,"單一成分衝擊試算");
+  const controls=element("div",undefined,"risk-controls"),sel=element("select"),shock=element("input");
+  const output=element("output"),detail=element("div");
+  output.setAttribute("aria-live","polite");
+  for(const r of x.rows)sel.add(new Option(r.key+" · "+num(r.weight)+"%",r.key));
+  shock.type="number";shock.step="any";shock.min="-100";shock.value="-10";
+  for(const [label,field] of [["受衝擊標的",sel],["假設漲跌幅 %",shock]]){
+    const box=element("label",label);box.append(field);controls.append(box);
+  }
+  function calculate(){
+    const r=x.rows[sel.selectedIndex],v=shock.valueAsNumber;
+    detail.replaceChildren();
+    if(!Number.isFinite(v)||v< -100){
+      output.textContent="請輸入不低於 −100% 的有限漲跌幅。";return;
+    }
+    const impact=w=>num(w/100*v)+" 個百分點";
+    output.textContent=r.key+" 對組合已知部位的影響 "+impact(r.weight);
+    detail.append(modelTable(["持有途徑","占組合","衝擊貢獻"],
+      Object.entries(r.parts).map(([key,w])=>[key,num(w)+"%",impact(w)])));
+  }
+  sel.onchange=shock.oninput=calculate;
+  controls.append(button("重設衝擊",()=>{sel.selectedIndex=0;shock.value="-10";calculate();},"quiet"));
+  root.append(controls,output,detail);
+  qNote(root,"各途徑占組合比重 × 假設漲跌幅。其他已知成分維持不變，未辨識部位不估算。預設 −10% 供試算，可自行調整，不寫入研究。");
+  calculate();
+}
+function contributionView(root,p){
+  qTitle(root,"各部位的年化波動貢獻");
+  if(!p.contributions){qNote(root,"組合波動接近零，無法拆解貢獻。");return;}
+  root.append(modelTable(["標的","配置比重","年化波動貢獻","占組合波動"],
+    p.contributions.map((r,i)=>[p.members[i].key,num(p.members[i].weight)+"%",num(r.points)+" 個百分點",num(r.share)+"%"])));
+  qNote(root,"部位權重 × 與組合日報酬的共變異數 ÷ 組合日波動 × √252。負值表示在此樣本抵銷部分波動。各列合計為組合年化波動 "+num(p.risk.at(-1).volatility)+"%。");
+}
 function portfolioResults(root,p){
   const keys=p.members.map(m=>m.key);
   root.append(modelTable(["標的","比重","可用日報酬","行情截至","快照"],
     p.members.map(m=>[m.key,num(m.weight)+"%",m.observations,m.end,formatStamp(m.stamp)])));
   p.members.forEach(m=>datedSource(root,m.ref,m.key));
+  if(p.exposure)exposureView(root,p.exposure);
   if(p.reason){qNote(root,p.reason+"，目前 "+p.n+" 筆。");return;}
   qNote(root,p.start+" ～ "+p.end+" · "+(p.basis==="close"?"指數點位":"還原報酬")+" · 共同樣本 "+p.n+" 筆 · 中斷 "+p.breaks+
     " 處 · 權重平方和 "+num(p.concentration)+"（越接近 1 越集中）");
+  contributionView(root,p);
   const rows=p.risk;
   qTitle(root,"歷史風險與報酬 · 年化 %");
   qNote(root,"橫軸為日波動乘 √252，縱軸為日算術平均報酬乘 252。重疊的點可在表格查看。");

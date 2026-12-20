@@ -1,5 +1,11 @@
 """Read-only risk diagnostics from aligned, same-market snapshots. No holdings are traded."""
+from collections import defaultdict
 from math import isfinite, sqrt
+import re
+from urllib.parse import urlsplit
+
+from . import issuers
+from .quality import day, positive
 from statistics import correlation, mean, pstdev
 
 from . import sessions
@@ -12,7 +18,7 @@ DISCLOSURES = {
     "流動性": "未計成交深度、買賣價差、稅費與每日再平衡成本。",
     "估值": "重抽未模擬估值倍數重定價，請對照情境試算。",
     "財務": "未模擬違約、再融資或盈餘下修，需核對財報與現金流。",
-    "集中": "權重集中度按標的計算，未穿透基金重複持股與產業曝險。",
+    "集中": "穿透僅涵蓋同日可辨識的第一層持股。未揭露、衍生品與跨市場曝險可能低估集中程度。",
     "利率": "未拆解殖利率曲線與存續期間，升息可能同時影響多個部位。",
     "匯率": "以報價幣別計算，未換算投資人本幣或計入避險。",
     "政策": "關稅、監管、資本管制等新衝擊可能超出歷史樣本。",
@@ -59,6 +65,84 @@ def stress(dates, returns):
     return worst
 
 
+def disclosed(asset, fund, cutoff):
+    """First-level weights in percent. Never rescale partial portfolios."""
+    ref = fund.get("holdings_evidence") or {}
+    stamp = day(ref.get("event_date") or ref.get("published"))
+    identity = issuers.identify(asset)
+    try:
+        url = urlsplit(ref.get("url") or "")
+        host = (url.hostname or "").lower()
+    except ValueError:
+        host = ""
+    if not identity or not host or url.scheme != "https" or not (
+            host == identity["domain"] or host.endswith("."+identity["domain"])):
+        return {}, "請核對基金發行商及持股來源"
+    if not stamp or stamp != cutoff or not day(ref.get("published")) or ref["published"] > cutoff:
+        return {}, "需取得與組合基準日相同且當時已發布的持股"
+    if not ref.get("official") or ref.get("supplemental"):
+        return {}, "補充持股尚待官方核實"
+    tw = asset["market"] == "TW"
+    holdings = {}
+    for row in fund.get("holdings") or []:
+        if not isinstance(row, dict):
+            continue
+        code, weight = row.get("symbol"), row.get("weight")
+        if not isinstance(code, str) or not positive(weight):
+            continue
+        code = code.strip().upper()
+        if (not re.fullmatch(r"[0-9]{4,6}[A-Z]?" if tw else r"[A-Z][A-Z0-9.-]{0,14}", code)
+                or code in {"USD", "TWD", "CASH", asset["symbol"]}
+                or row.get("market", asset["market"]) != asset["market"]):
+            continue
+        if code in holdings:
+            return {}, "持股代號重複，需先核對來源"
+        holdings[code] = weight
+    if sum(holdings.values()) > 100.000001:
+        return {}, "持股合計超過 100%，需核對權重"
+    return holdings, "" if holdings else "缺少可辨識持股"
+
+
+def lookthrough(members, weights):
+    cutoff = members[0]["end"]  # Holdings are dated independently of the common return sample.
+    parts, sources = defaultdict(dict), []
+    for member, weight in zip(members, weights):
+        asset, key = member["asset"], member["key"]
+        if asset["type"] != "ETF":
+            if asset["type"] == "股票":
+                parts[key][key] = weight
+            else:
+                sources.append(dict(key=key, ref={}, coverage=0, reason="標的類型待確認", date=None))
+            continue
+        fund = member.get("fund") or {}
+        positions, reason = disclosed(asset, fund, cutoff)
+        ref = fund.get("holdings_evidence") or {}
+        sources.append(dict(key=key, ref=ref, coverage=sum(positions.values()), reason=reason,
+                            date=ref.get("event_date") or ref.get("published")))
+        for symbol, share in positions.items():
+            parts[asset["market"]+"-"+symbol][key] = weight*share/100
+    rows = [dict(key=k, weight=sum(p.values()), parts=p) for k, p in parts.items()]
+    rows.sort(key=lambda r: (-r["weight"], r["key"]))
+    covered = sum(r["weight"] for r in rows)
+    return dict(date=cutoff, rows=rows, sources=sources, covered=covered, unknown=max(0, 100-covered),
+                overlapping=sum(r["weight"] for r in rows if len(r["parts"]) > 1))
+
+
+def contributions(vectors, combined, weights):
+    """Euler allocation of annualized population volatility, in percentage points."""
+    sigma = pstdev(combined)
+    if sigma < 1e-10:
+        return None
+    center = mean(combined)
+    result = []
+    for vector, weight in zip(vectors, weights):
+        avg = mean(vector)
+        cov = mean((x-avg)*(r-center) for x, r in zip(vector, combined))
+        component = weight/100*cov/sigma
+        result.append(dict(points=component*sqrt(252), share=100*component/sigma))
+    return result
+
+
 def analyze(members, weights=None):
     weights = check_weights(weights, len(members))
     if len(set(m["key"] for m in members)) != len(members):
@@ -76,6 +160,8 @@ def analyze(members, weights=None):
                 for m, w, s in zip(members, weights, series)]
     result = dict(members=metadata, basis=basis, n=len(common), start=common[0][0] if common else None,
                   end=common[-1][1] if common else None, required=MIN_OBS)
+    if not all(indices):
+        result["exposure"] = lookthrough(members, weights)
     if len(common) < MIN_OBS:
         return dict(result, reason="共同起迄日報酬未滿 60 筆，無法估計風險")
     vectors = [[s[pair] for pair in common] for s in series]
@@ -86,6 +172,7 @@ def analyze(members, weights=None):
     for name, vector in zip([m["key"] for m in members]+["試算組合"], vectors+[combined]):
         risk.append(dict(name=name, annual=mean(vector)*252, volatility=pstdev(vector)*sqrt(252),
                          distribution=distribution(sorted(vector)), stress=stress(common, vector)))
-    result.update(risk=risk, breaks=sum(a[1] != b[0] for a, b in zip(common, common[1:])),
+    result.update(risk=risk, contributions=contributions(vectors, combined, weights),
+                  breaks=sum(a[1] != b[0] for a, b in zip(common, common[1:])),
                   concentration=sum((w/100)**2 for w in weights))
     return result

@@ -82,9 +82,10 @@ def fetch(asset, data, client, key):
         field, provider = ("events", event_provider) if key in ("news", "reddit", "filings") else ("facts", fact_provider)
         data[field] = [r for r in data.get(field, []) if provider(r) != key] + rows
     elif key == "macro":
-        data[key] = p.macro_data(client)
-        if not data[key]:
+        updates = p.macro_data(client)
+        if not updates:
             raise ValueError("未取得總體資料")
+        data[key] = {**data.get(key, {}), **updates}
     elif key in ("multiples", "monthly"):
         fetch = p.tw_monthly if key == "monthly" else p.tw_multiples
         data[key], source = fetch(asset, client)
