@@ -1,7 +1,7 @@
 """Build compact, source-indexed excerpts from new or existing snapshots."""
 
 import re
-from . import schema
+from . import availability, etf, holdings as disclosure, schema
 from datetime import date
 
 from .report import METRICS, fmt
@@ -109,21 +109,23 @@ def coverage(report, facts, events, windows):
     if report["asset"]["type"] == "指數":
         check("basics", "指數點位", bool(prices))
     elif report["asset"]["type"] == "ETF":
-        fund = data.get("fund", {})
+        cutoff = report.get("quality", {}).get("date") or report["date"]
+        fund = disclosure.view(report["asset"], data.get("fund", {}), cutoff)
         weight = fund.get("disclosed_weight")
         holdings = fund.get("holdings") or []
         check("basics", "追蹤指數", bool(fund.get("index")), fund.get("index") or "")
-        check("basics", "成分股", bool(holdings) and weight is not None and 99 <= weight <= 101,
+        check("basics", "成分股", fund["audit"]["complete"],
               f"{len(holdings)} 檔，揭露權重 {fmt(weight, '%')}", bool(holdings))
         sector_weight = sum(fund.get("sectors", {}).values())
-        check("basics", "產業權重", 99 <= sector_weight <= 101,
+        check("basics", "產業權重", fund["audit"]["complete"] and abs(sector_weight-100) <= .000001,
               f"已分類權重 {fmt(sector_weight, '%')}" if sector_weight else "", sector_weight > 0)
         check("basics", "申贖與資金流", (fund.get("flow") or {}).get("estimated_flow") is not None)
         details = (report.get("research", {}).get("ai") or {}).get("fund_details", [])
         for label, pattern in (("基金費用", "費用|費率|管理費|經理費"), ("追蹤誤差", "追蹤誤差")):
             cost = label == "基金費用"
-            ready = data.get("inputs", {}).get("expense_pct") is not None if cost else bool(
-                report.get("model", {}).get("tracking"))
+            inputs, asset = data.get("inputs", {}), report["asset"]
+            ready = (etf.fee_info(fund, inputs, cutoff, asset["currency"], asset)[1].get("scoreable", False)
+                     if cost else bool(etf.benchmark_check(fund, inputs, cutoff, asset["currency"], asset["market"])[0]))
             check("basics", label, ready, "請核對發行商公告",
                   (cost and bool(fund.get("profile", {}).get("management"))) or
                   any(re.search(pattern, item["name"]) for item in details))
@@ -165,7 +167,8 @@ def indexed_sources(text):
 
 def evidence(report):
     data = report.get("research", {}).get("data", {})
-    facts = history_rows(data.get("facts", []))
+    cutoff = report.get("quality", {}).get("date") or report["date"]
+    facts = history_rows(availability.known(data, cutoff, report["asset"]["market"]))
     events = ranked_events(report.get("events", []), date.fromisoformat(report["date"]))
     windows = report.get("sentiment", {}).get("windows", {})
     return facts, events, windows, coverage(report, facts, events, windows)

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from math import isfinite
 from urllib.parse import urlencode
 
-from . import etf, providers
+from . import holdings, providers
 from .quality import day, positive
 
 TOTAL = "三大法人買賣超股數"
@@ -103,18 +103,16 @@ def institutions(data, history, cutoff):
     return flow_history(dated + list(history), data.get("institutions"), cutoff)
 
 
-def fund_snapshot(data, cutoff):
+def fund_snapshot(data, cutoff, asset=None):
     fund = data.get("fund", {})
     result = {}
     hold = fund.get("holdings_evidence", {})
-    weights = etf.exposures(fund)
-    total = sum(weights.values())
-    if total and day(hold.get("published")) and hold["published"] <= cutoff:
-        complete = 99 <= total <= 101 and all(
-            r.get("symbol") and positive(r.get("weight")) for r in fund.get("holdings", []))
-        result["positions"] = dict(date=hold["published"], coverage=total,
+    audit = holdings.check(asset, fund, cutoff)
+    weights, total = audit["weights"], audit["usable"]
+    if weights:
+        result["positions"] = dict(date=audit["date"], coverage=total, verified=True,
             top=sum(sorted(weights.values(), reverse=True)[:10]),
-            hhi=sum((w/total)**2 for w in weights.values()) if complete else None, ref=hold)
+            hhi=sum((w/total)**2 for w in weights.values()) if audit["complete"] else None, ref=hold)
     flow = fund.get("flow", {})
     source = flow.get("evidence", {})
     stamp = day(source.get("published"))

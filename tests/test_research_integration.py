@@ -80,7 +80,7 @@ class ResearchIntegrationTests(unittest.TestCase):
         self.save("20260111T080000000000Z", [dict(self.event, title="台積電利空")])
         result = lab.analyse(self.root, dict(self.payload, task="ridge"))
         self.assertEqual(result["snapshots"], 2)
-        self.assertEqual(result["rows"][0]["available_at"], "2026-01-06T08:00:00+00:00")
+        self.assertEqual(result["rows"][0]["available_at"], "2026-01-06T09:00:00+00:00")
         self.assertIn("31", result["limitation"])
 
     def test_bad_ohlc_is_blocked_and_adjustments_are_consistent(self):

@@ -135,10 +135,13 @@ class ETFTests(unittest.TestCase):
     def test_full_holdings_and_matched_tracking(self):
         prices = rows(65)
         paired = [dict(date=r["date"],nav=r["close"],index=2*r["close"]) for r in prices]
-        data = dict(fund=dict(index="目標", holdings=[dict(symbol=k,weight=50) for k in "AB"],
-                              holdings_evidence=dict(published=TODAY.isoformat())),
-                    inputs=dict(tracking=paired, benchmark="目標", date=TODAY.isoformat(), expense_pct=.25,
-                                currency="TWD", basis="total_return", evidence=dict(published=TODAY.isoformat())))
+        ref = dict(published=TODAY.isoformat(), event_date=TODAY.isoformat(),
+                   url="https://www.yuantaetfs.com/test", official=True)
+        data = dict(fund=dict(index="目標", holdings=[dict(symbol=k,weight=50) for k in ("2330", "2454")],
+                              holdings_evidence=ref, profile=dict(expense_pct=.25, evidence=ref)),
+                    inputs=dict(tracking=paired, benchmark="目標", date=TODAY.isoformat(),
+                                currency="TWD", basis="total_return", evidence=ref, benchmark_currency="TWD",
+                                benchmark_basis="total_return", benchmark_url="https://example.org/index"))
         m = etf.analyse(FUND, data, prices, {}, TODAY.isoformat())
         self.assertAlmostEqual(m["tracking"]["error"],0)
         self.assertAlmostEqual(m["scores"]["costs"]["score"],75)

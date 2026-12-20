@@ -6,7 +6,7 @@ import re
 from datetime import date
 from urllib.parse import urlsplit
 
-from .etf import exposures
+from . import holdings as disclosure
 from .quality import day, positive
 
 LIMITS = {"growth_pct": (-90, 100), "forward_eps": (0, 1e7), "fcfe_per_share": (0, 1e7),
@@ -31,8 +31,9 @@ def read(path, key, cutoff, currency):
     rows = obj.get("tracking", [])
     if not isinstance(rows, list) or (rows and (not obj.get("benchmark") or obj.get("basis") != "total_return")):
         raise ValueError("追蹤資料需提供標的指數及含息口徑")
-    if rows and (obj.get("benchmark_currency", currency) != currency
-                 or obj.get("benchmark_basis", "total_return") != "total_return"):
+    if rows and (obj.get("benchmark_currency") not in (None, currency)
+                 or obj.get("benchmark_basis") not in (None, "total_return")
+                 or ("benchmark_url" in obj and not disclosure.https(obj["benchmark_url"]))):
         raise ValueError("追蹤指數幣別或含息口徑不符")
     for r in rows:
         if (not isinstance(r, dict) or not day(r.get("date")) or r["date"] > obj["date"]
@@ -86,10 +87,13 @@ def attach(root, asset, data, errors):
         except (ValueError, TypeError, OSError, AttributeError) as exc:
             errors.append("補充資料：" + str(exc))
     fund = data.get("fund", {})
-    if asset["type"] != "ETF" or fund.get("holdings_evidence", {}).get("published") != cutoff:
+    if asset["type"] != "ETF":
+        return
+    audit = disclosure.check(asset, fund, cutoff)
+    if not audit["complete"]:
         return
     components = []
-    for symbol, weight in exposures(fund).items():
+    for symbol, weight in audit["weights"].items():
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,19}", symbol) or ".." in symbol:
             continue
         state_path = root/(asset["market"]+"-"+symbol)/"state.json"
@@ -97,9 +101,10 @@ def attach(root, asset, data, errors):
             continue
         try:
             snap = json.loads(state_path.read_text(encoding="utf-8"))["latest"]
-            if snap["price_date"] == cutoff and snap.get("type") == "股票" and snap.get("currency") == asset["currency"]:
+            if (snap["price_date"] == cutoff and snap.get("type") == "股票" and snap.get("currency") == asset["currency"]
+                    and day(snap.get("date")) and snap["date"] <= cutoff):
                 components.append(dict(symbol=symbol, weight=weight, forecasts=snap.get("price_forecasts", {}),
-                                       earnings=snap.get("earnings"), date=cutoff))
+                                       earnings=snap.get("earnings"), date=cutoff, issued=snap["date"]))
         except (ValueError, KeyError, TypeError, OSError):
             continue
     data["components"] = components

@@ -75,27 +75,30 @@ class CapitalTests(unittest.TestCase):
         self.assertEqual(w["balances"], [dict(date=END, foreign=15)])
 
     def test_fund_snapshots_coverage_and_same_day_premium(self):
-        fund = dict(holdings=[dict(symbol="A", weight=60, region="美國")], holdings_evidence=REF,
+        asset = dict(market="US", symbol="SPY", type="ETF", currency="USD")
+        ref = dict(REF, official=True, url="https://www.ssga.com/holdings")
+        fund = dict(holdings=[dict(symbol="A", weight=60, region="美國")], holdings_evidence=ref,
                     flow=dict(nav=80, outstanding_units=10, net_unit_change=-1, estimated_flow=-80, evidence=REF))
-        snap = capital.fund_snapshot(dict(fund=fund), END)
+        snap = capital.fund_snapshot(dict(fund=fund), END, asset)
         self.assertIsNone(snap["positions"]["hhi"])
         self.assertEqual(snap["positions"]["coverage"], 60)
         self.assertEqual(snap["fund"]["assets"], 800)
         fund["holdings"].append(dict(symbol="B", weight=40))
-        complete = capital.fund_snapshot(dict(fund=fund), END)
+        complete = capital.fund_snapshot(dict(fund=fund), END, asset)
         history = capital.fund_history([dict(fund_stats=snap)], complete)
         self.assertEqual(len(history["positions"]), 1)
         self.assertAlmostEqual(history["positions"][0]["hhi"], .52)
-        result = analytics.fund_view(ASSET, dict(fund=fund), history, rows(1), END)
+        result = analytics.fund_view(asset, dict(fund=fund), history, rows(1), END)
         self.assertEqual(result["activity"][0]["premium"], 25)
         self.assertEqual(result["regions"], {"美國": 60})
-        self.assertIsNone(analytics.fund_view(ASSET, dict(fund=fund), history, [], END)["activity"][0]["premium"])
+        self.assertIsNone(analytics.fund_view(asset, dict(fund=fund), history, [], END)["activity"][0]["premium"])
 
     def test_tracking_only_when_index_currency_and_basis_align(self):
         tracking = [dict(date=r["date"], nav=r["close"], index=r["close"]*2) for r in rows(80)]
         levels = {"0050": {p["date"]: p["nav"] for p in tracking}, "PEER": {p["date"]: p["index"] for p in tracking}}
         inputs = dict(date=END, currency="TWD", return_currency="TWD", basis="total_return",
-                      benchmark="IDX", tracking=tracking, return_levels=levels)
+                      benchmark="IDX", benchmark_currency="TWD", benchmark_basis="total_return",
+                      url="https://example.org/nav", benchmark_url="https://example.org/index", tracking=tracking, return_levels=levels)
         def run(**kwargs):
             data = dict(fund=dict(index="IDX"), inputs=dict(inputs, **kwargs))
             return analytics.fund_view(dict(ASSET, type="ETF", symbol="0050"), data, {}, rows(80), END)

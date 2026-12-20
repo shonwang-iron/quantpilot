@@ -150,6 +150,27 @@ def local_clock(value, market):
         return utc.astimezone(timezone(timedelta(hours=-4 if dst else -5)))
 
 
+def next_session(stamp, market):
+    day = date.fromisoformat(stamp)
+    if day.year not in CALENDARS[market]:
+        return None
+    day += ONE
+    while day.year in CALENDARS[market]:
+        if trading(day, market):
+            return day.isoformat()
+        day += ONE
+    return None
+
+
+def boundary(stamp, market, close=True):
+    opened, closed = hours(date.fromisoformat(stamp), market)
+    if opened is None:
+        return None
+    minutes = closed if close else opened
+    local = local_clock(stamp+"T12:00:00+00:00", market)
+    return local.replace(hour=minutes//60, minute=minutes%60)
+
+
 def event_time(event, market):
     original = event.get("published_at") or event.get("published") or ""
     stamp = local_clock(original, market)
@@ -159,6 +180,8 @@ def event_time(event, market):
         return {}
     effective = day
     label = "僅日期"
+    if not stamp and day.year in CALENDARS[market]:
+        effective += ONE
     if stamp:
         minutes = stamp.hour*60 + stamp.minute
         start, close = hours(day, market)

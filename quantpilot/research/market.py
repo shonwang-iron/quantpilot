@@ -81,8 +81,8 @@ def overview(asset, data, rows, check, model, today):
     result["references"] = [
         {k: s.get(k) for k in ("title", "source", "url", "published", "event_date", "obtained", "official")}
         for s in data.get("sources", []) if s.get("kind") == "價格" and s.get("url")]
-    facts = latest_facts([f for f in data.get("facts", []) if (f.get("filed") or "") <= today
-                          and (f.get("period") or "") <= (check["date"] or today)])
+    from . import availability
+    facts = latest_facts(availability.known(data, check["date"] or today, asset["market"]))
     cards = result["valuation"]
     if asset["type"] == "ETF":
         flow = (data.get("fund") or {}).get("flow") or {}

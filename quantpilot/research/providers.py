@@ -44,6 +44,11 @@ def number(value):
 
 def roc_date(value):
     value = re.sub(r"\D", "", str(value or ""))
+    if len(value) == 8:
+        try:
+            return date(int(value[:4]), int(value[4:6]), int(value[6:])).isoformat()
+        except ValueError:
+            return None
     if len(value) == 7:
         try:
             return date(int(value[:3]) + 1911, int(value[3:5]), int(value[5:])).isoformat()
@@ -363,6 +368,8 @@ def tw_fundamentals(asset, client):
         value = number(value)
         if value is not None:
             facts.append({"metric": metric, "value": value, "unit": unit, "period": period,
+                          "issued": roc_date(row.get("出表日期")),
+                          "filed": roc_date(row.get("申報日期") or row.get("公告日期")),
                           "evidence": evidence(title, url, "臺灣證券交易所",
                               period if title == "每日估值" else roc_date(row.get("出表日期")), period, True)})
     url = TW_API + "exchangeReport/BWIBBU_ALL"
@@ -399,6 +406,7 @@ def tw_fundamentals(asset, client):
             value = number(row.get(key))
             if revenue and value is not None:
                 add(metric, 100 * value / revenue, "%", period, url, "累計損益表計算")
+                facts[-1].update(numerator=value, denominator=revenue, formula="ratio_pct_v1")
         break
     for sector in ("ci", "fh", "bd", "ins", "basi", "mim"):
         url = TW_API + "opendata/t187ap07_L_" + sector
@@ -465,12 +473,14 @@ def tw_history_financials(asset, client):
                 end = date.fromisoformat(day)
             except ValueError:
                 continue
-            if end.month not in (3, 6, 9, 12) or end.day not in (30, 31):
+            if day[5:] not in ("03-31", "06-30", "09-30", "12-31"):
                 continue
             fact = {"metric": metric, "value": value, "unit": "元/股" if metric == "eps" else "元",
                     "period": day, "evidence": evidence(row.get("origin_name") or metric, url,
                         "FinMind 財報彙整", None, day, False, "財報")}
             fact["evidence"]["confidence"] = "中（第三方彙整）"
+            if row.get("filed") or row.get("published_at"):
+                fact.update(filed=row.get("filed"), published_at=row.get("published_at"))
             if dataset == "TaiwanStockFinancialStatements":
                 fact["start"] = date(end.year, end.month - 2, 1).isoformat()
             elif dataset == "TaiwanStockCashFlowsStatement":
@@ -558,7 +568,7 @@ def sec_fundamentals(asset, client):
             # Keep annual and discrete quarterly periods separately; exclude YTD flows.
             selected = {}
             for row in values:
-                if row.get("form") not in ("10-K", "10-Q", "20-F", "40-F") or not row.get("end"):
+                if (row.get("form") or "").removesuffix("/A") not in ("10-K", "10-Q", "20-F", "40-F") or not row.get("end"):
                     continue
                 start, end = row.get("start"), row["end"]
                 if start:
@@ -569,15 +579,16 @@ def sec_fundamentals(asset, client):
                 elif metric not in ("assets", "liabilities", "equity", "shares", "current_assets",
                                      "current_liabilities", "cash", "inventory", "receivables", "short_debt", "long_debt"):
                     continue
-                key = (start or "", end)
-                if key not in selected or row.get("filed", "") > selected[key].get("filed", ""):
-                    selected[key] = row
-            for (start, end), row in sorted(selected.items(), key=lambda p: p[0][1])[-40:]:
+                selected.setdefault((start or "", end), []).append(row)
+            periods = sorted(selected, key=lambda p: p[1])[-40:]
+            for start, end, row in ((a, b, item) for a, b in periods for item in selected[a, b]):
                 accession = row.get("accn", "").replace("-", "")
                 filing = ("https://www.sec.gov/Archives/edgar/data/%d/%s/" % (int(cik), accession)
                           if accession else url)
                 facts.append({"metric": metric, "value": number(row.get("val")), "unit": unit,
                               "period": end, "start": start, "filed": row.get("filed"),
+                              "fiscal_year": row.get("fy"), "fiscal_period": row.get("fp"),
+                              "version_id": row.get("accn"),
                               "evidence": evidence(tag, filing, "SEC EDGAR", row.get("filed"),
                                                    end, True, "財報")})
             if selected:

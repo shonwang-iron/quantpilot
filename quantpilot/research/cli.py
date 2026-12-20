@@ -15,7 +15,7 @@ from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
 from ..quant import catalog
-from . import history, market, sessions, simulation
+from . import history, lineage, market, sessions, simulation
 from .ui_bundle import VERSION, git_revision
 
 
@@ -171,7 +171,10 @@ def _run(query, root, no_ai, retry, score_months, execution):
     if score_months is None:
         score_months = (original.get("rating", {}).get("horizon") if retry else
                         (previous or {}).get("score_months")) or 12
+    first = lineage.observe(data, state.get("observations", {}), asset["market"])
     report = build(asset, data, result, client.errors, previous, state, score_months)
+    report["computed_at"] = catalog.now()
+    report["_observations"]["versions"] = first
     state["observations"] = report.pop("_observations")
     state["forecast_log"] = report.pop("_forecast_log")
     for review in (supplement or {}).get("reviews", []):
@@ -191,6 +194,7 @@ def _run(query, root, no_ai, retry, score_months, execution):
               for name, ref in (("prices", market.evidence(data)), ("benchmark", benchmark))}
     report["manifest"] = catalog.record(execution, key, stamp, data, series, refs, client.cache,
                                          sessions.VERSION, score_months, sessions.schedule(asset["market"]))
+    catalog.observations(execution, lineage.ledger(asset, data, report), report["model"].get("holdingsAudit"))
     if retry:
         refresh.snapshot_path(root, key, retry[1])
     write_report(report, folder)

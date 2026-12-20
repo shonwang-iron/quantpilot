@@ -85,7 +85,8 @@ class SessionTests(unittest.TestCase):
         known = dict(fact, evidence=dict(published="2025-05-05"))
         late = dict(known, published_at="2025-05-05T14:00:00+08:00")
         data = dict(facts=[fact, known, late, dict(known, filed="2025-05-06")])
-        self.assertEqual(availability.known(data, "2025-05-05", "TW"), [known])
+        self.assertEqual(availability.known(data, "2025-05-05", "TW"), [])
+        self.assertEqual(availability.known(data, "2025-05-06", "TW"), [late])
         monthly = dict(monthly=[dict(period="2025-04", value=10)])
         self.assertFalse(profiles.company(TW, monthly, [], "2025-05-05")["series"])
         old = availability.revisions(dict(prices=[bar("2025-05-05")], facts=[known]), {}, "2025-05-05")[0]

@@ -74,24 +74,19 @@ def panel(asset, data, rows, model, events, cutoff, pe_ok=True):
         note if stock else "不套用單一企業估值", {"source": "快照估值模型"}, not stock)
 
     facts = {}
-    conflicts = set()
+    disputed = False
     if stock:
-        for row in availability.known(data, cutoff, asset["market"]):
-            if row.get("metric") not in ("assets", "liabilities") or not row.get("period") or not row.get("unit"):
-                continue
-            key = (row["period"], row["unit"], row.get("start"))
-            slot = facts.setdefault(key, {})
-            old = slot.get(row["metric"])
-            if not old or availability.published(row) > availability.published(old):
-                slot[row["metric"]] = row
-                conflicts.discard((key, row["metric"]))
-            elif availability.published(row) == availability.published(old) and old.get("value") != row.get("value"):
-                conflicts.add((key, row["metric"]))
+        eligible, audit = availability.select(data, cutoff, asset["market"])
+        disputed = any(r.get("metric") in ("assets", "liabilities") and reason == "同時發布數值矛盾"
+                       for r, reason in zip(data.get("facts", []), audit["reasons"]))
+        for row in eligible:
+            if row["metric"] in ("assets", "liabilities"):
+                key = (row["period"], row["unit"], row.get("start"))
+                facts.setdefault(key, {})[row["metric"]] = row
     period = max(facts, key=lambda k: k[0], default=None)
     balance = facts.get(period, {})
     assets = balance.get("assets", {}).get("value")
     debt = balance.get("liabilities", {})
-    disputed = any(k == period for k, _ in conflicts)
     ok = not disputed and positive(assets) and numeric(debt.get("value")) and debt["value"] >= 0
     add("財務", "負債占資產", 100*debt["value"]/assets if ok else None, "%", period[0] if period else None,
         "同日發布的財報數值矛盾，請核對原文" if disputed else

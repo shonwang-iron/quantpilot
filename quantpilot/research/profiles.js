@@ -122,7 +122,7 @@ function assetCharts(d){
   }else sector.append(element("small","缺產業分類或持股日期。"));
   if(groups.length)chartBrief(sector,"基金產業權重",{latest:groups[0][0]+" "+num(groups[0][1])+"%",asof:p.holdings.published,source:p.holdings.source});
   const t=p.tracking;
-  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+(p.feeRef?.published||"僅有取得日"):"N/A")+
+  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+(p.feeRef?.scoreable?p.feeRef.effective:"待核實或生效日未知，僅供描述"):"N/A")+
     "　收盤折溢價 "+(Number.isFinite(p.premium)?pct(p.premium)+" · "+d.quoteDate:"N/A")),
     element("p",t?t.start+" ～ "+t.end+" · 年化追蹤誤差 "+num(t.error)+"% · 累積差距 "+num(t.difference)+" 百分點":
       "追蹤誤差 N/A · "+p.trackingReason,"muted"));

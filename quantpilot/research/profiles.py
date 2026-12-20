@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import date
 from math import isfinite
 
-from . import availability, etf, market, valuation
+from . import availability, etf, holdings as disclosure, market, valuation
 from .quality import day, positive
 from .sampling import history_rows
 
@@ -26,6 +26,7 @@ def reference(r):
 
 def company(asset, data, facts, cutoff):
     groups = defaultdict(dict)
+    financial = any(x in (asset.get("sector") or "") for x in ("金融", "保險", "銀行", "證券"))
     refs = {}
     money = "元" if asset["market"] == "TW" else "USD"
 
@@ -48,8 +49,7 @@ def company(asset, data, facts, cutoff):
         if action["kind"] == "dividends":
             put("dividend", "每股除息", money+"/股", action["date"], action["value"], price_ref)
 
-    facts = [r for r in facts if valid(r.get("value")) and (r.get("filed") or "") <= cutoff
-             and period_end(r.get("evidence", {}).get("published")) <= cutoff and period_end(r.get("period")) <= cutoff]
+    facts = availability.known({"facts": facts}, cutoff, asset["market"])
     recorded = {(r["metric"], r["period"]): r["value"] for r in facts}
     pairs = defaultdict(dict)
     for r in history_rows(facts, full=True):
@@ -73,9 +73,9 @@ def company(asset, data, facts, cutoff):
     for (kind, _, end, unit), rows in pairs.items():
         for key, target in (("gross_profit", "gross_margin"), ("operating_income", "operating_margin")):
             revenue = rows.get("revenue", {}).get("value")
-            if key in rows and positive(revenue):
+            if not financial and key in rows and positive(revenue):
                 put(target, kind, "%", end, rows[key]["value"]*100/revenue, rows[key].get("evidence", {}))
-        if "operating_cash_flow" in rows and "capex" in rows:
+        if not financial and "operating_cash_flow" in rows and "capex" in rows:
             put("fcf", kind, unit, end, rows["operating_cash_flow"]["value"]-abs(rows["capex"]["value"]),
                 rows["operating_cash_flow"].get("evidence", {}))
 
@@ -89,7 +89,7 @@ def company(asset, data, facts, cutoff):
         avgs = {k: (current[k]+prior[k])/2 for k in current.keys() & prior.keys()}
         if positive(avgs.get("equity")) and "net_income" in flow:
             put("roe", "年度", "%", end, 100*flow["net_income"]/avgs["equity"], ref)
-        if {"equity", "cash", "debt"} <= avgs.keys() and positive(flow.get("pretax")):
+        if not financial and {"equity", "cash", "debt"} <= avgs.keys() and positive(flow.get("pretax")):
             capital = avgs["equity"]+avgs["debt"]-avgs["cash"]
             tax = flow.get("tax", -1)/flow["pretax"]
             if capital > 0 and 0 <= tax <= 1 and "operating_income" in flow:
@@ -114,12 +114,13 @@ def company(asset, data, facts, cutoff):
     return dict(series=series, refs=refs, valuationRef=reference(sources.get("歷史估值", {})))
 
 
-def fund_profile(data, rows, cutoff, currency, region="TW"):
-    fund = data.get("fund", {})
+def fund_profile(data, rows, cutoff, currency, region="TW", asset=None):
+    cutoff = min(cutoff, rows[-1]["date"]) if rows else cutoff
+    fund = disclosure.view(asset, data.get("fund", {}), cutoff)
     inputs = data.get("inputs", {})
     hold = fund.get("holdings_evidence", {})
-    available = day(hold.get("published")) and hold["published"] <= cutoff
-    holdings = etf.exposures(fund) if available else {}
+    available = bool(fund["audit"]["weights"])
+    holdings = fund["audit"]["weights"]
     sectors = defaultdict(float)
     names = {}
     for r in fund.get("holdings", []):
@@ -136,17 +137,17 @@ def fund_profile(data, rows, cutoff, currency, region="TW"):
         premium = 100*(rows[-1]["close"]/flow["nav"]-1)
     tracking, reason = etf.benchmark_check(fund, inputs, min(cutoff, rows[-1]["date"]) if rows else cutoff,
                                             currency, region)
-    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, currency)
+    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, currency, asset)
     return dict(index=index, holdings=reference(hold) if available else {}, weight=sum(holdings.values()) if holdings else None,
                 top=[[k, names.get(k), holdings[k]] for k in top], sectors=dict(sectors), premium=premium,
                 flow=reference(flow.get("evidence", {})), profile=fund.get("profile", {}),
-                fee=fee, feeRef=reference(fee_ref), trackingReason=reason,
+                fee=fee, feeRef=fee_ref, trackingReason=reason,
                 inputs=reference(inputs.get("evidence", {})), tracking=tracking)
 
 
 def profile(asset, data, facts, rows, cutoff):
     if asset["type"] == "ETF":
-        return fund_profile(data, rows, cutoff, asset["currency"], asset["market"])
+        return fund_profile(data, rows, cutoff, asset["currency"], asset["market"], asset)
     if asset["type"] == "指數":
         inputs = data.get("inputs", {})
         if rows and inputs.get("date") == rows[-1]["date"]:

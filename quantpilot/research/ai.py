@@ -101,12 +101,15 @@ def research(asset, data, *, since=None, review=None):
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         raise ValueError("未設定 OPENAI_API_KEY，網路 AI 研究未執行")
+    from . import availability, holdings
     prices, _, quality = assess(asset, data)
+    cutoff = quality["date"] or date.today().isoformat()
+    fund = holdings.view(asset, data.get("fund", {}), cutoff) if asset["type"] == "ETF" else {}
     context = {"asset": {k: v for k, v in asset.items() if k != "fund"},
                "quality": quality, "quote": None if quality["blocks"] else {"date": quality["date"], "price": quality["price"]},
-               "facts": compact_facts(data.get("facts", [])),
+               "facts": compact_facts(availability.known(data, cutoff, asset["market"])),
                "events": ranked_events(prepare_events(data.get("events", []), asset=asset), date.today())[:8],
-               "fund": {k: v for k, v in data.get("fund", {}).items() if k != "holdings"},
+               "fund": {k: v for k, v in fund.items() if k not in ("holdings", "audit")},
                "latest_prices": [] if quality["blocks"] else prices[-5:]}
     prompt = """你是繁體中文金融研究助理。必須使用網路搜尋，優先公司 IR、MOPS、
 TWSE、SEC、基金發行商、央行與政府原始資料，再找可信新聞及公開社群。

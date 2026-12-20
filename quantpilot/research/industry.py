@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .quality import day
+from . import sessions
 
 APPLE = ("https://www.apple.com/newsroom/2025/08/"
          "apple-increases-us-commitment-to-600-billion-usd-announces-ambitious-program/")
@@ -70,6 +71,8 @@ def validate(doc, key, cutoff):
             if group == "series" and (day(r["period"]) != r["period"] or r["period"] > r["date"]
                                       or r["period"] in seen or r["value"] < -100):
                 raise ValueError("季末日期錯誤、重複或產業營收年增率低於 -100%")
+            if group == "series" and quarter(r) is None:
+                raise ValueError("需採標準季末或明列財季及佐證網址，營收年增率單位為 %")
             if group == "outlook" and (type(r.get("years")) is not int or r["years"] not in (1, 3, 5)
                                        or r["years"] in seen):
                 raise ValueError("展望期間須為不重複的 1、3、5 年")
@@ -89,7 +92,7 @@ def validate(doc, key, cutoff):
                 if r["metric"] in {"融資餘額", "融券餘額"} and (r["unit"] != "張" or r["value"] < 0):
                     raise ValueError("餘額請使用非負張數")
                 seen.add(token)
-            extra = {"nodes": ("key",), "series": ("value",), "peers": ("value",), "indicators": ("value",),
+            extra = {"nodes": ("key",), "series": ("value", "fiscal_period", "fiscal_url", "unit", "basis"), "peers": ("value",), "indicators": ("value",),
                      "impacts": ("impact",), "outlook": ("years",)}[group]
             if set(r) - {*fields, *extra, "source", "date", "url"}:
                 raise ValueError(group + " 有未知欄位")
@@ -125,9 +128,46 @@ def edit(folder, request):
     return {"version": hashlib.sha256(body).hexdigest()}
 
 
+def quarter(row):
+    """Calendar quarter, or an explicitly documented issuer fiscal quarter."""
+    end = day(row.get("period"))
+    if not end or row.get("unit", "%") != "%" or row.get("basis", "revenue_yoy") != "revenue_yoy":
+        return None
+    fiscal = row.get("fiscal_period")
+    if fiscal or row.get("fiscal_url"):
+        if not (isinstance(fiscal, str) and re.fullmatch(r"\d{4}-Q[1-4]", fiscal)
+                and safe_url(row.get("fiscal_url")) and abs(int(fiscal[:4])-int(end[:4])) <= 1):
+            return None
+        return int(fiscal[:4])*4 + int(fiscal[-1])
+    ends = ("03-31", "06-30", "09-30", "12-31")
+    if end[5:] in ends:
+        return int(end[:4])*4 + ends.index(end[5:])+1
+    return None
+
+
+def available_series(rows, cutoff, market):
+    valid = []
+    for row in rows:
+        stamp = day(row.get("date"))
+        if not stamp or quarter(row) is None or row["period"] > stamp or not safe_url(row.get("url")):
+            continue
+        effective = sessions.next_session(stamp, market)
+        if effective and effective <= cutoff:
+            valid.append(dict(row, effective=effective))
+    return sorted(valid, key=lambda r: r["period"])
+
+
 def recent_quarters(series, cutoff):
-    periods = [date.fromisoformat(r["period"]) for r in series[-3:]]
-    return (len(periods) == 3 and 0 <= (date.fromisoformat(cutoff) - periods[-1]).days <= 150
+    rows = series[-3:]
+    ids = [quarter(r) for r in rows]
+    if len(rows) != 3 or None in ids or len({bool(r.get("fiscal_period")) for r in rows}) != 1:
+        return False
+    if not all(day(r.get("date")) and r["period"] <= r["date"] < cutoff and safe_url(r.get("url"))
+               for r in rows):
+        return False
+    periods = [date.fromisoformat(r["period"]) for r in rows]
+    return (0 <= (date.fromisoformat(cutoff)-periods[-1]).days <= 150
+            and all(b == a+1 for a, b in zip(ids, ids[1:]))
             and all(80 <= (b-a).days <= 100 for a, b in zip(periods, periods[1:])))
 
 
@@ -165,6 +205,8 @@ def analyse(asset, data, ai, cutoff):
                               date="2025-08-06", source="Apple Newsroom", status="官方歷史公告"))
     for rows, group in ((nodes, "nodes"), (impacts, "impacts"), (peers, "peers")):
         for r in local.get(group, []):
+            if (r.get("date") or "") > cutoff:
+                continue
             rows.append(dict(r, urls=[r["url"]], status="本機補充，待核實"))
     evidence = {e["url"]: e for e in (ai or {}).get("events", []) if e.get("url")}
     for group, rows in (("chain", nodes), ("trends", impacts), ("competitors", peers)):
@@ -183,7 +225,7 @@ def analyse(asset, data, ai, cutoff):
         if urls and (not published or published <= cutoff):
             outlook.append(dict(r, urls=urls, url=urls[0], source="AI 引用", date=published,
                                 status="AI 推論，待核實"))
-    series = sorted(local.get("series", []), key=lambda r: r["period"])
+    series = available_series(local.get("series", []), cutoff, asset["market"])
     stage, reason = cycle(series, cutoff)
     return dict(sector=sector or "產業未分類", cycle=stage, reason=reason, nodes=nodes,
                 peers=peers, impacts=impacts, series=series, outlook=outlook,

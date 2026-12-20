@@ -1,6 +1,6 @@
 """Stable section names with read-only compatibility for numbered research reports."""
 
-REPORT_VERSION = 3
+REPORT_VERSION = 4
 # The AI input contract and the original v1/v2 files use these 18 topic numbers.
 LEGACY = ("summary", "market", "rating", "news", "sentiment", "fundamentals",
             "industry", "supply_chain", "peers", "technical", "scenarios",
@@ -53,7 +53,7 @@ def score_version(asset, horizon=12):
     model = {"股票": "stock", "ETF": "etf"}.get(asset["type"])
     if not model:
         return "index-unrated" if asset["type"] == "指數" else "unknown"
-    return f"{model}-{asset['market'].lower()}-v{3 if model == 'stock' else 2}-{horizon}m"
+    return f"{model}-{asset['market'].lower()}-v{4 if model == 'stock' else 3}-{horizon}m"
 
 
 def index_model():

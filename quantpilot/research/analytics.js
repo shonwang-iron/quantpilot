@@ -293,15 +293,15 @@ function fundTrends(root,a,d){
     latest.forEach(r=>datedSource(root,{...r,published:r.date},r.name+" · "+r.period+" · "+r.note));
   }
   const total=regions.reduce((v,[,weight])=>v+weight,0);
-  if(total>0&&total<=101){
-    root.append(element("p","涵蓋 "+num(total)+"%"+(total<99?" · 部分揭露":"")));
+  if(total>0&&total<=100.000001){
+    root.append(element("p","涵蓋 "+num(total)+"%"+(total<99.999999?" · 部分揭露":"")));
     for(const [name,value] of regions.sort((x,y)=>y[1]-x[1])){
       const row=element("div",undefined,"rating-row"),track=element("span"),bar=element("i");
       bar.style.width=Math.min(100,value)+"%";track.append(bar);
       row.append(element("span",name),track,element("strong",num(value)+"%"));root.append(row);
     }
-  }else root.append(element("p",total>101?"地區權重合計異常。":"無可核對的地區配置。","muted"));
-  if(total>0&&total<=101)chartBrief(root,"地區權重",{latest:num(total)+"% 已分類",source:f.holdingRef?.source});
+  }else root.append(element("p",total>100.000001?"地區權重合計異常。":"無可核對的地區配置。","muted"));
+  if(total>0&&total<=100.000001)chartBrief(root,"地區權重",{latest:num(total)+"% 已分類",source:f.holdingRef?.source});
   root.append(element("h3","基金規模與持股歷史"));
   const choices=[
     ["前十大與持股涵蓋率（%）",[f.positions,["top","coverage"],["已揭露前十大","持股涵蓋率"]]],
@@ -325,13 +325,14 @@ function fundTrends(root,a,d){
   root.append(element("h3","同類費用與含息績效"));
   const fees=a.series.filter(s=>["年費率","經理費率"].includes(s.metric)).map(s=>s.points.at(-1));
   if(fees.length){
-    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.feeRef?.published||"生效日不明"],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
+    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.feeRef?.scoreable?f.feeRef.effective:"待核實，僅供描述"],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
     for(const r of fees)datedSource(root,{...r,published:r.date},r.name+" · "+r.note);
   }else root.append(element("p","同類年費率待補充。本基金 "+pct(f.fee),"muted"));
   if(f.peers.length)root.append(modelTable(["同類標的","起日","迄日","共同觀測日","本基金含息","同類含息"],
     f.peers.map(p=>[p.name,p.start,p.end,p.n,pct(p.own),pct(p.other)])));
   else root.append(element("p","同類績效需要至少兩個共同日期的同幣別含息序列。","muted"));
-  if(f.feeRef?.url)datedSource(root,f.feeRef,"總費用率 · "+(f.feeRef.published||"僅記錄取得日 "+f.feeRef.obtained?.slice(0,10)));
+  if(f.feeRef?.url)datedSource(root,f.feeRef,"總費用率 · "+(f.feeRef.scoreable?"可評分 · ":"僅供描述 · ")+(f.feeRef.published||"僅記錄取得日 "+f.feeRef.obtained?.slice(0,10)));
+  if(f.benchmarkUrl)root.append(referenceLink(f.benchmarkUrl,"含息基準資料來源 ↗"));
   if(f.ref)datedSource(root,f.ref,"同類標的由使用者指定，請核對費用口徑、幣別與比較基準");
 }
 
