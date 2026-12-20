@@ -7,13 +7,15 @@ import re
 import secrets
 import subprocess
 import time
+from html import escape
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
+from .releases import RELEASES
 
 ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
-VERSION = "1.14.0"
+VERSION = RELEASES[0]["version"]
 PORT = 8765
 FILES = {"chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
@@ -60,6 +62,7 @@ class Bundle:
         page = page.replace("__CSRF_TOKEN__", token)
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
+        page = page.replace("__QP_RELEASES__", escape(json.dumps(RELEASES, ensure_ascii=False)))
         for name in ("chartbrief", "desk", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())

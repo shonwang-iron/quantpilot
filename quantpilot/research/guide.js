@@ -158,13 +158,110 @@ function showGuideTopic(index,focus=true){
   $("guide-detail").scrollTop=0;
   if(focus)$("guide-topic").focus({preventScroll:true});
 }
-function openGuide(key){
+function releaseLabel(entry){
+  return entry.version?"v"+entry.version:"早期更新 · PR #"+entry.pr;
+}
+function matchesRelease(entry,query){
+  const words=query.normalize("NFKC").toLowerCase().trim()
+    .replace(/phase\s*(\d+)\s*[~–—-]\s*(\d+)/g,"phase$1 phase$2")
+    .replace(/phase\s*(\d+(?:\.\d+)?)/g,"phase$1").replace(/pr\s*#?\s*(\d+)/g,"#$1").split(/\s+/);
+  const features=entry.features.map(([text,key])=>text+" "+(guideTopics.find(t=>t.key===key)?.title||""));
+  const haystack=[releaseLabel(entry),entry.title,entry.merged,...features].join(" ").toLowerCase();
+  return words.every(word=>{
+    if(/^phase\d/.test(word))return entry.phases.includes(word.slice(5));
+    if(/^#\d+$/.test(word))return word==="#"+entry.pr;
+    if(/^v?\d+\.\d+(?:\.\d+)?$/.test(word)){
+      const version=word.replace(/^v/,"");
+      return entry.version===version||entry.version===version+".0"||entry.phases.includes(word);
+    }
+    return haystack.includes(word);
+  });
+}
+function showHistory(visible){
+  $("guide-title").textContent=visible?"各版本新增功能":"功能介紹";
+  $("guide-history").textContent=visible?"功能介紹":"版本紀錄";
+  $("guide-history").setAttribute("aria-controls",visible?"guide-body":"release-panel");
+  $("guide-index").hidden=visible;
+  $("guide-body").hidden=visible;
+  $("release-panel").hidden=!visible;
+}
+function releaseCard(entry,current){
+  const card=element("article",undefined,"release-card");
+  const meta=element("div",undefined,"release-meta");
+  meta.append(element("strong",entry.version?"v"+entry.version:"早期更新"));
+  if(current)meta.append(element("span","目前版本","release-current"));
+  if(entry.phases.length)meta.append(element("span","Phase "+entry.phases.join("～")));
+  if(entry.merged)meta.append(element("span",entry.merged+" 合併"));
+  if(entry.pr)meta.append(referenceLink("https://github.com/shonwang-iron/quantpilot/pull/"+entry.pr,"PR #"+entry.pr+" ↗"));
+  const items=element("ul"),links=element("div",undefined,"release-links");
+  const targets=new Set();
+  for(const [text,key] of entry.features){
+    items.append(element("li",text));
+    if(key)targets.add(key);
+  }
+  for(const key of targets){
+    const index=guideTopics.findIndex(t=>t.key===key);
+    if(index<0)continue;
+    const link=button(guideTopics[index].title+" →",()=>{
+      showHistory(false);
+      $("guide-search").value="";
+      guideFilter();
+      showGuideTopic(index);
+    },"quiet");
+    link.setAttribute("aria-label","查看操作說明 · "+guideTopics[index].title);
+    links.append(link);
+  }
+  card.append(meta,element("h3",entry.title),items);
+  if(links.childElementCount){
+    links.prepend(element("small","操作說明"));
+    card.append(links);
+  }
+  return card;
+}
+function initHistory(){
+  const panel=$("release-panel"),list=$("release-list"),search=$("release-search"),select=$("release-version");
+  const entries=JSON.parse(panel.dataset.releases);
+  const cards=entries.map((entry,i)=>{
+    select.add(new Option(releaseLabel(entry),String(i)));
+    return releaseCard(entry,i===0);
+  });
+  list.append(...cards);
+  function filter(){
+    let count=0;
+    entries.forEach((entry,i)=>{
+      const visible=(!select.value||select.value===String(i))&&matchesRelease(entry,search.value);
+      cards[i].hidden=!visible;
+      if(visible)count++;
+    });
+    $("release-count").textContent=count?"顯示 "+count+" / "+entries.length+" 筆更新 · 由新到舊":
+      "找不到符合的更新。請調整關鍵字或清除篩選。";
+    list.scrollTop=0;
+  }
+  function reset(){
+    search.value=select.value="";
+    filter();
+  }
+  search.oninput=select.onchange=filter;
+  $("release-clear").onclick=()=>{reset();search.focus();};
+  $("guide").addEventListener("close",reset);
+  $("guide-history").onclick=()=>{
+    const opening=panel.hidden;
+    showHistory(opening);
+    if(opening)$("guide-title").focus({preventScroll:true});
+  };
+  $("version").onclick=()=>openGuide("start",true);
+  $("version").disabled=false;
+  reset();
+}
+function openGuide(key,historyMode=false){
+  showHistory(historyMode);
   const index=guideTopics.findIndex(t=>t.key===key);
   $("guide-search").value="";
   guideDirectory(false);
   $("guide").showModal();
   guideFilter();
   showGuideTopic(Math.max(0,index),false);
+  if(historyMode)$("guide-title").focus({preventScroll:true});
 }
 function initGuide(){
   const dialog=$("guide"),search=$("guide-search"),list=$("guide-list");
@@ -189,6 +286,7 @@ function initGuide(){
     if(e.key==="Enter"&&first){e.preventDefault();first.click();}
     if(e.key==="ArrowDown"&&first){e.preventDefault();first.focus();}
   };
+  initHistory();
   $("guide-open").disabled=false;
   $("guide-open").onclick=()=>openGuide(pageKey()==="overview"?"start":pageKey());
   $("guide-close").onclick=()=>dialog.close();

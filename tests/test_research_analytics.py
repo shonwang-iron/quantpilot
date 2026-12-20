@@ -149,6 +149,44 @@ class SeriesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 industry.validate(dict(docs, indicators=[dict(row, **change)]), key, END)
 
+    def test_release_history_matches_service_and_preserves_early_updates(self):
+        releases = ui_bundle.RELEASES
+        self.assertEqual(releases[0]["version"], ui_bundle.VERSION)
+        numbered = [tuple(map(int, r["version"].split("."))) for r in releases if r["version"]]
+        self.assertEqual(numbered, sorted(set(numbered), reverse=True))
+        self.assertTrue({(1, i, 0) for i in range(1, 16)}.issubset(numbered))
+        self.assertEqual([r["pr"] for r in releases if not r["version"]], [6, 5])
+        self.assertTrue(set(range(5, 21)).issubset({r["pr"] for r in releases}))
+        for entry in releases:
+            self.assertTrue(entry["title"] and entry["features"])
+            self.assertTrue(all(text for text, _ in entry["features"]))
+            if entry["pr"]:
+                date.fromisoformat(entry["merged"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_release_search_and_guide_keys(self):
+        script = (ui_bundle.ASSETS/"guide.js").read_text(encoding="utf8")
+        check = """
+const assert=require("node:assert/strict");
+for(const entry of releases){
+  assert.ok(matchesRelease(entry,""));
+  for(const [,key] of entry.features){
+    if(key!==null)assert.ok(guideTopics.some(t=>t.key===key),key);
+  }
+}
+const found=q=>releases.filter(r=>matchesRelease(r,q)).map(r=>r.pr);
+for(const query of ["V1.14.0","1.14","phase 24","Phase 23～24","PR #20","＃２０","ETF 穿透"]){
+  assert.deepEqual(found(query),[20]);
+}
+assert.deepEqual(found("v1.1"),[7]);
+assert.deepEqual(found("Phase 10"),[11]);
+assert.deepEqual(found("Phase 10.5"),[12]);
+assert.deepEqual(found("PR #5"),[5]);
+assert.deepEqual(found("沒有此項更新"),[]);
+"""
+        script += "\nconst releases="+json.dumps(ui_bundle.RELEASES)+";\n"+check
+        subprocess.run(["node", "-"], input=script.encode("utf8"), check=True, timeout=15)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_guide_topics_and_destinations(self):
         code = (ui_bundle.ASSETS/"guide.js").read_text(encoding="utf8")

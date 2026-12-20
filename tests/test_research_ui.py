@@ -105,6 +105,25 @@ class UITests(unittest.TestCase):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
 
+    def test_history_is_embedded_in_the_local_page(self):
+        from html.parser import HTMLParser
+
+        class ReleaseParser(HTMLParser):
+            entries = None
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "section" and dict(attrs).get("id") == "release-panel":
+                    self.entries = json.loads(dict(attrs)["data-releases"])
+
+        status, page = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        parser = ReleaseParser()
+        parser.feed(page)
+        self.assertEqual(parser.entries, json.loads(json.dumps(ui_bundle.RELEASES)))
+        self.assertEqual(parser.entries[0]["version"], json.loads(self.request("GET", "/api/version")[1])["version"])
+        self.assertIn('id="guide-history"', page)
+        self.assertNotIn("__QP_RELEASES__", page)
+
     def test_changed_files_keep_original_bundle_until_restart(self):
         original = self.request("GET", "/desk.js")
         with patch.object(ui_bundle, "signature", return_value=[]):
