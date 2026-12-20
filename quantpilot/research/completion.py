@@ -139,7 +139,7 @@ def local_bytes(path, limit):
     return path.read_bytes() if path.exists() else b""
 
 
-def exchange(root, request):
+def exchange(root, request, *, packet_only=False):
     key, stamp, op = (request.get(k) for k in ("key", "stamp", "op"))
     if not all(isinstance(v, str) for v in (key, stamp)) or op not in ("inspect", "preview", "save", "freeze"):
         raise ValueError("請指定最新研究與操作")
@@ -172,16 +172,18 @@ def exchange(root, request):
     doc.pop("evidence", None)
     version = catalog.digest([stamp, catalog.digest(report), old, sessions.VERSION])
     result = dict(version=version, cutoff=cutoff, kind=kind, warning=warning, rows=gaps(asset, data, current, cutoff))
-    if op == "inspect":
+    if op == "inspect" and not packet_only:
         return dict(result, template=template(asset, fund, cutoff),
                     content=old or (json.dumps(doc, ensure_ascii=False, indent=2) if doc else ""),
                     example=ledger_example(asset, data, cutoff), versions=frozen.versions(root, key))
-    if request.get("version") != version:
+    if not packet_only and request.get("version") != version:
         raise ValueError("快照或補充檔案已變動，請保留草稿並重新載入")
-    if op == "freeze":
+    if op == "freeze" or packet_only:
         packet = dict(key=key, stamp=stamp, asset=asset, cutoff=cutoff, calendar=sessions.VERSION,
                       manifest=report.get("manifest"), data=dict(data, **{kind: current}),
                       checks=result["rows"], warning=warning)
+        if packet_only:
+            return packet
         return dict(result, frozen=frozen.remember(root, packet))
     candidate, encoded = parse(request.get("content"), key, asset, cutoff, fund)
     approval = catalog.digest([version, candidate])

@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, completion, history, industry, lab, manual, quality, refresh, render, workspace
+from . import analytics, backtests, completion, history, industry, lab, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -251,6 +252,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.root = root.resolve()
         self.jobs = Jobs(self.root)
+        self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
         self.operation_lock = threading.Lock()
         self.lab_lock = threading.Lock()
@@ -386,8 +388,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if self.server.restart_requested:
                     return self.json(409, {"error": "服務正在重新啟動"})
+                if path == "/api/backtest":
+                    try:
+                        return self.json(200, self.server.backtests.dispatch(data))
+                    except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
+                        raise ValueError("請核對回測資料及設定，" + str(exc)) from exc
                 if path == "/api/restart":
-                    if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked():
+                    if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked() or self.server.backtests.running():
                         return self.json(409, {"error": "請等研究完成後再重新啟動服務"})
                     self.server.restart_requested = True
                     self.json(202, {"ok": True})

@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS ledgers(
  run_id TEXT PRIMARY KEY REFERENCES runs(id), version TEXT NOT NULL REFERENCES frozen_inputs(version),
  result_id TEXT NOT NULL REFERENCES objects(id)
 );
+CREATE TABLE IF NOT EXISTS web_backtests(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id), version TEXT NOT NULL REFERENCES frozen_inputs(version),
+ asset TEXT NOT NULL, result_id TEXT NOT NULL REFERENCES objects(id), title TEXT, created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
 

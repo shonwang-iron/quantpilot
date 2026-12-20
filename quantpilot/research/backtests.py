@@ -1,0 +1,329 @@
+"""Historical exploration using frozen inputs. No network calls, forecasts or broker integration."""
+from contextlib import closing
+from decimal import Decimal
+import json
+import re
+import sqlite3
+import threading
+import uuid
+import zlib
+
+from ..quant import catalog
+from ..quant.catalog import frozen
+from ..quant.execution import simulate, rules
+from ..quant.strategies import LABELS, Strategy, drawdowns
+from . import completion, market, quality, sessions
+from .ui_bundle import git_revision
+
+NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
+INDEX = {"TW": ("TWII-TR", "臺灣加權股價報酬指數"), "US": ("SP500-TR", "S&P 500 Total Return")}
+
+
+def connection(root, *, write=False):
+    path = catalog.path(root)
+    if not path.is_file():
+        raise ValueError("尚未儲存回測資料")
+    return closing(sqlite3.connect(path.as_uri()+("?mode=rw" if write else "?mode=ro"), uri=True))
+
+
+def packet(root, config):
+    key, version = config.get("key"), config.get("version")
+    if not isinstance(key, str) or not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}", key):
+        raise ValueError("請選擇研究標的")
+    if version:
+        if not isinstance(version, str) or not re.fullmatch("[a-f0-9]{64}", version):
+            raise ValueError("凍結版本無效")
+        with connection(root) as con:
+            obj = frozen.read(con, version)
+    else:
+        obj = completion.exchange(root, dict(op="inspect", key=key, stamp=config.get("stamp")), packet_only=True)
+    asset = obj["asset"]
+    if obj["key"] != key or asset["market"]+"-"+asset["symbol"] != key or asset["type"] not in ("股票", "ETF"):
+        raise ValueError("需選擇相符的股票或 ETF 快照")
+    if obj["calendar"] != sessions.VERSION:
+        raise ValueError("交易日曆已變更，請重新凍結")
+    return obj
+
+
+def prices(obj):
+    rows = sorted((r for r in obj["data"].get("prices", []) if quality.day(r.get("date"))
+                   and r["date"] <= obj["cutoff"]), key=lambda r:r["date"])
+    if len(rows) < 2:
+        raise ValueError("需至少兩個開市日，請先補齊行情")
+    return rows
+
+
+def describe(root, config):
+    obj = packet(root, config)
+    rows = prices(obj)
+    tail = sessions.recent(rows, obj["asset"]["market"])
+    if len(tail) < 2:
+        raise ValueError("末段行情不足兩個連續開市日，請先補取歷史資料")
+    start = max(len(tail)-252, 19 if len(tail)>=21 else 0)
+    return dict(key=obj["key"], stamp=obj["stamp"], first=rows[0]["date"], end=tail[-1]["date"],
+                start=tail[start]["date"], continuous=len(tail), currency=obj["asset"]["currency"],
+                versions=frozen.versions(root, obj["key"]), fingerprint=catalog.digest(obj))
+
+
+def parameters(config):
+    selected = config.get("strategies")
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= 3 or
+            any(name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
+        raise ValueError("請選擇一至三種策略")
+    if config.get("benchmark") not in ("hold", "dca", "0050"):
+        raise ValueError("比較基準無效")
+    for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
+                            ("settlement",0,30)):
+        rules.integer(config.get(name), low, high)
+    if config["fast"] >= config["slow"]:
+        raise ValueError("短均線天數須小於長均線天數")
+    for name in ("initial","monthly","allocation","fee","minimum","tax","slip","participation"):
+        val = rules.number(config.get(name), name in ("allocation","participation"))
+        cap = 100 if name in ("allocation","participation") else 1000 if name in ("fee","tax","slip") else 10**11
+        if val > cap or val.as_tuple().exponent < -4:
+            raise ValueError("參數超出範圍或超過四位小數")
+    if not rules.number(config["initial"]) and not rules.number(config["monthly"]):
+        raise ValueError("請設定初始資金或每月入金")
+    if not rules.number(config["initial"]) and ("hold" in selected or config["benchmark"] != "dca"):
+        raise ValueError("買進持有需設定正值初始本金")
+    if not rules.number(config["monthly"]) and ("dca" in selected or config["benchmark"] == "dca"):
+        raise ValueError("定期定額需設定每月入金")
+    if rules.day(config["start"]) >= rules.day(config["end"]):
+        raise ValueError("起日必須早於迄日")
+    for name in ("verified_raw_splits", "assume_no_actions"):
+        if type(config.get(name, False)) is not bool:
+            raise ValueError("公司行動確認格式錯誤")
+
+
+def prepare(obj, cfg, ma):
+    key, data, asset = obj["key"], obj["data"], obj["asset"]
+    region, currency = asset["market"], asset["currency"]
+    start, end = cfg["start"], cfg["end"]
+    rows = prices(obj)
+    selected = [r for r in rows if start <= r["date"] <= end]
+    if not selected or selected[0]["date"] != start or selected[-1]["date"] != end:
+        raise ValueError(key+" 起訖日需有行情，請選擇開市日並核對快照範圍")
+    if len(selected) > 3000:
+        raise ValueError("單次上限 3,000 個交易日")
+    prev = sessions.recent([r for r in rows if r["date"] <= start], region)[:-1]
+    history = prev[-(cfg["slow"]-1):] if ma else []
+    if ma and len(history) < cfg["slow"]-1:
+        raise ValueError(f"{key} 均線暖機需要起日前 {cfg['slow']-1} 日，僅有 {len(history)} 日。請延後起日或縮短長均線")
+    dates = [r["date"] for r in history+selected]
+    rules.series(history+selected, region)
+    warnings = [obj["warning"]] if obj.get("warning") else []
+    if any(not quality.positive(r.get("close")) for r in history+selected):
+        raise ValueError(key+" 缺收盤價，暫停均線與權益比較")
+    if any(not quality.positive(r.get("open")) and not r.get("halted") for r in selected):
+        raise ValueError(key+" 缺少未還原開盤價，請縮短期間或補齊日線")
+    if any(not quality.positive(r.get("high")) or not quality.positive(r.get("low")) for r in selected):
+        warnings.append("部分日線缺高低價，圖表改標收盤點")
+    bad = sum(not quality.positive(r.get("volume")) for r in selected)
+    if bad:
+        warnings.append(f"有 {bad} 日成交量為零或缺失，次日無法依前期量成交")
+    ref = market.evidence(data)
+    if not isinstance(ref.get("actions"), list):
+        if not cfg.get("assume_no_actions"):
+            raise ValueError(key+" 缺公司行動清單，請先核對或明示無事件假設")
+        warnings.append("假設缺漏期間沒有公司行動")
+    if any(r.get("kind") not in ("splits","dividends") or not quality.day(r.get("date"))
+           for r in ref.get("actions") or []):
+        raise ValueError("公司行動需先核對類型與日期")
+    actions = catalog.events(key, ref)
+    if any(r["kind"] == "splits" and r["ex_date"] >= dates[0] for r in actions):
+        if not cfg.get("verified_raw_splits"):
+            raise ValueError(key+" 有拆股影響，請先核對原始價格與股息單位，再勾選已核對")
+        warnings.append("依使用者確認的原始價與股息單位計算拆股")
+    events = rules.events(actions, dates, currency)
+    unpaid = sum(k=="dividends" and d>=start and not term[1] for (d,k),term in events.items())
+    if unpaid:
+        warnings.append(f"{unpaid} 筆股息缺入帳日，取得權利後僅列應收")
+    rule = dict(market=region, product=asset["type"], effective=start, lot=cfg["lot"],
+                settlement=cfg["settlement"], participation_pct=cfg["participation"], rounding="half_up",
+                slippage_bps=cfg["slip"], buy_bps=cfg["fee"], sell_bps=cfg["fee"],
+                buy_minimum=cfg["minimum"], sell_minimum=cfg["minimum"], buy_tax_bps=0, sell_tax_bps=cfg["tax"])
+    settings = dict(research_only=True, price_basis="raw", initial=cfg["initial"], decimals=2,
+                    monthly=cfg["monthly"], day=cfg["day"], rules=[rule])
+    if not rules.number(settings["initial"]) and not any(
+            rules.monthly_dates(start, end, cfg["day"])):
+        raise ValueError("所選期間沒有預定入金日")
+    if any(rules.number(settings[k]) != rules.number(settings[k]).quantize(Decimal("0.01"))
+           for k in ("initial","monthly")):
+        raise ValueError("入金金額最多兩位小數")
+    return dict(asset=asset, bars=selected, actions=actions, history=history, events=events, settings=settings,
+                note=dict(key=key, source=ref.get("source") or "本機行情", url=ref.get("url"), stamp=obj["stamp"],
+                          date=obj["cutoff"], count=len(selected), warmup=len(history), warnings=warnings))
+
+
+def reference(obj, rows):
+    # Non-tradable, total-return context only. Never substitute a price index.
+    code, name = INDEX[obj["asset"]["market"]]
+    inp = obj["data"].get("inputs") or {}
+    levels = inp.get("return_levels", {}).get(code, {})
+    if (not inp.get("url") or inp.get("return_currency") != obj["asset"]["currency"] or
+            not quality.day(inp.get("date")) or inp["date"] > obj["cutoff"] or
+            not all(quality.positive(levels.get(r["date"])) and r["date"] <= inp["date"] for r in rows)):
+        return dict(name=name, code=code, reason="缺同幣別、逐日完整的含息序列，未使用價格指數替代")
+    base = levels[rows[0]["date"]]
+    return dict(name=name, code=code, url=inp["url"], values=[100*(levels[r["date"]]/base-1) for r in rows])
+
+
+def plans(root, config):
+    parameters(config)
+    obj = packet(root, config)
+    if config.get("fingerprint") and config["fingerprint"] != catalog.digest(obj):
+        raise ValueError("資料已更新，請重新載入行情範圍")
+    primary = prepare(obj, config, "ma" in config["strategies"])
+    objects, specs = [obj], [primary]
+    if config["benchmark"] == "0050":
+        if obj["asset"]["market"] != "TW":
+            raise ValueError("0050 僅能與台幣標的比較")
+        other = packet(root, dict(key="TW-0050", version=config.get("baseVersion"), stamp=config.get("baseStamp")))
+        objects.append(other)
+        specs.append(prepare(other, config, False))
+        if [r["date"] for r in specs[0]["bars"]] != [r["date"] for r in specs[1]["bars"]]:
+            raise ValueError("基準開市日與策略不一致")
+    return objects, specs
+
+
+def evaluate(spec, name, config, update):
+    model = Strategy(name, config, spec["history"], spec["events"], update)
+    result = simulate(spec["asset"], spec["bars"], [], spec["actions"], spec["settings"], decide=model)
+    result.update(name=LABELS[name], strategy=name, skipped=model.skipped, indicators=model.indicators,
+                  maxDrawdown=drawdowns(result["equity"]))
+    return result
+
+
+class Cancelled(Exception):
+    pass
+
+
+def execute(root, cfg, progress):
+    progress(1, "核對行情與快照")
+    objects, specs = plans(root, cfg)
+    fingerprints = [catalog.digest(obj) for obj in objects]
+    if cfg.get("checked") and fingerprints != cfg["checked"]:
+        raise ValueError("預覽後資料已更新，請重新檢查")
+    progress(5, "凍結資料")
+    versions = [frozen.remember(root, obj) for obj in objects]
+    config = dict(cfg, version=versions[0], fingerprint=versions[0], checked=versions)
+    if len(versions)>1:
+        config["baseVersion"] = versions[1]
+    settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
+                    seed=None, packages="Python 標準函式庫", engine="28.3.1")
+    with catalog.execution(root, settings) as (con, run):
+        n = len(specs[0]["bars"])
+        names = cfg["strategies"]
+        def step(index, name):
+            def update(day):
+                progress(10+int(80*(index+day/n)/(len(names)+1)), f"{name} · {day+1} / {n} 日")
+            return update
+        results = [evaluate(specs[0], name, cfg, step(i,LABELS[name])) for i,name in enumerate(names)]
+        base = "dca" if cfg["benchmark"]=="dca" else "hold"
+        benchmark = evaluate(specs[-1], base, dict(cfg,allocation=100), step(len(names),"比較基準"))
+        benchmark["name"] = specs[-1]["note"]["key"]+" · "+LABELS[base]
+        for result in results:
+            if [(r["date"], r["deposit"]) for r in result["equity"]] != [
+                    (r["date"], r["deposit"]) for r in benchmark["equity"]]:
+                raise ValueError("現金流日期或金額不符，拒絕比較")
+            result["excess"] = float(result["summary"]["returnPct"])-float(benchmark["summary"]["returnPct"])
+        progress(92, "核對每日權益並儲存")
+        report = dict(config=config, notice=NOTICE, sources=[p["note"] for p in specs], results=results,
+                      bars=specs[0]["bars"], benchmark=benchmark, reference=reference(objects[0], specs[0]["bars"]),
+                      calendar=sessions.VERSION, engine=settings["engine"], revision=settings["revision"])
+        checksum = catalog.archive(con, catalog.encode(report).encode())
+        progress(99, "完成對帳")
+        con.execute("INSERT INTO web_backtests VALUES (?,?,?,?,?,?)",
+                    (run,versions[0],cfg["key"],checksum,None,catalog.now()))
+        con.execute("UPDATE runs SET result=? WHERE id=?", (checksum,run))
+    return run
+
+def saved(root, op, data):
+    if op == "list" and not catalog.path(root).exists():
+        return []
+    with connection(root, write=op=="save") as con:
+        if op == "list":
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name='web_backtests'").fetchone():
+                return []
+            return [dict(run=r, key=k, title=t, created=d) for r,k,t,d in con.execute(
+                "SELECT run_id,asset,title,created FROM web_backtests ORDER BY title IS NULL,created DESC")]
+        run = data.get("run")
+        if not isinstance(run, str) or not re.fullmatch("[a-f0-9]{32}", run):
+            raise ValueError("回測識別碼無效")
+        if op == "save":
+            title = data.get("title")
+            if not isinstance(title,str) or not 1 <= len(title.strip()) <= 80:
+                raise ValueError("研究名稱需為 1～80 字")
+            with con:
+                if not con.execute("UPDATE web_backtests SET title=? WHERE run_id=?", (title.strip(),run)).rowcount:
+                    raise ValueError("找不到回測紀錄")
+            return dict(saved=True)
+        row = con.execute("SELECT result_id,content_zlib,title,created FROM web_backtests "
+                          "JOIN objects ON objects.id=result_id WHERE run_id=?", (run,)).fetchone()
+        if not row:
+            raise ValueError("找不到回測紀錄")
+        try:
+            report = json.loads(zlib.decompress(row[1]))
+            if catalog.digest(report) != row[0]:
+                raise ValueError()
+        except (ValueError,zlib.error) as exc:
+            raise ValueError("回測結果校驗失敗") from exc
+        return dict(report, run=run, checksum=row[0], title=row[2], created=row[3])
+
+
+class Jobs:
+    """Single local worker with cooperative cancellation at each closing decision."""
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.state = dict(phase="idle")
+
+    def running(self):
+        with self.lock:
+            return self.state["phase"] == "running"
+
+    def worker(self, cfg):
+        def progress(pct, label):
+            with self.lock:
+                if self.stop.is_set():
+                    raise Cancelled()
+                self.state.update(percent=pct, message=label)
+        try:
+            run = execute(self.root, cfg, progress)
+            end = dict(phase="done", run=run, percent=100, message="回測完成")
+        except Cancelled:
+            end = dict(phase="cancelled", message="已取消，原有回測結果仍可開啟")
+        except Exception as exc:
+            end = dict(phase="failed", message=str(exc) or "執行失敗，請核對資料及設定")
+        with self.lock:
+            self.state.update(end)
+
+    def dispatch(self, data):
+        op = data.get("op")
+        cfg = data.get("config", {})
+        if not isinstance(cfg, dict):
+            raise ValueError("請提供回測設定")
+        if op == "describe":
+            return describe(self.root, cfg)
+        if op == "check":
+            objs, specs = plans(self.root, cfg)
+            return dict(sources=[p["note"] for p in specs], checked=[catalog.digest(obj) for obj in objs])
+        if op in ("save", "open", "list"):
+            return saved(self.root, op, data)
+        with self.lock:
+            if op == "start":
+                if self.state["phase"] == "running":
+                    raise ValueError("已有回測進行中")
+                self.stop.clear()
+                self.state = dict(phase="running", job=uuid.uuid4().hex, percent=0, message="準備執行")
+                threading.Thread(target=self.worker, args=(cfg,), daemon=True).start()
+            elif op == "cancel":
+                if data.get("job") != self.state.get("job") or self.state["phase"] != "running":
+                    raise ValueError("指定回測已結束")
+                if self.state["percent"] >= 99:
+                    raise ValueError("回測已完成對帳")
+                self.stop.set()
+            elif op != "status":
+                raise ValueError("回測操作無效")
+            return dict(self.state)

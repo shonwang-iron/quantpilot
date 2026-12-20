@@ -99,12 +99,12 @@ class Account:
             while lo < hi:
                 mid = (lo+hi+1)//2
                 cost = -rule.quote(side, number(bar["open"], True), mid*rule.lot)["net"]
-                if cost <= self.cash:
+                if cost <= min(self.cash, order.get("budget", self.cash)):
                     lo = mid
                 else:
                     hi = mid-1
             if lo*rule.lot < qty:
-                qty, reason = lo*rule.lot, "可用現金不足"
+                qty, reason = lo*rule.lot, "配置或現金不足" if "budget" in order else "可用現金不足"
         if qty and not reason and qty < wanted:
             reason = "交易單位限制"
         return qty, reason or ("" if qty else "不足交易單位")
@@ -171,17 +171,17 @@ class Account:
                                fees=self.fees, tax=self.tax, slippage=self.slip, costs=self.fees+self.tax+self.slip))
 
 
-def simulate(asset, bars, orders, actions, settings):
+def simulate(asset, bars, orders, actions, settings, *, decide=None):
     """Deterministic offline simulation. Never submit trades. No inferred broker terms."""
     with localcontext() as ctx:
         ctx.prec = 60
         try:
-            return _simulate(asset, bars, orders, actions, settings)
+            return _simulate(asset, bars, orders, actions, settings, decide)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError("帳本資料格式或必要設定缺漏 " + str(exc)) from exc
 
 
-def _simulate(asset, bars, orders, actions, settings):
+def _simulate(asset, bars, orders, actions, settings, decide):
     region = asset["market"]
     if (region not in ("TW", "US") or asset["type"] not in ("股票", "ETF")
             or asset["currency"] != {"TW":"TWD","US":"USD"}[region]):
@@ -197,6 +197,9 @@ def _simulate(asset, bars, orders, actions, settings):
     if (not rules or rules[0].start > dates[0] or len(set(r.start for r in rules)) != len(rules)):
         raise ValueError("需提供自首日起生效且無重複日期的交易規則")
     actions = events(actions, dates, asset["currency"])
+    if decide and orders:
+        raise ValueError("策略與手動委託不得混用")
+    orders = list(orders)
     signals = order_book(orders, set(dates), region)
     initial, monthly = number(settings["initial"]), number(settings.get("monthly", 0))
     if any(n != n.quantize(precision) for n in (initial, monthly)):
@@ -240,6 +243,15 @@ def _simulate(asset, bars, orders, actions, settings):
             ratio = actions[stamp, "splits"]
             last_close = last_close*ratio.denominator/ratio.numerator
         account.close(dict(bar, close=last_close), account.daily[-1] if account.daily else None, deposit)
+        if decide:
+            decision = decide(i, account.daily[-1])
+            if decision:
+                order = order_book([decision], {stamp}, region)[stamp][0]
+                orders.append(decision)
+                order["id"] = len(orders)
+                if "budget" in decision:
+                    order["budget"] = number(decision["budget"], True)
+                outstanding.append(order)
         pending = outstanding+signals.get(stamp, [])
     for order in pending:
         account.orders.append(dict(**order, date=dates[-1], status="到期", constraint="期末無後續開盤", filled=0))
