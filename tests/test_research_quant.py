@@ -2,17 +2,18 @@ import json
 import math
 import tempfile
 import unittest
-from datetime import date, timedelta
+
 from pathlib import Path
 
+from tests.session_samples import dates
 from quantpilot.research import analysis, evaluation, forecast, portfolio, simulation, workspace
 
 
-def prices(n, start=date(2018, 1, 1)):
+def prices(n, market="TW"):
     rows = []
-    for i in range(n):
+    for i, day in enumerate(dates(n, "2018-01-01", market, forward=True)):
         price = 100+i/100+math.sin(i*.31)+math.cos(i*.03)
-        rows.append(dict(date=(start+timedelta(days=i)).isoformat(), close=price, adjusted=price))
+        rows.append(dict(date=day, close=price, adjusted=price))
     return rows
 
 
@@ -127,7 +128,7 @@ class SimulationTests(unittest.TestCase):
 
 class PortfolioTests(unittest.TestCase):
     def test_align_by_both_endpoints_and_skip_breaks(self):
-        rows = prices(85)
+        rows = prices(85, "US")
         peer = rows[:40]+rows[41:]
         out = portfolio.analyze([member("A", rows), member("B", peer)], [30, 70])
         self.assertEqual(out["n"], 82)
@@ -139,7 +140,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertNotIn("risk", portfolio.analyze([member("A", rows[:60])]))
 
     def test_hedge_correlation_and_input_validation(self):
-        rows = prices(110)
+        rows = prices(110, "US")
         inverse = [dict(rows[0])]
         for a, b in zip(rows, rows[1:]):
             inverse.append(dict(b, adjusted=inverse[-1]["adjusted"]*(2-b["adjusted"]/a["adjusted"])))
@@ -157,7 +158,7 @@ class PortfolioTests(unittest.TestCase):
             portfolio.analyze([a, b])
 
     def test_snapshot_cutoff_legacy_preview_and_quality_block(self):
-        rows = prices(150)
+        rows = prices(150, "US")
         with tempfile.TemporaryDirectory() as tmp:
             def write(symbol, stamp):
                 folder = Path(tmp).resolve()/("US-"+symbol)/stamp

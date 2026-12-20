@@ -1,10 +1,12 @@
 import json
 import tempfile
 import unittest
+
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.session_samples import dates
 from quantpilot.research import (instruments, manual, market, providers, quality,
                                 report, schema, workspace)
 
@@ -13,10 +15,11 @@ TW = dict(symbol="0050", name="測試基金", market="TW", type="ETF", currency=
 US = dict(symbol="AAPL", name="測試公司", market="US", type="股票", currency="USD")
 
 
-def prices(count=500, end=None):
+def prices(count=500, end=None, region="TW"):
     last = end or date.today()
-    return [dict(date=(last-timedelta(days=i)).isoformat(), close=100, adjusted=95,
-                 open=99, low=98, high=101, volume=500) for i in reversed(range(count))]
+    days = dates(count, last, region)
+    return [dict(date=d, close=100, adjusted=95,
+                 open=99, low=98, high=101, volume=500) for d in days]
 
 
 def make_overview(asset, data, today):
@@ -26,7 +29,7 @@ def make_overview(asset, data, today):
 
 class WindowTests(unittest.TestCase):
     def test_calendar_windows_and_warmup(self):
-        rows = prices(2400, date(2024, 2, 29))
+        rows = prices(1800, date(2024, 2, 29), "US")
         for months in market.MONTHS:
             window = market.price_window(rows, months, "adjusted", {})
             self.assertFalse(window["partial"])
@@ -46,14 +49,15 @@ class WindowTests(unittest.TestCase):
 
     def test_date_gaps_and_return_basis(self):
         today = date(2026, 1, 9)
-        rows = prices(400, today)
+        rows = [dict(date=d, close=100, adjusted=95, high=101, low=98, volume=500)
+                for d in dates(400, today, "US")]
         rows[-1]["close"] = 98
         rows[-1]["adjusted"] = 95
-        del rows[-8]
+        rows = [r for r in rows if r["date"] != "2026-01-02"]
         view = make_overview(US, dict(prices=rows), today)
         self.assertAlmostEqual(view["returns"]["close"]["7"]["value"], -2)
         self.assertEqual(view["returns"]["adjusted"]["7"]["value"], 0)
-        self.assertEqual(view["returns"]["close"]["7"]["start"], "2026-01-01")
+        self.assertEqual(view["returns"]["close"]["7"]["start"], "2025-12-31")
         self.assertEqual(view["returns"]["close"]["ytd"]["start"], "2025-12-31")
         self.assertEqual(view["range"], [98, 101])
         self.assertEqual(view["drawdown"], 0)
@@ -63,7 +67,7 @@ class WindowTests(unittest.TestCase):
         self.assertNotIn("volatility", short)
 
     def test_same_day_value_only(self):
-        today = date.today()
+        today = date.fromisoformat(dates(1, date.today())[0])
         data = dict(prices=prices(), facts=[
             dict(metric="shares", unit="shares", value=200, period=today.isoformat()),
             dict(metric="dividend_yield", unit="%", value=3, period=today.isoformat(),
@@ -188,7 +192,7 @@ class CompatibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)/"US-AAPL"/"stamp"
             folder.mkdir(parents=True)
-            data = {"prices": prices(800)}
+            data = {"prices": prices(800, region="US")}
             doc = report.build(US, data, None, [])
             doc["research"] = dict(data=data)
             path = folder/"report.json"

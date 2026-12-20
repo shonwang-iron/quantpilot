@@ -14,6 +14,9 @@ from . import ai, feeds, industry, quality, refresh, research_inputs, schema
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
+from ..quant import catalog
+from . import history, market, sessions, simulation
+from .ui_bundle import VERSION, git_revision
 
 
 def read_json(path, default):
@@ -95,13 +98,20 @@ def approve(root, query, token, *, quiet=False):
 
 
 def run(query, root, no_ai=False, retry=None, score_months=None):
+    settings = dict(version=VERSION, revision=git_revision(), retry=retry, no_ai=bool(no_ai or retry),
+                    calendar=sessions.VERSION, seed=simulation.SEED)
+    with catalog.execution(root, settings) as execution:
+        return _run(query, root, no_ai, retry, score_months, execution)
+
+
+def _run(query, root, no_ai, retry, score_months, execution):
     print("正在辨識標的…", flush=True)
     client = Client(progress=lambda message: print(message, flush=True))
     if retry:
-        source, stamp = retry
+        source, stamp = retry[:2]
         original = read_json(refresh.snapshot_path(root, query, stamp), {})
         asset = original["asset"]
-        if asset_key(asset) != query or source not in quality.available(asset):
+        if asset_key(asset) != query or (source != "repair" and source not in quality.available(asset)):
             raise ValueError("來源與研究標的不符")
         no_ai = True
     else:
@@ -113,13 +123,20 @@ def run(query, root, no_ai=False, retry=None, score_months=None):
     print("正在更新公開資料及新聞…", flush=True)
     if retry:
         data = original["research"]["data"]
+        if source == "repair":
+            print("正在重新核對補取預覽…", flush=True)
+            history.apply(original, retry[2], retry[3], client, stamp)
+            data.pop("retry", None)
+            prefixes = ()
+        else:
+            name, _, prefixes = quality.SOURCES[source]
+            print("只重取 " + name + "，其餘資料沿用原快照。", flush=True)
+            client.attempt(name, lambda: refresh.fetch(asset, data, client, source))
+            if client.errors:
+                raise ValueError("；".join(client.errors))
+            data["retry"]["from"] = stamp
+            data.pop("repair", None)
         data.pop("industry", None)
-        name, _, prefixes = quality.SOURCES[source]
-        print("只重取 " + name + "，其餘資料沿用原快照。", flush=True)
-        client.attempt(name, lambda: refresh.fetch(asset, data, client, source))
-        if client.errors:
-            raise ValueError("；".join(client.errors))
-        data["retry"]["from"] = stamp
         client.errors.extend(e for e in original.get("errors", [])
                              if not e.startswith(prefixes + ("AI 網路研究", "L3 補充研究", "未設定 OPENAI_API_KEY")))
     else:
@@ -168,6 +185,14 @@ def run(query, root, no_ai=False, retry=None, score_months=None):
                           "formal_thesis": state.get("formal_thesis"), "pending": state.get("pending")}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     folder = root / key / stamp
+    refs = data.get("sources", [])
+    benchmark = next((s for s in refs if s.get("series") == "benchmark"), {})
+    series = {name: (quality.clean(data.get(name, []), report["date"])[0], ref)
+              for name, ref in (("prices", market.evidence(data)), ("benchmark", benchmark))}
+    report["manifest"] = catalog.record(execution, key, stamp, data, series, refs, client.cache,
+                                         sessions.VERSION, score_months, sessions.schedule(asset["market"]))
+    if retry:
+        refresh.snapshot_path(root, key, retry[1])
     write_report(report, folder)
     state["latest"] = report["snapshot"]
     state["history"] = (state.get("history", []) + [report["snapshot"]])[-1000:]
@@ -189,11 +214,17 @@ def main():
     parser.add_argument("--no-ai", action="store_true", help="停用付費 AI 網路研究")
     parser.add_argument("--score-months", type=int, choices=(3, 12, 36), help="評分期限，預設沿用前次，首次為 12 個月")
     parser.add_argument("--retry-source", choices=quality.SOURCES, help="僅重取指定公開來源")
+    parser.add_argument("--apply-history", nargs=2, metavar=("DATE", "APPROVAL"), help="套用已預覽的單日補取")
     parser.add_argument("--from-stamp", help="最新研究快照時間碼")
     parser.add_argument("--approve-thesis", metavar="ID", help="確認指定待審核論點")
     args = parser.parse_args()
     root = args.output.resolve()
     try:
+        if args.apply_history:
+            if not (args.from_stamp and args.symbol) or args.retry_source or args.approve_thesis:
+                raise ValueError("請指定最新研究快照、標的及補取預覽")
+            run(args.symbol, root, no_ai=True, retry=("repair", args.from_stamp, *args.apply_history))
+            return
         if args.retry_source or args.from_stamp:
             if not (args.retry_source and args.from_stamp and args.symbol) or args.approve_thesis:
                 raise ValueError("需同時提供標的鍵、來源及最新快照時間碼")

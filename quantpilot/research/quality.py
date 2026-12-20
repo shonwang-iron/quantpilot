@@ -120,10 +120,14 @@ def assess(asset, data, errors=(), today=None):
             warnings.append("無交易所收盤可交叉核對")
     stamp = official or end
     calendar = sessions.audit(rows, asset["market"])
+    if calendar["closed"]:
+        warnings.append(f"含 {calendar['closed']} 筆休市日行情，連續報酬已在該處中斷。")
+    if calendar["endStatus"] in ("未知", "休市"):
+        blocks.append("日線末日非已核對開市日，暫停計算")
     if calendar["count"]:
         warnings.append(f"日線缺少 {calendar['count']} 個預期交易日，可能停牌或來源缺漏。日報酬不跨缺口。")
     if not calendar["supported"]:
-        warnings.append("超出內建交易日曆年份，僅排除週末，可能把休市列為缺日。")
+        warnings.append("超出內建交易日曆年份，未知日期不列為缺日或連續報酬。")
     from . import availability, coverage
     excluded = len(data.get("facts", [])) - len(availability.known(data, stamp or today.isoformat(), asset["market"]))
     if excluded:
@@ -155,7 +159,7 @@ def assess(asset, data, errors=(), today=None):
     if not pe_ok:
         warnings.append("本益比與收盤日不同，停用該估值假設")
     health = source_health(asset, data, errors, end, official, bench_errors)
-    if end and (blocks or calendar["count"] or (official and official != end)) and health[0]["status"] == "已取得":
+    if end and (blocks or calendar["count"] or calendar["closed"] or not calendar["supported"] or (official and official != end)) and health[0]["status"] == "已取得":
         health[0]["status"] = "需核對"
     if quote and not official:
         for item in health:

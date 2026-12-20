@@ -1,0 +1,180 @@
+"""Local immutable daily data, source responses and execution history."""
+import hashlib
+import json
+import platform
+import sqlite3
+import uuid
+import zlib
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs(
+ id TEXT PRIMARY KEY, started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
+ settings TEXT NOT NULL, asset TEXT, parent TEXT REFERENCES runs(id),
+ dataset TEXT REFERENCES datasets(id), result TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS objects(
+ id TEXT PRIMARY KEY, content_zlib BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS datasets(
+ id TEXT PRIMARY KEY, manifest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sources(
+ version TEXT PRIMARY KEY, metadata TEXT NOT NULL, raw TEXT REFERENCES objects(id)
+);
+CREATE TABLE IF NOT EXISTS sessions(
+ calendar TEXT NOT NULL, market TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL,
+ timezone TEXT NOT NULL, opens TEXT, closes TEXT, PRIMARY KEY(calendar, market, day)
+);
+CREATE TABLE IF NOT EXISTS versions(
+ run_id TEXT NOT NULL REFERENCES runs(id), series TEXT NOT NULL, version TEXT NOT NULL,
+ previous TEXT, PRIMARY KEY(run_id, series)
+);
+CREATE TABLE IF NOT EXISTS bars(
+ version TEXT NOT NULL, day TEXT NOT NULL, open REAL, high REAL, low REAL, close REAL,
+ volume REAL, adjusted REAL, factor REAL, basis TEXT, PRIMARY KEY(version, day)
+);
+CREATE TABLE IF NOT EXISTS actions(
+ version TEXT NOT NULL, event_id TEXT NOT NULL, kind TEXT NOT NULL, ex_date TEXT,
+ amount REAL, ratio TEXT, announced TEXT, record_date TEXT, payment_date TEXT,
+ PRIMARY KEY(version, event_id)
+);
+CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
+"""
+
+
+def path(root):
+    root = Path(root).resolve()
+    base = root.parent if root.name == "research_output" else root
+    return base / "quant_output" / "catalog.sqlite3"
+
+
+def encode(data):
+    return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def digest(data):
+    return hashlib.sha256(encode(data).encode()).hexdigest()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+@contextmanager
+def execution(root, settings):
+    db = path(root)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    ident = uuid.uuid4().hex
+    try:
+        with closing(sqlite3.connect(db, timeout=10)) as con:
+            con.execute("PRAGMA foreign_keys=ON")
+            if con.execute("PRAGMA user_version").fetchone()[0] > 1:
+                raise ValueError("研究目錄版本較新，請先更新程式")
+            con.executescript(SCHEMA)
+            con.execute("PRAGMA user_version=1")
+            with con:
+                con.execute("INSERT INTO runs(id, started, status, settings) VALUES (?, ?, 'running', ?)",
+                            (ident, now(), encode(dict(settings, python=platform.python_version()))))
+            try:
+                yield con, ident
+            except BaseException as exc:
+                con.rollback()
+                with con:
+                    con.execute("UPDATE runs SET finished=?, status='failed', error=? WHERE id=?",
+                                (now(), type(exc).__name__, ident))
+                raise
+            with con:
+                con.execute("UPDATE runs SET finished=?, status='success' WHERE id=?", (now(), ident))
+    except sqlite3.Error as exc:
+        raise OSError(f"無法更新本機研究目錄 {db}，{exc}") from exc
+
+
+def archive(con, raw):
+    checksum = hashlib.sha256(raw).hexdigest()
+    if not con.execute("SELECT 1 FROM objects WHERE id=?", (checksum,)).fetchone():
+        con.execute("INSERT INTO objects VALUES (?, ?)", (checksum, zlib.compress(raw)))
+    return checksum
+
+
+def factor(row):
+    if not row.get("unadjusted") and row.get("close", 0) > 0 and row.get("adjusted", 0) > 0:
+        return row["adjusted"] / row["close"]
+    return None
+
+
+def events(key, source):
+    unique = {}
+    for item in source.get("actions") or []:
+        kind, value = item.get("kind"), item.get("value")
+        if kind not in ("dividends", "splits"):
+            continue
+        event = dict(kind=kind, ex_date=item.get("date"), amount=value if kind == "dividends" else None,
+                     ratio=value if kind == "splits" else None, announced=item.get("announced"),
+                     record_date=item.get("record_date"), payment_date=item.get("payment_date"))
+        ident = digest([key, event])
+        unique[ident] = dict(event, id=ident)
+    return sorted(unique.values(), key=lambda e: (e["ex_date"] or "", e["id"]))
+
+
+def record(run, key, stamp, data, series, refs, cache, calendar, horizon, schedule):
+    """Called inside the run transaction before publishing the report."""
+    con, ident = run
+    con.execute("BEGIN IMMEDIATE")
+    region = key.split("-", 1)[0]
+    if not con.execute("SELECT 1 FROM sessions WHERE calendar=? AND market=? LIMIT 1",
+                       (calendar, region)).fetchone():
+        con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+                        ((calendar, region, *row) for row in schedule))
+    parent = con.execute("SELECT id, dataset FROM runs WHERE asset=? AND status='success' "
+                         "ORDER BY finished DESC LIMIT 1", (key,)).fetchone()
+    inherited = {}
+    if parent:
+        saved = con.execute("SELECT manifest FROM datasets WHERE id=?", (parent[1],)).fetchone()
+        for source in json.loads(saved[0])["sources"]:
+            if source["raw"] and source["obtained"]:
+                inherited[source["url"], source["obtained"]] = source["raw"]
+    parent = parent[0] if parent else None
+    previous = dict(con.execute("SELECT series, version FROM versions WHERE run_id=?", (parent,)))
+    sources = []
+    for ref in refs:
+        meta = {k: ref.get(k) for k in ("title", "source", "url", "series", "published", "event_date",
+                                        "obtained", "official")}
+        raw = cache.get(meta["url"])
+        meta["raw"] = inherited.get((meta["url"], meta["obtained"]))
+        if not meta["raw"] and isinstance(raw, bytes):
+            meta["raw"] = archive(con, raw)
+        version = digest(meta)
+        con.execute("INSERT OR IGNORE INTO sources VALUES (?,?,?)", (version, encode(meta), meta["raw"]))
+        meta["version"] = version
+        sources.append(meta)
+    versions = {"input": archive(con, encode(data).encode())}
+    for name, (rows, ref) in series.items():
+        if not rows:
+            continue
+        version = versions[name] = digest([key, name, ref.get("url"), rows])
+        if not con.execute("SELECT 1 FROM bars WHERE version=? LIMIT 1", (version,)).fetchone():
+            con.executemany("INSERT INTO bars VALUES (?,?,?,?,?,?,?,?,?,?)", (
+                (version, r["date"], r.get("open"), r.get("high"), r.get("low"), r["close"],
+                 r.get("volume"), r["adjusted"], factor(r), r.get("adjustment_basis") or
+                 ("unknown" if r.get("unadjusted") else "provider")) for r in rows))
+    history = series["prices"][1]
+    actions = events(key, history)
+    version = versions["actions"] = digest([key, history.get("url"), isinstance(history.get("actions"), list), actions])
+    con.executemany("INSERT OR IGNORE INTO actions VALUES (?,?,?,?,?,?,?,?,?)", (
+        (version, e["id"], e["kind"], e["ex_date"], e["amount"], e["ratio"], e["announced"],
+         e["record_date"], e["payment_date"]) for e in actions))
+    manifest = dict(asset=key, calendar=calendar, versions=versions, sources=sources,
+                    usage="本機研究，使用與再散布依各來源條款")
+    dataset = digest(manifest)
+    con.execute("INSERT OR IGNORE INTO datasets VALUES (?,?)", (dataset, encode(manifest)))
+    con.executemany("INSERT INTO versions VALUES (?,?,?,?)",
+                    ((ident, name, v, previous.get(name)) for name, v in versions.items()))
+    location = f"{key}/{stamp}/report.json"
+    settings = json.loads(con.execute("SELECT settings FROM runs WHERE id=?", (ident,)).fetchone()[0])
+    con.execute("UPDATE runs SET asset=?, parent=?, dataset=?, result=?, settings=? WHERE id=?",
+                (key, parent, dataset, location, encode(dict(settings, horizon=horizon)), ident))
+    return dict(run=ident, parent=parent, dataset=dataset, versions=versions, previous=previous,
+                calendar=calendar, sources=len(sources), archived=sum(bool(s["raw"]) for s in sources))

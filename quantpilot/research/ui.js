@@ -29,7 +29,7 @@ async function action(path, data) {
   if (busy) return;
   busy = true; showError(""); setControls();
   try {
-    const startsJob = ["/api/batch","/api/run","/api/retry-source"].includes(path);
+    const startsJob = ["/api/batch","/api/run","/api/retry-source","/api/history/apply"].includes(path);
     if (startsJob) $("log-box").removeAttribute("data-touched");
     await request(path, data);
     if(startsJob) {

@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+
 from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
+from tests.session_samples import dates
 from quantpilot.research import (analytics, coverage, digest, etf, feeds, funds, industry, issuers,
                                  providers, quality, refresh, report, research_inputs)
 
@@ -81,13 +83,15 @@ class SourceTests(unittest.TestCase):
                     self.assertFalse(data["fund"]["holdings_evidence"]["official"])
 
     def test_tracking_contract_for_scores_and_displays(self):
-        rows = [dict(date=(date.fromisoformat(END)-timedelta(days=i)).isoformat(), nav=1, index=2)
+        rows = [dict(date=d, nav=1, index=2) for d in dates(61, END, "US")]
+        self.assertEqual(etf.tracking(rows, END, "US")["n"], 60)
+        calendar_days = [dict(date=(date.fromisoformat(END)-timedelta(days=i)).isoformat(), nav=1, index=2)
                 for i in range(61)]
         base = dict(currency="USD", date=END, benchmark="Test", basis="total_return", tracking=rows)
         fund = dict(index="Test")
         for change in ({}, dict(currency="TWD"), dict(benchmark_currency="EUR"), dict(benchmark="X"),
                        dict(basis="price"), dict(benchmark_basis="price"), dict(date="2025-04-01"),
-                       dict(tracking=rows[:-1]), dict(tracking=rows+[rows[0]])):
+                       dict(tracking=calendar_days), dict(tracking=rows[:-1]), dict(tracking=rows+[rows[0]])):
             inputs = dict(base, **change)
             data = dict(fund=fund, inputs=inputs)
             results = etf.analyse(FUND, data, [], {}, END)

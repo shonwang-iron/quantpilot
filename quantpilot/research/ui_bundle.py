@@ -43,7 +43,8 @@ def sources():
 
 
 def signature():
-    return [(path.name, path.stat().st_mtime_ns) for path in sources()]
+    catalog = ASSETS.parent / "quant" / "catalog" / "__init__.py"
+    return [(str(path.relative_to(ASSETS.parent)), path.stat().st_mtime_ns) for path in sources()+[catalog]]
 
 
 class Bundle:
@@ -51,8 +52,10 @@ class Bundle:
         self.initial = signature()
         digest = hashlib.sha256()
         self.files = {}
-        for name, _ in self.initial:
-            body = (ASSETS / name).read_bytes()
+        for relative, _ in self.initial:
+            path = ASSETS.parent / relative
+            name = path.name
+            body = path.read_bytes()
             digest.update(name.encode() + hashlib.sha256(body).digest())
             if name in FILES:
                 self.files[name] = body

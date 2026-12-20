@@ -1,9 +1,11 @@
 import json
 import tempfile
 import unittest
+
 from datetime import date, timedelta
 from pathlib import Path
 
+from tests.session_samples import dates
 from quantpilot.research import (analysis, digest, forecast, intelligence, manual,
                                  render, report, schema, scoring, workspace)
 
@@ -20,8 +22,8 @@ def event(n, **extra):
 
 
 def daily(n):
-    return [dict(date=(DAY-timedelta(days=i)).isoformat(), adjusted=100, close=100, volume=1000)
-            for i in reversed(range(n))]
+    return [dict(date=day, adjusted=100, close=100, volume=1000)
+            for day in dates(n, DAY)]
 
 
 class ScoreTests(unittest.TestCase):

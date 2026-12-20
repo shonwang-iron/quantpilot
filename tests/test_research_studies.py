@@ -3,10 +3,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import date, timedelta
+
 from pathlib import Path
 from unittest.mock import Mock
 
+from tests.session_samples import dates
 from quantpilot.research import (analysis, instruments, market, profiles, providers,
                                 refresh, research_inputs, technicals, ui_bundle, workspace)
 
@@ -15,9 +16,9 @@ US = dict(type="股票", name="Company", symbol="TEST", currency="USD", market="
 END = "2025-12-31"
 
 
-def bars(n=300):
-    return [dict(date=(date.fromisoformat(END)-timedelta(days=n-1-i)).isoformat(),
-                 open=100, high=101, low=99, close=100, adjusted=100, volume=20) for i in range(n)]
+def bars(n=300, market="TW"):
+    return [dict(date=day,
+                 open=100, high=101, low=99, close=100, adjusted=100, volume=20) for day in dates(n, END, market)]
 
 
 def point(k, end, value, start=None, unit="USD", **extra):
@@ -131,7 +132,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(data["retry"]["id"], "monthly")
 
     def test_etf_partial_holdings_and_tracking(self):
-        rows = bars(65)
+        rows = bars(65, "US")
         data = dict(fund=dict(index="target", holdings_evidence=dict(published=END),
                     holdings=[dict(symbol=str(i), weight=i, sector="科技" if i < 4 else None) for i in range(1, 12)],
                     flow=dict(nav=80, evidence=dict(published=END))),

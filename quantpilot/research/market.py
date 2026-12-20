@@ -52,7 +52,7 @@ def price_window(rows, months, basis, ref, is_index=False):
                 actions=[a for a in ref.get("actions", []) if start <= a["date"] <= end.isoformat()])
 
 
-def returns(rows, field):
+def returns(rows, field, region):
     if not rows:
         return {}
     end = date.fromisoformat(rows[-1]["date"])
@@ -60,7 +60,8 @@ def returns(rows, field):
     cutoffs.update(ytd=date(end.year - 1, 12, 31), year=months_before(end, 12))
     result = {}
     for key, cutoff in cutoffs.items():
-        base = next((r for r in reversed(rows) if r["date"] <= cutoff.isoformat()), None)
+        base = next((r for r in reversed(rows) if r["date"] <= cutoff.isoformat()
+                     and sessions.verified(r["date"], region)), None)
         if base and (cutoff-date.fromisoformat(base["date"])).days <= 7:
             result[key] = dict(value=(rows[-1][field]/base[field]-1)*100, start=base["date"])
     return result
@@ -103,9 +104,9 @@ def overview(asset, data, rows, check, model, today):
     if check["blocks"] or not rows:
         return result
     end = date.fromisoformat(rows[-1]["date"])
-    result["returns"] = {"close": returns(rows, "close")}
+    result["returns"] = {"close": returns(rows, "close", asset["market"])}
     if not is_index:
-        result["returns"]["adjusted"] = returns(rows, "adjusted")
+        result["returns"]["adjusted"] = returns(rows, "adjusted", asset["market"])
     if len(rows) >= 2 and sessions.continuous(rows[-2], rows[-1], asset["market"]):
         result["change"] = 100*(check["price"]/rows[-2]["close"]-1)
         result["previous"] = rows[-2]["date"]

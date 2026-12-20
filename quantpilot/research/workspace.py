@@ -6,7 +6,7 @@ from datetime import date
 from functools import lru_cache
 
 from .analysis import LABELS, financials, latest_facts, technical
-from . import etf, valuation, forecast, industry, schema, market, risk_panel
+from . import history, etf, valuation, forecast, industry, schema, market, risk_panel
 from .instruments import resolve_index, benchmark
 from . import availability, evaluation, sessions, digest, profiles, technicals, portfolio, simulation, analysis
 from .cli import save_json
@@ -168,6 +168,8 @@ def _summary(path, modified):
     snap = report.get("snapshot", {})
     today = date.fromisoformat(report["date"])
     prices, benchmark, check = assess(asset, data, report.get("errors", []), today)
+    check["history"] = history.details(asset, data, prices)
+    check["manifest"] = report.get("manifest")
     check["legacy"] = "quality" not in report
     check["upgrade"] = report.get("quantVersion", 0) < 2
     check["revisions"] = report.get("quality", {}).get("revisions")

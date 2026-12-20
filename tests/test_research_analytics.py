@@ -2,9 +2,11 @@ import json
 import shutil
 import subprocess
 import unittest
-from datetime import date, timedelta
+
+from datetime import date
 from unittest.mock import Mock
 
+from tests.session_samples import dates
 from quantpilot.research import (analytics, capital, industry, quality, refresh,
                                 technicals, ui_bundle)
 
@@ -15,8 +17,8 @@ REF = dict(source="測試", url="https://example.org/series", published=END)
 
 
 def rows(n):
-    return [dict(date=(date.fromisoformat(END)-timedelta(days=n-i-1)).isoformat(),
-                 close=100+i, high=101+i, low=99+i, volume=10, adjusted=100+i) for i in range(n)]
+    return [dict(date=day,
+                 close=100+i, high=101+i, low=99+i, volume=10, adjusted=100+i) for i, day in enumerate(dates(n, END))]
 
 
 class CapitalTests(unittest.TestCase):
@@ -63,7 +65,7 @@ class CapitalTests(unittest.TestCase):
         official = dict(date=END, net_shares={capital.TOTAL: 10})
         flows = capital.institutions(dict(capital=extra, institutions=official), [], END)
         windows = capital.windows(prices, flows, [], extra, END)
-        self.assertEqual([len(r["days"]) for r in windows.values()], [7, 30, 40])
+        self.assertEqual([len(r["days"]) for r in windows.values()], [5, 21, 40])
         self.assertTrue(windows["90"]["partial"])
         w = windows["7"]
         self.assertEqual(w["summary"]["total"], dict(count=2, sum=7))

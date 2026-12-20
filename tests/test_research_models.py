@@ -1,21 +1,23 @@
 import json
 import tempfile
 import unittest
-from datetime import date, timedelta
+
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tests.session_samples import dates
 from quantpilot.research import (analysis, cli, etf, forecast, funds, providers, quality, report,
                                 research_inputs, valuation, workspace)
 
 ASSET = dict(symbol="2330", market="TW", name="測試公司", currency="TWD", type="股票")
 FUND = dict(ASSET, type="ETF", symbol="0056", name="元大高股息")
-TODAY = date.today()
+TODAY = date.fromisoformat(dates(1, date.today())[0])
 
 
 def rows(n=600):
-    return [dict(date=(TODAY-timedelta(days=n-i-1)).isoformat(), close=100+i/100,
-                 adjusted=100+i/100, volume=500000) for i in range(n)]
+    return [dict(date=day, close=100+i/100,
+                 adjusted=100+i/100, volume=500000) for i, day in enumerate(dates(n, TODAY))]
 
 
 def fact(metric, amount, year, unit="元", instant=False):

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, industry, lab, manual, quality, refresh, render, workspace
+from . import analytics, history, industry, lab, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -78,6 +78,14 @@ class Jobs:
         queries = list(dict.fromkeys(workspace.symbol(v) for v in values))
         self._start(queries, use_ai, months=months)
 
+    def repair(self, data):
+        key, stamp, day, approval = (data.get(k) for k in ("key", "stamp", "date", "approval"))
+        if not (all(isinstance(v, str) for v in (key, stamp, day, approval))
+                and quality.day(day) == day and re.fullmatch("[a-f0-9]{64}", approval)):
+            raise ValueError("補取預覽參數無效")
+        refresh.snapshot_path(self.root, key, stamp)
+        self._start([key], False, ("repair", stamp, day, approval))
+
     def retry(self, data):
         key, stamp, source = (data.get(field) for field in ("key", "stamp", "source"))
         if not all(isinstance(x, str) for x in (key, stamp, source)) or source not in quality.SOURCES:
@@ -113,7 +121,9 @@ class Jobs:
             args.extend(["--score-months", str(months)])
         if not use_ai:
             args.append("--no-ai")
-        if retry:
+        if retry and retry[0] == "repair":
+            args.extend(["--from-stamp", retry[1], "--apply-history", *retry[2:]])
+        elif retry:
             args.extend(["--retry-source", retry[0], "--from-stamp", retry[1]])
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         for i, task in enumerate(self.tasks, 1):
@@ -361,13 +371,15 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
-            if path == "/api/lab":
-                if data.get("task") != "environment":
+            if path in ("/api/lab", "/api/history/preview"):
+                if path == "/api/lab" and data.get("task") != "environment":
                     lab.options(data)
                 with self.server.operation_lock:
                     if self.server.restart_requested or not self.server.lab_lock.acquire(blocking=False):
                         return self.json(409, {"error": "研究工具忙碌中，請稍後再試"})
                 try:
+                    if path == "/api/history/preview":
+                        return self.json(200, history.inspect(self.server.root, data))
                     return self.json(200, lab.worker(self.server.root, data))
                 finally:
                     self.server.lab_lock.release()
@@ -402,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(200, workspace.watchlist(self.server.root, data))
                 elif path == "/api/batch":
                     self.server.jobs.batch(data.get("symbols"), data.get("ai", False), data.get("scoreMonths"))
+                elif path == "/api/history/apply":
+                    self.server.jobs.repair(data)
                 elif path == "/api/retry-source":
                     self.server.jobs.retry(data)
                 elif path == "/api/run":

@@ -49,6 +49,21 @@ class UITests(unittest.TestCase):
         return self.request("POST", path, data, {"Content-Type": "application/json",
                             "X-Quantpilot-Token": self.server.token})
 
+    def test_history_api_requires_token_latest_and_review(self):
+        folder, fixture = self.manual_fixture()
+        payload = dict(key=fixture["key"], stamp=fixture["stamp"], date="2025-08-01")
+        for route in ("/api/history/preview", "/api/history/apply"):
+            self.assertEqual(self.request("POST", route, payload)[0], 403)
+            self.assertEqual(self.post(route, dict(payload, key="../"))[0], 400)
+        self.assertEqual(self.post("/api/history/apply", payload)[0], 400)
+        with patch.object(ui.history, "inspect", return_value={"ready": False}) as preview:
+            self.assertEqual(self.post("/api/history/preview", payload)[0], 200)
+            preview.assert_called_once_with(self.root, payload)
+        with patch.object(self.server.jobs, "_start") as start:
+            self.assertEqual(self.post("/api/history/apply", dict(payload, approval="a"*64))[0], 200)
+            start.assert_called_once_with([payload["key"]], False,
+                                         ("repair", payload["stamp"], payload["date"], "a"*64))
+
     def test_lab_is_protected_and_does_not_block_report_reads(self):
         with patch.object(ui.lab, "worker", return_value={"python": "3"}) as worker:
             payload = {"task": "environment"}
