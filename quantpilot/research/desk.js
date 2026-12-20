@@ -150,6 +150,73 @@ function kpi(title,value,note) {
 }
 function band(row) {return row&&row.every(Number.isFinite)?num(row[0])+"% ～ "+num(row[1])+"%":"—";}
 const cases={Bull:"樂觀",Base:"基準",Bear:"悲觀"};
+function historyHealth(item, data, section) {
+  const {calendar:c,history:h,manifest:m}=data.quality;
+  if(!h||!c)return;
+  const factor=v=>Number.isFinite(v)?v.toFixed(7):"未知";
+  const count=s=>s.count+" / "+s.minimum+" 筆"+(s.short?"，尚缺 "+s.short+" 筆":"，已達樣本門檻");
+  const delta=p=>p.date+" · 缺日 "+p.oldGaps+" → "+p.newGaps+" · 模擬樣本 "+p.before.count+" → "+count(p.after);
+  const meta=element("details",undefined,"history-meta");
+  meta.append(element("summary","資料版本與公司行動 · "+(h.covered?h.actions.length+" 筆事件":"來源未提供")),
+    element("p","檢查日曆 "+c.version+" · 末日 "+(c.endStatus||"無行情")+" · 半日市 "+c.halfDays+" · 休市行情 "+c.closed+" · 未知 "+c.unknown));
+  if(c.closed)meta.append(element("p","近期休市行情 "+c.closedDates.join("、"),"quality-warn"));
+  if(m){
+    meta.append(element("p","執行 "+m.run+" · 保存日曆 "+m.calendar),
+      element("p","資料集 "+m.dataset+" · 來源原始回應已存 "+m.archived+" / "+m.sources),
+      modelTable(["資料","版本前 12 碼","與上次成功執行比較"],Object.entries(m.versions).map(([k,v])=>[
+        ({prices:"日線",benchmark:"基準",actions:"公司行動",input:"研究輸入"})[k]||k,v.slice(0,12),
+        !m.previous[k]?"首次記錄":v===m.previous[k]?"相同":"已變更"])));
+  }else meta.append(element("p","舊快照未建立版本清單，重新研究後才會記錄。","muted"));
+  if(h.url)meta.append(referenceLink(h.url,(h.source||"行情來源")+" ↗"));
+  meta.append(element("p","取得 "+(h.obtained||"未知")+" · 來源事件日待核實，未提供的公告、基準或入帳日不推算。還原報酬不再加計股息或分割。","muted"));
+  if(h.actions.length)meta.append(modelTable(["來源除權息日","事件","每股金額（"+data.currency+"）或比例","公告日","基準日","入帳日"],
+    h.actions.map(a=>[a.ex_date,a.kind==="splits"?"分割":"股息",a.ratio??a.amount,a.announced,a.record_date,a.payment_date])));
+  section.append(element("p","蒙地卡羅連續日線 "+count(h.sample)+(h.sample.start?" · 起始 "+h.sample.start:"")+"。其他品質限制仍適用。",
+    h.sample.short?"quality-warn":"muted"),meta);
+  if(h.repair)section.append(element("p","已另存補取版本 · "+delta(h.repair)+" · 原快照 "+h.repair.parent,"quality-state"));
+  if(!h.gaps.length)return;
+  const wrap=element("details",undefined,"history-gap"), select=element("select"), note=element("p"), output=element("div");
+  wrap.open=!!h.sample.short;
+  select.setAttribute("aria-label","選擇歷史缺日");
+  output.setAttribute("aria-live","polite");
+  for(const g of h.gaps)select.add(new Option(g.date,g.date));
+  const preview=button("預覽補取",async()=>{
+    const query={key:item.key,stamp:item.stamp,date:select.value};
+    preview.disabled=select.disabled=true;
+    output.textContent="正在核對來源日線及還原因子…";
+    try{
+      const p=await request("/api/history/preview",query);
+      output.replaceChildren();
+      if(!p.ready){
+        output.append(element("p","保留缺口 · "+p.reason,"quality-warn"));
+        return;
+      }
+      const b=p.bar;
+      output.append(element("p",delta(p)),
+        modelTable(["開","高","低","收","成交量","還原因子","還原價（"+data.currency+"）"],
+          [[b.open,b.high,b.low,b.close,b.volume,factor(p.factor),b.adjusted]]),
+        element("p",b.adjustment_basis==="unit_factor"?"交易所行情，依前後因子 1 推算還原價。":"已比對來源還原價及相鄰因子，非官方還原價。"));
+      for(const s of p.sources)output.append(referenceLink(s.url,s.source+" ↗ "));
+      output.append(element("p","確認後會重取並比對預覽，另存新研究。原報告保留，不啟用付費 AI。"),
+        button("確認補取並另存",()=>action("/api/history/apply",{...query,approval:p.approval}),"run"));
+    }catch(error){output.textContent=error.message;}
+    finally{select.disabled=preview.disabled=false;}
+  },"secondary");
+  function choose(){
+    const g=h.gaps[select.selectedIndex];
+    note.textContent="還原因子（還原價 ÷ 收盤價） · "+g.left+" "+factor(g.before)+" → "+g.right+" "+factor(g.after);
+    preview.disabled=!g.single;
+    output.textContent=g.single?"":"連續缺日須重新取得完整日線。";
+  }
+  select.onchange=choose;
+  choose();
+  const tools=element("div",undefined,"row");
+  tools.append(select,preview);
+  wrap.append(element("summary","歷史缺口與補取預覽 · "+h.gaps.length+" 日"),
+    element("p","預覽只查詢公開行情。停牌、來源缺漏或還原因子無法核對時，保留缺口。","muted"),tools,note,output);
+  section.append(wrap);
+}
+
 function sourceHealth(item, data) {
   const q=data.quality, section=element("section",undefined,"card health");
   const flagged=q.sources.filter(s=>s.status!=="已取得").length;
@@ -161,6 +228,7 @@ function sourceHealth(item, data) {
   const c=q.calendar, rev=q.revisions;
   if(c) section.append(element("p",c.market+" 交易日曆 "+c.first+"–"+c.last+" · 末段連續 "+c.consecutive+" 筆 · 預期缺日 "+c.count+
     (c.count?" · 最近缺日 "+c.latest.join("、")+"。跨缺日報酬已排除，技術指標重新累計。":"。")));
+  historyHealth(item,data,section);
   if(rev){
     const detail=element("details");
     detail.append(element("summary",rev.compared?"與前次共有資料比對 · "+rev.count+" 筆異動":"首次建立修訂比對基準"),

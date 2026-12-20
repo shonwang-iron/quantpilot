@@ -1,0 +1,1 @@
+"""Local quantitative research infrastructure."""

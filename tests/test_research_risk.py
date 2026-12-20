@@ -1,12 +1,14 @@
 """Fixed synthetic snapshots. All portfolio and indicator checks run offline."""
 import json
 import math
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+
 from unittest.mock import patch
 
+from tests.session_samples import dates
 from quantpilot.research import portfolio, providers, risk_panel, workspace, report, refresh
 from quantpilot.research.instruments import resolve_index
 
@@ -15,11 +17,11 @@ DAY = END.isoformat()
 STAMP = "20261218T120000000000Z"
 
 
-def series(n=128):
+def series(n=128, market="US"):
     rows = []
-    for i in range(n):
+    for i, day in enumerate(dates(n, END, market)):
         value = 100+math.sin(i/5)+i/15
-        rows.append(dict(date=(END-timedelta(days=n-i-1)).isoformat(), adjusted=value,
+        rows.append(dict(date=day, adjusted=value,
                          close=value, volume=1000))
     return rows
 
@@ -29,7 +31,7 @@ def fixture(key, holdings=None, legacy=False):
     names = {"0050": "元大台灣50", "0056": "元大高股息", "SPY": "SPDR S&P 500 ETF Trust"}
     asset = resolve_index(code) or dict(market=region, symbol=code, name=names.get(code, code),
             type="ETF" if code in names else "股票", currency="USD" if region == "US" else "TWD")
-    data = dict(prices=series())
+    data = dict(prices=series(market=region))
     if holdings is not None:
         domain = "ssga.com" if region == "US" else "yuantaetfs.com"
         data["fund"] = dict(holdings=[dict(symbol=s, weight=w) for s, w in holdings],

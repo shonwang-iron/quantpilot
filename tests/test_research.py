@@ -1,16 +1,18 @@
 import json
 import tempfile
 import unittest
-from datetime import date, timedelta
+
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.session_samples import dates
 from quantpilot.research import ai, analysis, cli, funds, providers, render, report
 
 
 def prices(n=900):
-    start = date(2020, 1, 1)
-    return [{"date": (start + timedelta(days=i)).isoformat(), "close": 100 + i * .1,
+    days = dates(n, "2025-12-31")
+    return [{"date": days[i], "close": 100 + i * .1,
              "adjusted": 100 + i * .1, "volume": 1000} for i in range(n)]
 
 

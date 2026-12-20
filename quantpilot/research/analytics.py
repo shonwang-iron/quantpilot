@@ -164,7 +164,8 @@ def build(report):
     end = min(check["date"] or cutoff, cutoff)
     extra = data.get("capital", {})
     windows = capital.windows(rows, flows, fund.get("activity", []), extra, end)
-    base = calendar_returns(rows, asset["type"] == "指數")
+    base = calendar_returns([r for r in rows if sessions.verified(r["date"], asset["market"])],
+                            asset["type"] == "指數")
     history = [[r["date"], r["close"]] for r in rows[-253:]] if not check["blocks"] else []
     stable = sessions.recent(rows, asset["market"])
     base["continuousStart"] = stable[0]["date"] if stable else None

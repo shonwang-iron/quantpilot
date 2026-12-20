@@ -23,7 +23,7 @@ def eligible(row, cutoff, market):
                         if isinstance(v, str) and len(v) > 10), None)
     if instant:
         timing = event_time({"published_at": instant}, market)
-        if not timing.get("local_time") or timing["effective_session"] > cutoff:
+        if not timing.get("local_time") or not timing.get("effective_session") or timing["effective_session"] > cutoff:
             return False
         when = when or timing["published"]
     if not when or when > cutoff:

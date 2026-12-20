@@ -1,9 +1,11 @@
 import tempfile
 import unittest
+
 from pathlib import Path
-from datetime import date, timedelta
+from datetime import date
 from unittest.mock import patch
 
+from tests.session_samples import dates
 from quantpilot.research import (analysis, availability, cli, etf, evaluation, portfolio, profiles,
                                  providers, quality, report, schema, sessions, simulation, technicals)
 
@@ -16,8 +18,8 @@ def bar(stamp, price=100):
 
 
 def series(n):
-    start = date(2025, 3, 3)
-    return [bar((start+timedelta(days=i)).isoformat(), 100+i*.01) for i in range(n)]
+    days = dates(88, "2025-05-29", "US") + dates(n-88, "2025-05-30", "US", forward=True)
+    return [bar(day, 100+i*.01) for i, day in enumerate(days)]
 
 
 class SessionTests(unittest.TestCase):

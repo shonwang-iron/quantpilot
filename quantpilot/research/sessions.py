@@ -37,13 +37,57 @@ US = {
     2028: "0117 0221 0414 0529 0619 0704 0904 1123 1225",
 }
 CALENDARS = {"TW": TW, "US": US}
+# Taiwan traded on designated make-up Saturdays through 2018.
+# https://www.cna.com.tw/news/firstnews/201812220236.aspx
+TW_SPECIAL = {"2016-01-30", "2016-06-04", "2016-09-10", "2017-02-18",
+              "2017-06-03", "2017-09-30", "2018-03-31", "2018-12-22"}
 ONE = timedelta(days=1)
+VERSION = "TW-US-2026.12.1"
+
+
+def status(day, market):
+    if day.year not in CALENDARS[market]:
+        return "未知"
+    if not trading(day, market):
+        return "休市"
+    if market == "US" and ((day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29)
+                           or (day.month, day.day) in ((7, 3), (12, 24))):
+        return "半日市"
+    return "開市"
+
+
+def hours(day, market):
+    if status(day, market) in ("未知", "休市"):
+        return None, None
+    if market == "TW":
+        return 540, 810
+    return 570, 780 if status(day, market) == "半日市" else 960
+
+
+def schedule(market):
+    """Freeze exchange-local dates and opening hours alongside each calendar revision."""
+    zone = "Asia/Taipei" if market == "TW" else "America/New_York"
+    def clock(minutes):
+        return None if minutes is None else f"{minutes//60:02}:{minutes%60:02}"
+    for year in CALENDARS[market]:
+        day = date(year, 1, 1)
+        while day.year == year:
+            start, close = hours(day, market)
+            yield day.isoformat(), status(day, market), zone, clock(start), clock(close)
+            day += ONE
+
+
+@lru_cache(maxsize=32768)
+def verified(stamp, market):
+    return status(date.fromisoformat(stamp), market) in ("開市", "半日市")
 
 
 @lru_cache(maxsize=16384)
 def trading(day, market):
-    # Outside calendar coverage assume weekdays may trade. Never infer a holiday from absent prices.
-    return day.weekday() < 5 and f"{day.month:02}{day.day:02}" not in CALENDARS[market].get(day.year, "").split()
+    if market == "TW" and day.isoformat() in TW_SPECIAL:
+        return True
+    return (day.year in CALENDARS[market] and day.weekday() < 5
+            and f"{day.month:02}{day.day:02}" not in CALENDARS[market][day.year].split())
 
 
 def missing(start, end, market):
@@ -56,10 +100,14 @@ def missing(start, end, market):
 
 
 def continuous(a, b, market):
-    return a["date"] < b["date"] and next(missing(a["date"], b["date"], market), None) is None
+    start, end = a["date"], b["date"]
+    return (start < end and verified(start, market) and verified(end, market)
+            and next(missing(start, end, market), None) is None)
 
 
 def recent(rows, market):
+    if rows and not verified(rows[-1]["date"], market):
+        return []
     for i in range(len(rows)-1, 0, -1):
         if not continuous(rows[i-1], rows[i], market):
             return rows[i:]
@@ -71,7 +119,12 @@ def audit(rows, market):
     for a, b in zip(rows, rows[1:]):
         gaps.extend(missing(a["date"], b["date"], market))
     years = CALENDARS[market]
-    return dict(market=market, first=min(years), last=max(years),
+    dates = [r["date"] for r in rows]
+    states = [status(date.fromisoformat(d), market) for d in dates]
+    closed = [d for d, s in zip(dates, states) if s == "休市"]
+    return dict(market=market, first=min(years), last=max(years), version=VERSION,
+                closed=len(closed), closedDates=closed[-10:], unknown=states.count("未知"),
+                halfDays=states.count("半日市"), endStatus=states[-1] if states else None,
                 supported=all(int(r["date"][:4]) in years for r in rows),
                 count=len(gaps), latest=gaps[-10:], consecutive=len(recent(rows, market)))
 
@@ -108,20 +161,21 @@ def event_time(event, market):
     label = "僅日期"
     if stamp:
         minutes = stamp.hour*60 + stamp.minute
-        early = ((day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29)
-                 or (day.month, day.day) in ((7, 3), (12, 24)))
-        start, close = (540, 810) if market == "TW" else (570, 780 if early else 960)
-        if not trading(day, market):
+        start, close = hours(day, market)
+        if start is None:
             label = "休市"
         elif minutes >= close:
             label = "盤後"
             effective += ONE
         else:
             label = "盤前" if minutes < start else "盤中"
-    while not trading(effective, market):
+    while effective.year in CALENDARS[market] and not trading(effective, market):
         effective += ONE
     known = [t for t in (stamp, local_clock(event.get("available_at"), market),
                          local_clock(event.get("obtained"), market)) if t]
-    return dict(published=day.isoformat(), session=label, effective_session=effective.isoformat(),
+    supported = effective.year in CALENDARS[market] and day.year in CALENDARS[market]
+    return dict(published=day.isoformat(), session=label if supported else "日曆未涵蓋",
+                calendar=VERSION, day_type=status(day, market),
+                effective_session=effective.isoformat() if supported else None,
                 local_time=stamp.isoformat() if stamp else None,
                 available_at=max(known).isoformat() if known else None)

@@ -247,6 +247,8 @@ def exchange_bar(asset, client, rows, source, target, quote):
     before = [r for r in rows if r["date"] < target]
     after = [r for r in rows if r["date"] > target]
     if (asset["market"] != "TW" or not before or not after or "actions" not in source
+            or not sessions.continuous(before[-1], {"date": target}, "TW")
+            or not sessions.continuous({"date": target}, after[0], "TW")
             or target not in source.get("missing", [])
             or any(r.get("unadjusted") or r["adjusted"] != r["close"] for r in (before[-1], after[0]))
             or (date.fromisoformat(after[0]["date"])-date.fromisoformat(before[-1]["date"])).days > 7
@@ -254,9 +256,9 @@ def exchange_bar(asset, client, rows, source, target, quote):
         raise ValueError("缺少可核對的還原因子，未併入交易所日線")
     bars, ref = tw_history(asset, client, months=1, asof=date.fromisoformat(target))
     bar = next((r for r in bars if r["date"] == target), None)
-    if (not bar or not all(positive(bar[k]) for k in ("open", "high", "low", "close"))
+    if (not bar or not all(positive(bar.get(k)) for k in ("open", "high", "low", "close", "volume"))
             or not bar["low"] <= min(bar["open"], bar["close"]) <= max(bar["close"], bar["open"]) <= bar["high"]
-            or (target == quote["date"] and not math.isclose(bar["close"], quote["price"]))):
+            or (target == quote.get("date") and not math.isclose(bar["close"], quote["price"]))):
         raise ValueError("交易所日線無法與官方報價核對")
     # The adjusted value is derived, not an independently published adjusted close.
     bar.update(unadjusted=False, adjusted=bar["close"], adjustment_basis="unit_factor", source=ref["url"])
@@ -279,7 +281,7 @@ def reconcile_history(asset, data, client):
     observed = [r for r in old if r["date"] <= target]
     gaps = sorted({d for d in original.get("missing", []) + sessions.audit(observed, market)["latest"]
                    if d <= target and (date.fromisoformat(target) - date.fromisoformat(d)).days <= 7
-                   and sessions.trading(date.fromisoformat(d), market)})
+                   and sessions.verified(d, market)})
     if any(row["date"] == target for row in old) and not gaps:
         return
     def aligned():

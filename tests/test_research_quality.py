@@ -1,10 +1,12 @@
 import json
 import tempfile
 import unittest
+
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.session_samples import dates
 from quantpilot.research import cli, intelligence as intel, providers, quality, refresh, report, workspace
 
 ASSET = dict(symbol="2330", name="台積電", type="股票", market="TW", currency="TWD")
@@ -16,7 +18,7 @@ def stamp(offset=0):
 
 
 def history(n=150):
-    return [dict(date=stamp(i), close=100, adjusted=99) for i in reversed(range(n))]
+    return [dict(date=d, close=100, adjusted=99) for d in dates(n, TODAY)]
 
 
 def story(title, n=0, **kwargs):
@@ -26,20 +28,23 @@ def story(title, n=0, **kwargs):
 
 
 class PriceTests(unittest.TestCase):
+    def setUp(self):
+        self.last, self.end = dates(2, TODAY)
+
     def test_clip_history_without_changing_original(self):
-        data = dict(prices=history(), quote=dict(price=100, date=stamp(1)))
+        data = dict(prices=history(), quote=dict(price=100, date=self.last))
         rows, _, check = quality.assess(ASSET, data)
-        self.assertEqual(rows[-1]["date"], stamp(1))
-        self.assertEqual(data["prices"][-1]["date"], stamp())
+        self.assertEqual(rows[-1]["date"], self.last)
+        self.assertEqual(data["prices"][-1]["date"], self.end)
         self.assertEqual(check["blocks"], [])
         self.assertTrue(check["warnings"])
         built = report.build(ASSET, data, None, [])
         self.assertTrue(built["scenarios"])
-        self.assertEqual(built["charts"][0]["data"][0]["points"][-1]["x"], stamp(1))
+        self.assertEqual(built["charts"][0]["data"][0]["points"][-1]["x"], self.last)
 
     def test_conflicting_or_missing_closes_block_all_models(self):
         for price, rows in ((102, history()), (100, history()[:-1])):
-            data = dict(prices=rows, quote=dict(price=price, date=stamp()))
+            data = dict(prices=rows, quote=dict(price=price, date=self.end))
             fake = dict(scores=[dict(category="technical", score=100, rationale="test", urls=[])])
             built = report.build(ASSET, data, fake, [])
             self.assertTrue(built["quality"]["blocks"])
