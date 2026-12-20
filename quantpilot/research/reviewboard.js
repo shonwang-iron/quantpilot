@@ -33,7 +33,7 @@ function moodTrend(root,mood,days){
   for(const e of events){
     const row=element("div",undefined,"event");
     row.append(element("small",[e.level,e.category,e.status,e.source,"發布 "+(e.timing?.local_time||e.date),e.timing?.session,
-      "可反應 "+(e.timing?.effective_session||"未知"),"首次取得 "+(e.first||"未保存"),"發生 "+(e.actual||"未提供")].filter(Boolean).join(" · ")),
+      "可反應 "+(e.timing?.effective_session||"未知"),"首次取得 "+(e.first||"未保存"),"系統可用 "+(e.signalAt||"時間不足"),"發生 "+(e.actual||"未提供")].filter(Boolean).join(" · ")),
       referenceLink(e.url,e.title),element("p","推估方向 "+e.direction+" · "+(e.method||"方法未載明")+" · 價格反映 "+(e.priced||"未知"),"muted"));
     list.append(row);
   }

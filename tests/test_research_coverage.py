@@ -87,9 +87,12 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(etf.tracking(rows, END, "US")["n"], 60)
         calendar_days = [dict(date=(date.fromisoformat(END)-timedelta(days=i)).isoformat(), nav=1, index=2)
                 for i in range(61)]
-        base = dict(currency="USD", date=END, benchmark="Test", basis="total_return", tracking=rows)
+        base = dict(currency="USD", date=END, benchmark="Test", basis="total_return", tracking=rows,
+                    benchmark_currency="USD", benchmark_basis="total_return", url="https://example.org/nav",
+                    benchmark_url="https://example.org/return")
         fund = dict(index="Test")
-        for change in ({}, dict(currency="TWD"), dict(benchmark_currency="EUR"), dict(benchmark="X"),
+        for change in ({}, dict(benchmark_currency=None), dict(benchmark_basis=None), dict(benchmark_url=None),
+                       dict(currency="TWD"), dict(benchmark_currency="EUR"), dict(benchmark="X"),
                        dict(basis="price"), dict(benchmark_basis="price"), dict(date="2025-04-01"),
                        dict(tracking=calendar_days), dict(tracking=rows[:-1]), dict(tracking=rows+[rows[0]])):
             inputs = dict(base, **change)
@@ -142,14 +145,14 @@ class SourceTests(unittest.TestCase):
 
     def test_earnings_uses_same_period_and_holding_weights(self):
         holdings = [dict(symbol=k, weight=w) for k,w in zip("ABCD", [20, 40, 10, 30])]
-        data = dict(fund=dict(holdings=holdings, holdings_evidence=dict(published=END)),
+        data = dict(fund=dict(holdings=holdings, holdings_evidence=dict(published=END, official=True, url="https://ishares.com/h")),
                     components=[dict(symbol=k, date=END if k!="D" else "2025-01-01", weight=99,
                                      earnings=dict(growth=g, period="2024-12-31" if k!="C" else "2024-09-30"))
                                 for k,g in zip("ABCD", [10, 25, 0, 12])])
-        result = analytics.constituent_growth(data, END)
+        result = analytics.constituent_growth(data, END, FUND)
         self.assertEqual(result["coverage"], 60)
         self.assertEqual(result["growth"], 20)
-        self.assertIsNone(analytics.constituent_growth(data, "2025-04-01"))
+        self.assertIsNone(analytics.constituent_growth(data, "2025-04-01", FUND))
 
     def test_event_categories_keep_unknown_separate(self):
         event = dict(official=True, method="來源分類", score=1)

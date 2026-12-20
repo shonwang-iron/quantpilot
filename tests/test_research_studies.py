@@ -22,6 +22,7 @@ def bars(n=300, market="TW"):
 
 
 def point(k, end, value, start=None, unit="USD", **extra):
+    extra.setdefault("filed", end if len(end) == 10 else "2024-04-15")
     return dict(metric=k, period=end, value=value, start=start, unit=unit,
                 evidence={"source": "測試資料"}, **extra)
 
@@ -72,7 +73,7 @@ class TechnicalTests(unittest.TestCase):
     def test_holiday_event_and_filed_date(self):
         data = [dict(r, date=d) for r, d in zip(bars(2), ["2025-01-03", "2025-01-06"])]
         event = dict(published="2025-01-04", title="週末消息", level="L3")
-        facts = [point("eps", "2024-12-31", 20, filed="2025-01-05"), point("eps", "2025-01-03", 50)]
+        facts = [point("eps", "2024-12-31", 20, filed="2025-01-05"), point("eps", "2025-01-03", 50, filed=None)]
         line = technicals.timeline(data, [event, dict(event, published="2025-01-07")], facts)
         self.assertFalse(line[0]["events"])
         self.assertEqual([r["date"] for r in line[1]["events"]], ["2025-01-04", "2025-01-05"])
@@ -98,7 +99,7 @@ class ProfileTests(unittest.TestCase):
         facts += [point("eps", END, 80, "2025-10-01", filed="2026-01-02"),
                   point("gross_profit", "2025-06-30", 12.5, "2025-04-01"),
                   point("operating_income", "2025-06-30", 20, "2025-04-01", unit="元")]
-        s = profiles.company(US, {}, facts, END)["series"]
+        s = profiles.company(US, {}, facts, "2026-01-02")["series"]
         self.assertFalse(any(r["key"] in ("eps", "operating_margin") for r in s))
         sales = next(r["points"] for r in s if r["key"] == "revenue" and r["basis"] == "單季")
         self.assertEqual(sales[1]["yoy"], 100)
@@ -112,7 +113,7 @@ class ProfileTests(unittest.TestCase):
                  dict(operating_cash_flow=12, capex=-5, net_income=20, operating_income=30, pretax=20, tax=4).items()]
         for d in ("2024-12-31", END):
             facts += [point(k, d, v) for k, v in dict(equity=100, cash=20, debt=40).items()]
-        s = profiles.company(US, {}, facts, END)["series"]
+        s = profiles.company(US, {}, facts, "2026-01-02")["series"]
         m = {r["key"]: r["points"][0]["value"] for r in s}
         self.assertEqual((m["fcf"], m["roe"], m["roic"]), (7, 20, 20))
 
@@ -133,12 +134,13 @@ class ProfileTests(unittest.TestCase):
 
     def test_etf_partial_holdings_and_tracking(self):
         rows = bars(65, "US")
-        data = dict(fund=dict(index="target", holdings_evidence=dict(published=END),
-                    holdings=[dict(symbol=str(i), weight=i, sector="科技" if i < 4 else None) for i in range(1, 12)],
+        data = dict(fund=dict(index="target", holdings_evidence=dict(published=END, official=True, url="https://ssga.com/test"),
+                    holdings=[dict(symbol=chr(64+i), weight=i, sector="科技" if i < 4 else None) for i in range(1, 12)],
                     flow=dict(nav=80, evidence=dict(published=END))),
-                    inputs=dict(benchmark="target", currency="USD", basis="total_return", date=END,
+                    inputs=dict(benchmark="target", benchmark_currency="USD", benchmark_basis="total_return",
+                                url="https://example.org/nav", benchmark_url="https://example.org/index", currency="USD", basis="total_return", date=END,
                                 tracking=[dict(date=r["date"], nav=20, index=3) for r in rows]))
-        asset = dict(US, type="ETF")
+        asset = dict(US, type="ETF", symbol="SPY", name="SPDR S&P 500 ETF Trust")
         p = profiles.profile(asset, data, [], rows, END)
         self.assertEqual((len(p["top"]),p["weight"],p["sectors"],p["premium"]), (10,66,{"科技":6},25))
         self.assertEqual(p["tracking"]["error"], 0)

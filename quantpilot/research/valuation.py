@@ -74,7 +74,7 @@ def distributions(data, history, current, cutoff):
         points = {}
         for r in history:
             d = day(r.get("price_date"))
-            if d and d <= cutoff and positive(r.get(key)):
+            if d and d <= cutoff and (r.get("date") or d) <= cutoff and positive(r.get(key)):
                 points[d] = r[key]
         for r in data.get("multiples", []):
             d = day(r.get("date"))
@@ -103,12 +103,15 @@ def stock(asset, data, fin, check, history):
     financial = any(x in sector for x in ("金融", "銀行", "保險", "證券"))
     flows, balances, eps = years(data.get("facts", []), asset["market"], cutoff)
     metrics, factors = [], defaultdict(list)
-    def add(name, value, unit, period, method):
-        metrics.append(dict(name=name, value=value, unit=unit, period=period, method=method))
+    def add(name, value, unit, period, method, numerator=None, denominator=None):
+        metrics.append(dict(name=name, value=value, unit=unit, period=period, method=method,
+                            numerator=numerator, denominator=denominator))
     def factor(key, name, raw, multiplier, offset=0):
         score = max(0, min(100, offset + multiplier*raw))
         factors[key].append(dict(name=name, raw=raw, multiplier=multiplier, offset=offset, score=score))
     for key, label in (("revenue", "營收"), ("eps", "EPS"), ("fcf", "自由現金流"), ("dividends", "現金股利總額")):
+        if financial and key == "fcf":
+            continue
         series = eps if key == "eps" else {d: abs(r[key]) if key == "dividends" else r[key]
                                          for d, r in flows.items() if key in r}
         for n in (3, 5):
@@ -135,33 +138,36 @@ def stock(asset, data, fin, check, history):
         avg = average(key)
         if income is not None and positive(avg):
             val = 100*income/avg
-            add(label, val, "%", fiscal, "年度淨利／期初期末平均" + ("權益" if key == "equity" else "資產"))
+            add(label, val, "%", fiscal, "年度淨利／期初期末平均" + ("權益" if key == "equity" else "資產"), income, avg)
             if key == "equity":
                 factor("fundamental", label, val, 3, 30)
     if not financial:
         for key, label in (("capex", "資本支出率"), ("operating_income", "營業利益率"), ("fcf", "自由現金流率")):
             if positive(sales) and key in f:
-                add(label, 100*(abs(f[key]) if key == "capex" else f[key])/sales, "%", fiscal, "年度金額／營收")
+                add(label, 100*(abs(f[key]) if key == "capex" else f[key])/sales, "%", fiscal, "年度金額／營收",
+                    abs(f[key]) if key == "capex" else f[key], sales)
         if positive(income) and "operating_cash_flow" in f:
             conversion = f["operating_cash_flow"]/income
-            add("盈餘現金轉換率", conversion*100, "%", fiscal, "年度營業現金流／淨利")
+            add("盈餘現金轉換率", conversion*100, "%", fiscal, "年度營業現金流／淨利", f["operating_cash_flow"], income)
             factor("financial", "盈餘現金轉換率", conversion*100, .8)
         for key, num, title in (("inventory", sales-f["gross_profit"] if sales and "gross_profit" in f else None,
                                 "存貨週轉率"), ("receivables", sales, "應收帳款週轉率")):
             if positive(average(key)) and positive(num):
-                add(title, num/average(key), "次", fiscal, "年度銷貨成本或營收／期初期末平均餘額")
+                add(title, num/average(key), "次", fiscal, "年度銷貨成本或營收／期初期末平均餘額", num, average(key))
         if f.get("interest") and "operating_income" in f:
             cover = f["operating_income"]/abs(f["interest"])
-            add("利息保障倍數", cover, "倍", fiscal, "營業利益／利息費用絕對值")
+            add("利息保障倍數", cover, "倍", fiscal, "營業利益／利息費用絕對值",
+                f["operating_income"], abs(f["interest"]))
             factor("financial", "利息保障倍數", cover, 12.5)
         if all(average(k) is not None for k in ("equity", "cash", "debt")) and positive(f.get("pretax")):
             capital = average("equity")+average("debt")-average("cash")
             tax = f.get("tax", -1)/f["pretax"]
             if capital > 0 and 0 <= tax <= 1 and "operating_income" in f:
                 add("ROIC", 100*f["operating_income"]*(1-tax)/capital, "%", fiscal,
-                    "營業利益 ×（1－有效稅率）／平均投入資本（權益＋有息負債－現金）")
+                    "營業利益 ×（1－有效稅率）／平均投入資本（權益＋有息負債－現金）",
+                    f["operating_income"]*(1-tax), capital)
     if positive(income) and "dividends" in f:
-        add("現金配發率", 100*abs(f["dividends"])/income, "%", fiscal, "支付現金股利／年度淨利")
+        add("現金配發率", 100*abs(f["dividends"])/income, "%", fiscal, "支付現金股利／年度淨利", abs(f["dividends"]), income)
     if "buybacks" in f:
         add("庫藏股支出", abs(f["buybacks"]), asset["currency"], fiscal, "年度現金流量表")
     latest = max(balances, default=None)
@@ -171,7 +177,8 @@ def stock(asset, data, fin, check, history):
             add("淨負債", balance["debt"]-balance["cash"], asset["currency"], latest, "有息負債減現金")
         if positive(balance.get("current_liabilities")) and "current_assets" in balance:
             ratio = balance["current_assets"]/balance["current_liabilities"]
-            add("流動比率", ratio, "倍", latest, "流動資產／流動負債")
+            add("流動比率", ratio, "倍", latest, "流動資產／流動負債",
+                balance["current_assets"], balance["current_liabilities"])
             factor("financial", "流動比率", ratio, 50)
         debt = fin["derived"].get("liabilities_ratio")
         if debt:

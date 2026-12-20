@@ -66,9 +66,9 @@ class SamplingTests(unittest.TestCase):
 
 class BriefTests(unittest.TestCase):
     def setUp(self):
-        self.report = {"asset": {"type": "股票", "name": "測試", "currency": "TWD"},
+        self.report = {"asset": {"type": "股票", "name": "測試", "currency": "TWD", "market": "TW", "symbol": "2330"},
                        "date": "2026-12-18", "sections": [{"blocks": []} for _ in range(18)],
-                       "research": {"data": {"facts": [quarter(2025, 4, 10), quarter(2026, 1, 11)]}}}
+                       "research": {"data": {"facts": [dict(quarter(2025, 4, 10), filed="2026-02-02"), dict(quarter(2026, 1, 11), filed="2026-05-04")]}}}
         self.data = {"key": "TW-2330", "stamp": "stamp"}
 
     def test_presets_and_gaps(self):

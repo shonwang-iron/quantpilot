@@ -59,7 +59,7 @@ def constituent_models(data):
     for m in HORIZONS:
         matched = [w for w in weights if str(m) in w["forecasts"]]
         coverage = sum(r["weight"] for r in matched)
-        if not 90 <= coverage <= 101:
+        if not 90 <= coverage <= 100.000001:
             continue
         bands = []
         for i, case in enumerate(CASES):

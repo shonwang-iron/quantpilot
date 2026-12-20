@@ -214,7 +214,7 @@ function industryEditor(item){
     }catch(e){message.textContent=e.message;}
   };
   details.append(element("p","這是 "+item.key+" 的 industry.json，儲存會取代本機輸入。切換圖表前請儲存。"),
-    element("small","各筆必填 source、date（發布日）、url（HTTPS）。nodes 填 role、name、relation，可加 key。series 填 period（季末）、value（產業營收年增 %）。outlook 填 years、text。peers 填 name、metric、period、unit、value。完整規格見 RESEARCH.md。"),
+    element("small","各筆必填 source、date（發布日）、url（HTTPS）。nodes 填 role、name、relation，可加 key。series 填 period（季末）、value（產業營收年增 %）。非曆年制另填 fiscal_period（YYYY-Q1 至 Q4）及 fiscal_url（財季佐證）。outlook 填 years、text。peers 填 name、metric、period、unit、value。完整規格見 RESEARCH.md。"),
     element("small","進階 indicators 每筆另填 metric、name、unit、period（觀測日）、value、note（口徑與假設）。可補產業規模、市占率、供給、需求、庫存、資本支出、總經、評級、市場預期、年費率、經理費率、地區權重、外資持股、大戶持股、融資餘額、融券餘額。"),
     input,save,message);
   return details;

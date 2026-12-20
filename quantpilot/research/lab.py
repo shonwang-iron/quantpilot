@@ -10,14 +10,14 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import datetime, time, timezone, timedelta
+from datetime import datetime, timezone, timedelta
 from importlib import metadata, util
 from pathlib import Path
 from statistics import mean
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfoNotFoundError
 
 from .. import backtest, compare, feature_strategy, news_data, sentiment
-from . import intelligence, quality
+from . import availability, intelligence, quality, sessions
 
 PROJECT = Path(__file__).resolve().parents[2]
 PACKAGES = {
@@ -77,7 +77,7 @@ def read_snapshot(folder):
     return report
 
 
-def public_records(report):
+def public_records(report, snapshot_at=None):
     """Never pass private prompts, manually pasted answers or AI events into a model."""
     raw = report.get("research", {}).get("data", {}).get("events", [])
     for row in raw:
@@ -85,9 +85,12 @@ def public_records(report):
         if (not title or intelligence.SPAM.search(title) or intelligence.source_tier(row) == "D"
                 or not (row.get("official") or intelligence.related(title, report["asset"]))):
             continue
+        # For old reports the completed snapshot is the earliest provable processing bound.
+        item = dict(row, computed_at=row.get("computed_at") or snapshot_at)
+        ready = availability.available(item, report["asset"]["market"])
         yield dict(title=title, text=title, url=row.get("url") or "", source=row.get("source") or "",
                    published_at=row.get("published_at") or "",
-                   available_at=row.get("available_at") or row.get("obtained") or "")
+                   available_at=ready or "")
 
 
 def read_input(text, symbol):
@@ -122,8 +125,15 @@ def dataset(root, payload):
     cutoff = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
     if "news" in payload:
         raw = read_input(payload["news"], report["asset"]["symbol"])
+        market = report["asset"]["market"]
+        for row in raw:
+            if row.get("available_at"):
+                clocks = [availability.utc(row[k], market) for k in
+                          ("published_at", "available_at", "first_obtained", "obtained", "computed_at")
+                          if row.get(k)]
+                row["available_at"] = max(clocks, key=datetime.fromisoformat) if all(clocks) else ""
         return raw, report, key, cutoff, 0
-    raw = list(public_records(report))
+    raw = list(public_records(report, cutoff.isoformat()))
     count = 1
     # For historical tests recover first observations across previous runs of the same asset.
     if payload.get("task") in ("ridge", "test"):
@@ -131,7 +141,8 @@ def dataset(root, payload):
             if count >= 60:
                 break
             if prev.name < stamp and re.fullmatch(r"\d{8}T\d{12}Z", prev.name) and (prev/"dashboard.html").is_file():
-                raw.extend(public_records(read_snapshot(prev)))
+                when = datetime.strptime(prev.name, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+                raw.extend(public_records(read_snapshot(prev), when.isoformat()))
                 count += 1
     return raw, report, key, cutoff, count
 
@@ -185,14 +196,12 @@ def session_bars(report):
         raise ValueError("行情檢查未通過，實驗暫停。" + "、".join(status["blocks"]))
     if asset.get("type") == "指數":
         raise ValueError("指數無法直接模擬個股成交")
-    tw = asset["market"] == "TW"
-    zone = timezone(timedelta(hours=8)) if tw else ZoneInfo("America/New_York")
     bars = []
     for row in rows[-756:]:
-        opened = datetime.combine(datetime.fromisoformat(row["date"]).date(),
-                                  time(9) if tw else time(9, 30), zone)
-        # Only pre-open news is eligible. Session end is the conservative end-of-day label cutoff.
-        end = opened.replace(hour=23, minute=59, second=59)
+        opened = sessions.boundary(row["date"], asset["market"], False)
+        end = sessions.boundary(row["date"], asset["market"])
+        if not opened or not end:
+            raise ValueError("實驗行情含休市日或未知交易日")
         if not all(quality.positive(row.get(k)) for k in ("open", "high", "low", "close", "adjusted")):
             raise ValueError("快照缺少有效開高低收或還原價，無法模擬交易")
         if not row["low"] <= min(row["open"], row["close"]) <= max(row["open"], row["close"]) <= row["high"]:

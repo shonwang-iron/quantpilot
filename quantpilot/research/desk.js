@@ -217,6 +217,28 @@ function historyHealth(item, data, section) {
   section.append(wrap);
 }
 
+function pointInTime(section,q){
+  const a=q.factAudit, h=q.holdingsAudit;
+  if(q.archivedScore)section.append(element("p","舊版評分與預測保留原結果。以下核對依新版規則重新檢視，重新研究才會產生新版評分。","muted"));
+  if(a?.total){
+    const box=element("details",undefined,"fact-audit");
+    box.append(element("summary","財務時點核對 · "+a.cutoff+" · 採用 "+a.used+" / "+a.total+" 筆"),
+      element("p","依公開日重建，僅有日期的公告順延至下一個開市日。當日交易所收盤估值依行情日列示。","muted"),
+      modelTable(["資料來源","核對結果","筆數"],a.groups),
+      element("p","截至 "+(a.signalClose||"未知收盤時刻")+" 可證明系統已取得並完成處理 "+a.signalCount+" 筆。缺發布日的數值只保存在原始資料中。","muted"));
+    section.append(box);
+  }
+  if(h){
+    const box=element("details",undefined,"holding-audit");
+    box.open=!h.complete;
+    box.append(element("summary","ETF 持股核對 · "+h.use),
+      element("p","持股日 "+(h.date||"未知")+" · 行情日 "+h.cutoff+" · "+(h.verified?"來源已核對":"來源待核實")),
+      modelTable(["原始權重","可辨識權重","當日可用","用途"],[[num(h.raw)+"%",num(h.identified)+"%",num(h.usable)+"%",
+        h.complete?"持股曝險及集中度":h.usable?"僅列已知曝險，不放大權重":"不計入持股分析"]]));
+    if(h.reason)box.append(element("p",h.reason,"quality-warn"));
+    section.append(box);
+  }
+}
 function sourceHealth(item, data) {
   const q=data.quality, section=element("section",undefined,"card health");
   const flagged=q.sources.filter(s=>s.status!=="已取得").length;
@@ -228,6 +250,7 @@ function sourceHealth(item, data) {
   const c=q.calendar, rev=q.revisions;
   if(c) section.append(element("p",c.market+" 交易日曆 "+c.first+"–"+c.last+" · 末段連續 "+c.consecutive+" 筆 · 預期缺日 "+c.count+
     (c.count?" · 最近缺日 "+c.latest.join("、")+"。跨缺日報酬已排除，技術指標重新累計。":"。")));
+  pointInTime(section,q);
   historyHealth(item,data,section);
   if(rev){
     const detail=element("details");
@@ -276,6 +299,18 @@ function sourceHealth(item, data) {
 function moodPanel(data) {
   const section=panel("市場情緒與樣本"), mood=data.moodDetail;
   section.id="mood-panel";
+  const t=data.quality?.timing;
+  if(t){
+    const c=t.counts, audit=element("details",undefined,"timing-audit");
+    audit.open=c.public!==c.research;
+    audit.append(element("summary","30 日樣本核對 · 行情日 "+c.public+" 筆 · 研究日 "+c.research+" 筆"),
+      modelTable(["截止日","樣本口徑","有效事件"],[[t.signalDate,"行情日可反應的公開事件",c.public],
+        [t.researchDate,"研究日近 30 日摘要",c.research],[t.signalDate,"收盤前系統已取得並處理",c.forward]]),
+      element("p","兩個視窗之間移出 "+c.leftWindow+" 筆、新增 "+c.enteredWindow+" 筆。行情日尚不可反應 "+c.delayed+
+        " 筆。公開事件中，系統較晚取得或完成 "+c.late+" 筆，缺時間紀錄 "+c.unknown+" 筆。","muted"),
+      element("p","公開資訊重建用於研究評分。回測另核對當時取得與處理紀錄。","muted"));
+    section.append(audit);
+  }
   const tabs=element("div",undefined,"periods"), view=element("div");
   section.append(tabs,view);
   function display(days) {
@@ -386,13 +421,13 @@ function overlapPanel(item,data) {
       const other=await snapshot(selected);
       if(key!==picker.value)return;
       const a=data.model,b=other.model;
-      if(!a.holdings_date||!b.holdings_date||!a.weight||!b.weight||a.weight>101||b.weight>101){
-        output.textContent="缺少有效持股或持股日期，無法比較。";return;
+      if(!a.holdings_date||a.holdings_date!==b.holdings_date||!a.weight||!b.weight){
+        output.textContent="需有相同持股日且來源核實的有效部位，無法比較。";return;
       }
       const entries=Object.entries(data.holdings).filter(([k])=>other.holdings[k]>0)
         .map(([k,v])=>[k,Math.min(v,other.holdings[k])]).sort((x,y)=>y[1]-x[1]);
       const partial=!a.complete||!b.complete||a.holdings_date!==b.holdings_date;
-      kv(output,partial?"已揭露部位交集（部分或異日）":"同日持股重疊率",num(entries.reduce((s,x)=>s+x[1],0))+"%");
+      kv(output,partial?"已揭露部位交集（部分揭露）":"同日持股重疊率",num(entries.reduce((s,x)=>s+x[1],0))+"%");
       output.append(element("small",a.holdings_date+" 與 "+b.holdings_date+" · 逐檔取較小權重相加，不補足缺漏部位。"));
       if(entries.length){
         output.append(element("small","來源 · "+[data.holdingsSource,other.holdingsSource].map(x=>x||"持股快照").join("／")));

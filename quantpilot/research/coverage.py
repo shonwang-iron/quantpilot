@@ -39,18 +39,18 @@ def matrix(asset, data, cutoff, errors):
     identity = issuers.identify(asset) if fund_mode else None
     adapter = (identity or {}).get("adapter")
     issuer = (identity or {}).get("issuer", "發行商未核對")
-    ref = fund.get("holdings_evidence") or {}
-    total = sum(etf.exposures(fund).values())
+    from . import holdings
+    audit = holdings.check(asset, fund, cutoff) if fund_mode else {}
     add("發行商與持股", ("自動可取" if adapter else "需補充") if fund_mode else "不適用",
-        issuer + (f" · 可識別權重 {total:.2f}%" if total else " · 權重未知"),
-        (ref.get("published") or "日期未知")+"。"+("僅計已揭露部位，未補足至 100%" if adapter else
-         "可用 inputs.json 補充發行商原文與持股，待核實" if identity else "未建立代號對照，停用自動持股與匯入"))
+        issuer+" · "+audit.get("use", "不適用"),
+        ((audit.get("date") or "日期未知")+f"。原始 {audit['raw']:.2f}% · 可用 {audit['usable']:.2f}% "+
+         audit["reason"]) if fund_mode else "不適用")
     stats, reason = etf.benchmark_check(fund, inputs, cutoff, asset["currency"], region) if fund_mode else (None, "")
     add("含息追蹤基準", "需補充" if fund_mode else "不適用", "已核對" if stats else "不可比較", reason)
-    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"]) if fund_mode else (None, {})
+    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"], asset) if fund_mode else (None, {})
     profile = fund.get("profile", {})
     add("基金年度總費用率", ("自動可取" if adapter == "ishares" else "需補充") if fund_mode else "不適用",
-        ("尚無總費用率" if fee is None else f"{fee:g}%") + (" · 生效日未知" if fee is not None and not fee_ref.get("published") else ""),
+        ("尚無總費用率" if fee is None else f"{fee:g}%") + (" · 待核實或生效日未知，僅供描述" if fee is not None and not fee_ref.get("scoreable") else ""),
         "經理費及保管費不能取代總費用率。可補充 inputs.json 的 expense_pct")
     add("經理費與保管費", ("自動可取" if adapter == "yuanta" else "需補充") if fund_mode else "不適用",
         "已有揭露" if profile.get("management") or profile.get("custody") else "待核對", "依發行商規則及費率級距解讀")

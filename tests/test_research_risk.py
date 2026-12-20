@@ -125,7 +125,7 @@ class IndicatorTests(unittest.TestCase):
         data = doc["research"]["data"]
         points = [(r["date"], 30+i/10) for i, r in enumerate(series(22))]+[("2026-12-19", 999)]
         data["macro"] = {key: dict(history=points) for key in ("美國 10 年期公債殖利率", "美元兌新台幣")}
-        data["facts"] = [dict(period="2026-09-30", filed=DAY, unit="USD", metric=k, value=v)
+        data["facts"] = [dict(period="2026-09-30", filed="2026-12-17", unit="USD", metric=k, value=v)
                          for k, v in [("liabilities", 35), ("assets", 100)]]
         data["facts"].append(dict(data["facts"][0], filed="2026-12-19", value=999))
         events = [dict(relevant=True, tier="B", published=DAY, effective_session=DAY, url=str(i),
@@ -147,7 +147,7 @@ class IndicatorTests(unittest.TestCase):
         rows = next(b["rows"] for section in result["sections"] for b in section["blocks"]
                     if b.get("headers", [""])[0] == "八大風險")
         self.assertEqual([r[0] for r in rows], list(portfolio.DISCLOSURES))
-        data = dict(facts=[dict(period="2026-09-30", filed=DAY, unit="USD", metric=key, value=value)
+        data = dict(facts=[dict(period="2026-09-30", filed="2026-12-17", unit="USD", metric=key, value=value)
                            for key, value in [("assets", 80), ("assets", 100), ("liabilities", 20)]])
         panel = risk_panel.panel(doc["asset"], data, series(), dict(multiples=dict(pe=dict(current=15))),
                                 [], DAY, pe_ok=False)

@@ -138,21 +138,25 @@ def financials(facts, price=None):
         ("operating_income", "revenue", "operating_margin"),
         ("liabilities", "assets", "liabilities_ratio")):
         a, b = current.get(numerator), current.get(denominator)
-        if a and b and a["period"] == b["period"] and a.get("start") == b.get("start") and b["value"]:
+        if (a and b and a["period"] == b["period"] and a.get("start") == b.get("start")
+                and a["unit"] == b["unit"] and b["value"]):
             derived[label] = {"value": 100 * a["value"] / b["value"], "unit": "%", "period": a["period"],
-                              "evidence": a["evidence"], "method": numerator + " / " + denominator}
+                              "evidence": a["evidence"], "method": numerator + " / " + denominator,
+                              "numerator": a["value"], "denominator": b["value"]}
     a, b = current.get("operating_cash_flow"), current.get("capex")
     if a and b and a["period"] == b["period"] and a.get("start") == b.get("start") and a["unit"] == b["unit"]:
         derived["free_cash_flow"] = {"value": a["value"] - abs(b["value"]), "unit": a["unit"],
                                      "period": a["period"], "evidence": a["evidence"],
-                                     "method": "營業現金流減購置不動產廠房設備"}
+                                     "method": "營業現金流減購置不動產廠房設備",
+                                     "operands": [a["value"], abs(b["value"])]}
     income, equity = current.get("net_income_ytd"), current.get("parent_equity")
     if (income and equity and income["period"] == equity["period"] and equity["value"] > 0
-            and re.fullmatch(r"\d{4}-Q[1-4]", income["period"])):
+            and income["unit"] == equity["unit"] and re.fullmatch(r"\d{4}-Q[1-4]", income["period"])):
         quarter = int(income["period"][-1])
         derived["roe_annualized"] = {"value": income["value"] * 4 / quarter / equity["value"] * 100,
             "unit": "%", "period": income["period"], "evidence": income["evidence"],
-            "method": "累計歸母淨利年化／期末歸母權益，非平均權益 ROE"}
+            "method": "累計歸母淨利年化／期末歸母權益，非平均權益 ROE",
+            "numerator": income["value"]*4/quarter, "denominator": equity["value"]}
     if price and price > 0:
         quarters = [r for r in facts if r["metric"] == "eps" and r.get("start") and
                     75 <= (date.fromisoformat(r["period"]) - date.fromisoformat(r["start"])).days <= 105]
@@ -163,16 +167,19 @@ def financials(facts, price=None):
                 and quarters[-1]["period"] == current.get("eps", {}).get("period")):
             ttm = sum(r["value"] for r in quarters)
             derived["eps_ttm"] = {"value": ttm, "unit": "USD/shares", "period": quarters[-1]["period"],
-                                   "evidence": quarters[-1]["evidence"], "method": "最近四季稀釋 EPS 合計"}
+                                   "evidence": quarters[-1]["evidence"], "method": "最近四季稀釋 EPS 合計",
+                                   "operands": [r["value"] for r in quarters]}
             if ttm > 0:
                 derived["pe"] = {"value": price/ttm, "unit": "倍", "period": quarters[-1]["period"],
-                                 "evidence": quarters[-1]["evidence"], "method": "最新價格／近四季 EPS"}
+                                 "evidence": quarters[-1]["evidence"], "method": "最新價格／近四季 EPS",
+                                 "numerator": price, "denominator": ttm}
         equity, shares = current.get("equity"), current.get("shares")
         if (equity and shares and equity["period"] == shares["period"] and shares["value"] > 0
                 and equity["value"] > 0):
             derived["pb"] = {"value": price / (equity["value"]/shares["value"]), "unit": "倍",
                              "period": equity["period"], "evidence": equity["evidence"],
-                             "method": "最新價格／每股期末權益"}
+                             "method": "最新價格／每股期末權益",
+                             "numerator": price, "denominator": equity["value"]/shares["value"]}
     comparisons = {}
     for metric in ("revenue", "net_income", "eps", "revenue_ytd", "net_income_ytd", "eps_ytd"):
         a = current.get(metric)
@@ -202,7 +209,8 @@ def financials(facts, price=None):
             b = candidates[0]
             comparisons[metric + "_yoy"] = {"value": 100 * (a["value"] / abs(b["value"]) -
                 b["value"] / abs(b["value"])), "period": a["period"], "unit": "%",
-                "method": "(本期－去年同期) / 去年同期絕對值"}
+                "method": "(本期－去年同期) / 去年同期絕對值",
+                "numerator": a["value"]-b["value"], "denominator": abs(b["value"])}
     return {"latest": current, "derived": derived, "comparisons": comparisons}
 
 

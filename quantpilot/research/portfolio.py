@@ -1,11 +1,7 @@
 """Read-only risk diagnostics from aligned, same-market snapshots. No holdings are traded."""
 from collections import defaultdict
 from math import isfinite, sqrt
-import re
-from urllib.parse import urlsplit
-
-from . import issuers
-from .quality import day, positive
+from . import holdings
 from statistics import correlation, mean, pstdev
 
 from . import sessions
@@ -66,41 +62,8 @@ def stress(dates, returns):
 
 
 def disclosed(asset, fund, cutoff):
-    """First-level weights in percent. Never rescale partial portfolios."""
-    ref = fund.get("holdings_evidence") or {}
-    stamp = day(ref.get("event_date") or ref.get("published"))
-    identity = issuers.identify(asset)
-    try:
-        url = urlsplit(ref.get("url") or "")
-        host = (url.hostname or "").lower()
-    except ValueError:
-        host = ""
-    if not identity or not host or url.scheme != "https" or not (
-            host == identity["domain"] or host.endswith("."+identity["domain"])):
-        return {}, "請核對基金發行商及持股來源"
-    if not stamp or stamp != cutoff or not day(ref.get("published")) or ref["published"] > cutoff:
-        return {}, "需取得與組合基準日相同且當時已發布的持股"
-    if not ref.get("official") or ref.get("supplemental"):
-        return {}, "補充持股尚待官方核實"
-    tw = asset["market"] == "TW"
-    holdings = {}
-    for row in fund.get("holdings") or []:
-        if not isinstance(row, dict):
-            continue
-        code, weight = row.get("symbol"), row.get("weight")
-        if not isinstance(code, str) or not positive(weight):
-            continue
-        code = code.strip().upper()
-        if (not re.fullmatch(r"[0-9]{4,6}[A-Z]?" if tw else r"[A-Z][A-Z0-9.-]{0,14}", code)
-                or code in {"USD", "TWD", "CASH", asset["symbol"]}
-                or row.get("market", asset["market"]) != asset["market"]):
-            continue
-        if code in holdings:
-            return {}, "持股代號重複，需先核對來源"
-        holdings[code] = weight
-    if sum(holdings.values()) > 100.000001:
-        return {}, "持股合計超過 100%，需核對權重"
-    return holdings, "" if holdings else "缺少可辨識持股"
+    audit = holdings.check(asset, fund, cutoff)
+    return audit["weights"], audit["reason"]
 
 
 def lookthrough(members, weights):

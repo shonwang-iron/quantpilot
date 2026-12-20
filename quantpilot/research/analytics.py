@@ -4,7 +4,7 @@ from datetime import date
 from math import log, sqrt
 from statistics import correlation, pstdev
 
-from . import capital, etf, industry, market, sessions
+from . import capital, etf, holdings, industry, market, sessions
 from .quality import assess, day, positive
 
 
@@ -37,7 +37,7 @@ def indicators(sector, macro, cutoff):
             grouped[(r["metric"], r["name"]+(" · "+r["source"] if r.get("automated") else ""), r["unit"])].append(r)
     series = [r for r in sector.get("series", []) if r["date"] <= cutoff]
     for i, r in enumerate(series):
-        stage, why = industry.cycle(series[:i+1], r["period"])
+        stage, why = industry.cycle(series[:i+1], r.get("effective") or cutoff)
         grouped[("產業成長", "營收年增", "%")].append(dict(r, note=stage+" · "+why))
     for name, info in macro.items():
         ref = info.get("evidence", {})
@@ -75,15 +75,15 @@ def relations(series):
     return cells
 
 
-def constituent_growth(data, cutoff):
+def constituent_growth(data, cutoff, asset=None):
     """Weight only matching same-date observations from the same fiscal period."""
     fund = data.get("fund", {})
-    stamp = (fund.get("holdings_evidence") or {}).get("published")
-    weights = etf.exposures(fund)
-    if not stamp or stamp != cutoff or sum(weights.values()) > 101:
+    audit = holdings.check(asset, fund, cutoff)
+    stamp, weights = audit["date"], audit["weights"]
+    if not audit["complete"]:
         return None
     groups = defaultdict(dict)
-    for component in data.get("components", []):
+    for component in holdings.components(asset, data, cutoff):
         item = component.get("earnings") or {}
         code = component.get("symbol")
         end = day(item.get("period"))
@@ -102,8 +102,12 @@ def constituent_growth(data, cutoff):
 def fund_view(asset, data, saved, rows, cutoff):
     fund = data.get("fund", {})
     inputs = data.get("inputs", {})
-    current = capital.fund_snapshot(data, cutoff)
+    cutoff = min(cutoff, rows[-1]["date"]) if rows else cutoff
+    current = capital.fund_snapshot(data, cutoff, asset)
     history = saved or capital.fund_history([], current)
+    positions = [r for r in history.get("positions", []) if r.get("verified") and r["date"] < cutoff]
+    if "positions" in current:
+        positions.append(current["positions"])
     prices = {r["date"]: r["close"] for r in rows}
     activity = []
     for point in history.get("fund", []):
@@ -115,14 +119,14 @@ def fund_view(asset, data, saved, rows, cutoff):
         activity.append(dict(point, premium=premium))
     regions = defaultdict(float)
     if current.get("positions"):
-        for r in fund.get("holdings", []):
+        for r in holdings.view(asset, fund, cutoff)["holdings"]:
             if r.get("region") and positive(r.get("weight")):
                 regions[r["region"]] += r["weight"]
     aligned = (inputs.get("currency") == asset["currency"] and day(inputs.get("date"))
                and inputs["date"] <= cutoff)
     stats, reason = etf.benchmark_check(fund, inputs, min(cutoff, rows[-1]["date"]) if rows else cutoff,
                                         asset["currency"], asset["market"])
-    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"])
+    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"], asset)
     series = []
     if stats:
         tracking = sorted(inputs["tracking"], key=lambda r: r["date"])
@@ -144,11 +148,11 @@ def fund_view(asset, data, saved, rows, cutoff):
                 a, b = dates[0], dates[-1]
                 peers.append(dict(name=name, start=a, end=b, n=len(dates), own=100*(base[b]/base[a]-1),
                                   other=100*(values[b]/values[a]-1)))
-    return dict(positions=[r for r in history.get("positions", []) if r["date"] <= cutoff],
+    return dict(positions=positions, benchmarkUrl=inputs.get("benchmark_url") if stats else None,
                 regions=dict(regions), holdingRef=fund.get("holdings_evidence"), activity=activity,
                 stats=stats, tracking=series, peers=peers, ref=inputs.get("evidence") if aligned else None,
                 fee=fee, feeRef=fee_ref, trackingReason=reason,
-                earnings=constituent_growth(data, min(rows[-1]["date"], cutoff)) if rows else None)
+                earnings=constituent_growth(data, cutoff, asset) if rows else None)
 
 
 def build(report):
@@ -157,9 +161,11 @@ def build(report):
     cutoff = report["date"]
     prices, _, check = assess(asset, data, report.get("errors", []), date.fromisoformat(cutoff))
     rows = market.history_only(prices, check)
+    cutoff = check["date"] or cutoff
     sector = report.get("industry") or industry.analyse(asset, data, {}, cutoff)
+    sector = dict(sector, series=industry.available_series(sector.get("series", []), cutoff, asset["market"]))
     series = indicators(sector, data.get("macro", {}), cutoff)
-    fund = fund_view(asset, data, report.get("fund_history"), rows, cutoff) if asset["type"] == "ETF" else {}
+    fund = fund_view(asset, data, report.get("fund_history"), rows, check["date"] or cutoff) if asset["type"] == "ETF" else {}
     flows = report.get("flows") or capital.institutions(data, [], cutoff)
     end = min(check["date"] or cutoff, cutoff)
     extra = data.get("capital", {})

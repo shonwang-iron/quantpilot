@@ -129,9 +129,10 @@ def assess(asset, data, errors=(), today=None):
     if not calendar["supported"]:
         warnings.append("超出內建交易日曆年份，未知日期不列為缺日或連續報酬。")
     from . import availability, coverage
-    excluded = len(data.get("facts", [])) - len(availability.known(data, stamp or today.isoformat(), asset["market"]))
+    known, audit = availability.select(data, stamp or today.isoformat(), asset["market"])
+    excluded = audit["total"]-len(known)
     if excluded:
-        warnings.append(f"{excluded} 筆財務資料缺發布日或超過基準日，僅保留供查閱，不納入時點計算。")
+        warnings.append(f"{excluded} 筆財務資料未採用，詳見財務時點核對。")
     alignment = data.get("alignment") or {}
     if any(r.get("adjustment_basis") == "unit_factor" for r in rows):
         warnings.append("交易所補取開高低收，前後日還原因子均為 1 且未見除息或分割，補取日還原價按因子 1 推算。")
@@ -154,11 +155,18 @@ def assess(asset, data, errors=(), today=None):
         bench = []
     if data.get("intraday"):
         warnings.append("盤中報價僅供參考，未納入收盤計算")
-    pe_dates = [r.get("period") for r in data.get("facts", []) if r["metric"] == "pe"]
+    pe_dates = [r.get("period") for r in known if r["metric"] == "pe"]
     pe_ok = not pe_dates or stamp in pe_dates
     if not pe_ok:
         warnings.append("本益比與收盤日不同，停用該估值假設")
     health = source_health(asset, data, errors, end, official, bench_errors)
+    if asset["type"] == "ETF" and data.get("fund", {}).get("holdings"):
+        from . import holdings
+        disclosure = holdings.check(asset, data["fund"], stamp or today.isoformat())
+        for item in health:
+            if item["id"] == "holdings" and not disclosure["complete"]:
+                notes = [item.get("detail"), disclosure["reason"] or "未揭露部位不補值"]
+                item.update(status=disclosure["use"], detail="。".join(filter(None, notes)))
     if end and (blocks or calendar["count"] or calendar["closed"] or not calendar["supported"] or (official and official != end)) and health[0]["status"] == "已取得":
         health[0]["status"] = "需核對"
     if quote and not official:
@@ -168,7 +176,7 @@ def assess(asset, data, errors=(), today=None):
     access = coverage.matrix(asset, data, stamp or today.isoformat(), errors)
     check = dict(access=access, date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
                  alignedDate=rows[-1]["date"] if rows else None, alignment=data.get("alignment"),
-                 calendar=calendar, excludedFacts=excluded, warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
+                 calendar=calendar, factAudit=audit, excludedFacts=excluded, warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
                  intraday=data.get("intraday"), retry=data.get("retry"))
     return rows, bench, check
 

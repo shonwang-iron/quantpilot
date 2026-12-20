@@ -6,7 +6,7 @@ from datetime import date
 from functools import lru_cache
 
 from .analysis import LABELS, financials, latest_facts, technical
-from . import history, etf, valuation, forecast, industry, schema, market, risk_panel
+from . import history, holdings, lineage, etf, valuation, forecast, industry, schema, market, risk_panel
 from .instruments import resolve_index, benchmark
 from . import availability, evaluation, sessions, digest, profiles, technicals, portfolio, simulation, analysis
 from .cli import save_json
@@ -148,7 +148,8 @@ def _history(path, modified):
     data = report.get("research", {}).get("data", {})
     prices, bench, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
     rows = market.history_only(prices, check)
-    line = technicals.timeline(rows, report.get("events", []), data.get("facts", []), asset["market"])
+    eligible = availability.known(data, check["date"] or report["date"], asset["market"])
+    line = technicals.timeline(rows, report.get("events", []), eligible, asset["market"])
     return dict(asof=report["date"], asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
                 fund=data.get("fund", {}),
                 inputs=data.get("inputs", {}),
@@ -194,13 +195,19 @@ def _summary(path, modified):
                 tech = dict(block["rows"])
                 break
     metrics = {}
-    facts = [r for r in data.get("facts", []) if (r.get("filed") or "") <= report["date"]
-             and profiles.period_end(r.get("period")) <= report["date"]]
+    cutoff = check["date"] or report["date"]
+    facts = availability.known(data, cutoff, asset["market"])
+    check["factAudit"].update(lineage.audit_summary(asset, data, cutoff))
+    check["timing"] = report.get("timing") or availability.windows(items, report["date"], cutoff, asset["market"])
+    check["archivedScore"] = report.get("version", 1) < 4
     for name, r in latest_facts(facts).items():
         if name in METRICS:
             metrics[METRICS[name] + " · " + basis(r)] = [r["value"], r["unit"], r["period"]]
-    fund = data.get("fund", {})
-    if fund:
+    fund = {}
+    if asset["type"] == "ETF":
+        fund = holdings.view(asset, data.get("fund", {}), cutoff)
+        check["holdingsAudit"] = fund["audit"]
+    if fund.get("holdings"):
         day = (fund.get("holdings_evidence") or {}).get("published")
         for name, key, unit in (("揭露持股", "count", "檔"), ("前五大權重", "top5_weight", "%"),
                                 ("持股揭露權重", "disclosed_weight", "%")):
@@ -211,7 +218,7 @@ def _summary(path, modified):
         tech = {}
     valid = [] if check["blocks"] else sessions.recent(prices, asset["market"])
     model = report.get("model")
-    if model is None:
+    if model is None or asset["type"] == "ETF" or (check["archivedScore"] and data.get("facts")):
         if asset["type"] == "指數":
             model = schema.index_model()
         elif asset["type"] == "ETF":
@@ -241,20 +248,19 @@ def _summary(path, modified):
                "unit": r["unit"], "yoy": r["yoy"], "source": r.get("evidence", {}).get("source")}
               for r in history_rows(facts) if r["metric"] in ("revenue", "eps") and r["basis"] in ("單季", "年度")]
     return {
-        "industry": report.get("industry") or industry.analyse(
-            asset, data, report.get("research", {}).get("ai"), report["date"]),
+        "industry": industry.analyse(asset, data, report.get("research", {}).get("ai"), cutoff),
         "candles": [[p.get(k) for k in ("date", "open", "high", "low", "close", "volume")]
                     for p in visible[-252:]],
         "overview": overview,
         "chartContext": report.get("chartContext") or chart_context(
             data, report.get("research", {}).get("ai"), report["date"], bool(check["blocks"])),
-        "profile": profiles.profile(asset, data, facts, valid, report["date"]),
+        "profile": profiles.profile(asset, data, facts, valid, cutoff),
         "growth": growth,
         "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
         "holdingsSource": (fund.get("holdings_evidence") or {}).get("source"),
         "model": model, "preview": "model" not in report, "rating": rating,
         "reportVersion": report.get("version", 1), "scoreVersion": snap.get("score_version", "legacy"),
-        "holdings": etf.exposures(fund), "performance": report.get("performance", {}),
+        "holdings": fund.get("audit", {}).get("weights", {}), "performance": report.get("performance", {}),
         "risk": report.get("risk") if "risk" in report else forecast.risk(valid, benchmark, asset["market"]),
         "selected": selected, "models": [] if check["blocks"] else report.get("alternatives", selected),
         "name": asset["name"], "type": asset["type"], "currency": asset["currency"],
@@ -266,7 +272,7 @@ def _summary(path, modified):
                                         source=e.get("source"), level=e.get("level", "L1"), status=digest.status(e),
                                         direction=e.get("sentiment") or "未評估", method=e.get("method"),
                                         category=digest.category(e), timing=sessions.event_time(e, asset["market"]),
-                                        first=e.get("first_obtained") or e.get("obtained"),
+                                        first=e.get("first_obtained") or e.get("obtained"), signalAt=availability.available(e, asset["market"]),
                                         actual=e.get("event_date"), priced=e.get("priced_in"), kind=e.get("kind"),
                                         score=e.get("score")) for e in events]),
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),

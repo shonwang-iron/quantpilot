@@ -67,9 +67,10 @@ class WindowTests(unittest.TestCase):
         self.assertNotIn("volatility", short)
 
     def test_same_day_value_only(self):
-        today = date.fromisoformat(dates(1, date.today())[0])
-        data = dict(prices=prices(), facts=[
-            dict(metric="shares", unit="shares", value=200, period=today.isoformat()),
+        today = date(2025, 3, 10)
+        data = dict(prices=prices(500, today, "US"), facts=[
+            dict(metric="shares", unit="shares", value=200, period=today.isoformat(),
+                 published_at="2025-03-10T13:00:00Z"),
             dict(metric="dividend_yield", unit="%", value=3, period=today.isoformat(),
                  filed=(today+timedelta(days=1)).isoformat())])
         v = make_overview(US, data, today)["valuation"]

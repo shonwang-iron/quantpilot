@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS actions(
  amount REAL, ratio TEXT, announced TEXT, record_date TEXT, payment_date TEXT,
  PRIMARY KEY(version, event_id)
 );
+CREATE TABLE IF NOT EXISTS observations(
+ run_id TEXT NOT NULL REFERENCES runs(id), ordinal INTEGER NOT NULL, category TEXT NOT NULL,
+ revision TEXT NOT NULL, metric TEXT, period TEXT, available_utc TEXT, payload TEXT NOT NULL,
+ PRIMARY KEY(run_id, ordinal)
+);
+CREATE INDEX IF NOT EXISTS observations_period ON observations(category, metric, period, available_utc);
+CREATE TABLE IF NOT EXISTS memberships(
+ run_id TEXT NOT NULL REFERENCES runs(id), as_of TEXT NOT NULL, published TEXT NOT NULL,
+ symbol TEXT NOT NULL, weight REAL NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(run_id, symbol)
+);
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
 
@@ -71,10 +81,10 @@ def execution(root, settings):
     try:
         with closing(sqlite3.connect(db, timeout=10)) as con:
             con.execute("PRAGMA foreign_keys=ON")
-            if con.execute("PRAGMA user_version").fetchone()[0] > 1:
+            if con.execute("PRAGMA user_version").fetchone()[0] > 2:
                 raise ValueError("研究目錄版本較新，請先更新程式")
             con.executescript(SCHEMA)
-            con.execute("PRAGMA user_version=1")
+            con.execute("PRAGMA user_version=2")
             with con:
                 con.execute("INSERT INTO runs(id, started, status, settings) VALUES (?, ?, 'running', ?)",
                             (ident, now(), encode(dict(settings, python=platform.python_version()))))
@@ -117,6 +127,18 @@ def events(key, source):
         ident = digest([key, event])
         unique[ident] = dict(event, id=ident)
     return sorted(unique.values(), key=lambda e: (e["ex_date"] or "", e["id"]))
+
+
+def observations(run, records, disclosure=None):
+    """Append audit records in the same transaction as the input dataset."""
+    con, ident = run
+    con.executemany("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)", (
+        (ident, i, r["category"], r["id"], r.get("metric"), r.get("period"), r.get("availableUtc"),
+         encode(r)) for i, r in enumerate(records)))
+    if disclosure:
+        con.executemany("INSERT INTO memberships VALUES (?,?,?,?,?,?)", (
+            (ident, disclosure["date"], disclosure["published"], symbol, weight, disclosure["complete"])
+            for symbol, weight in disclosure["weights"].items()))
 
 
 def record(run, key, stamp, data, series, refs, cache, calendar, horizon, schedule):
