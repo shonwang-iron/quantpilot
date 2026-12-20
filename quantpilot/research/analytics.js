@@ -67,7 +67,8 @@ function signalPlot(root,title,rows,keys,labels,bar=false){
     note:labels.map((l,i)=>l+" "+num(r[keys[i]])).join(" · ")+(r.note?" · "+r.note:""),
     events:r.ref?.url?[{...r.ref,level:"來源",source:r.ref.source||"本機資料",title:r.ref.title||"原文"}]:[]}));
   if(!rows.some(r=>keys.some(k=>Number.isFinite(r[k])))){
-    root.append(element("p","缺少可核對的觀測值。","muted"));return;
+    root.append(element("p","缺少可核對的觀測值。","muted"));
+    chartBrief(root,title,{latest:"無有效樣本",scope:"資料不足，無法繪圖"});return;
   }
   if(!bar){
     if(keys.length>1)root.append(element("small",labels.map((s,i)=>["綠","藍","紫","橘"][i]+" · "+s).join("　")));
@@ -165,14 +166,15 @@ function evidenceSeries(root,series,label){
     view.append(element("p",last.date+" · "+num(last.value)+s.unit+
       (values.length>1?" · 較前期 "+num(last.value-values.at(-2).value)+(s.unit==="%"?" 個百分點":s.unit):" · 缺少可比前期")));
     const list=element("details");list.append(element("summary","逐期原文、發布日期與假設 · "+values.length+" 筆"));
-    const table=modelTable(["資料期","數值","發布","依據與假設","原文"],s.points.slice().reverse().map(r=>[
-      r.period,num(r.value)+s.unit,r.date||"未知",r.note,""]));
+    const table=modelTable(["資料期","數值","發布或取得日","依據與假設","原文"],s.points.slice().reverse().map(r=>[
+      r.period,num(r.value)+s.unit,r.date||"未知",[r.status,r.note].filter(Boolean).join(" · "),""]));
     for(const [i,r] of s.points.slice().reverse().entries())table.querySelector("table").rows[i+1].cells[4].append(referenceLink(r.url,r.source));
     list.append(table);view.append(list);
   });
 }
-function tintCell(cell,value,scale){
-  if(Number.isFinite(value))cell.style.background="color-mix(in srgb,var("+(value>=0?"--accent":"--risk")+") "+
+function tintCell(cell,value,scale,market=false){
+  const color=value===0?"--muted":market?(value>0?"--up":"--down"):(value>0?"--accent":"--risk");
+  if(Number.isFinite(value))cell.style.background="color-mix(in srgb,var("+color+") "+
     Math.min(48,6+Math.abs(value)*42/scale)+"%,var(--card))";
 }
 function industryTrends(root,a,d){
@@ -225,10 +227,22 @@ function industryTrends(root,a,d){
     },"quiet"));
   }));
   root.append(grid,info);
+  chartBrief(root,"產業指標關聯矩陣",{latest:a.relations.length+" 組配對"});
 }
 
 function topicView(root,a,d){
   const events=d.moodDetail.events||[],topics=new Map();
+  const categories=["已確認利多","潛在利多","中立事件","潛在利空","已確認利空","未經證實的傳聞","方向待核對"];
+  const filter=element("div",undefined,"row switches"),matches=element("div",undefined,"review-events");
+  root.append(element("h3","近 90 日事件分類"),element("p","已確認限有明確方向的官方原文，AI 引用或媒體判讀列為潛在。傳聞不計分，無法判讀的事件單獨列出。點選分類檢視原文。","muted"),filter,matches);
+  for(const category of categories){
+    const group=events.filter(e=>e.category===category);
+    const b=button(category+" "+group.length,()=>{
+      for(const el of filter.children)el.setAttribute("aria-pressed",String(el===b));
+      matches.replaceChildren(...group.map(e=>referenceLink(e.url,e.date+" · "+e.source+" · "+e.title)));
+    },"quiet");
+    b.disabled=!group.length;filter.append(b);
+  }
   const rules=[["財報與獲利",/財報|營收|獲利|EPS|earnings|revenue/i],["產能與需求",/產能|需求|訂單|demand|capacity/i],
     ["股利與配息",/配息|股利|dividend/i],["政策與利率",/政策|利率|關稅|tariff|rates/i],["評級與目標價",/評級|目標價|升評|降評|upgrade|downgrade|price target/i]];
   for(const e of events){
@@ -244,6 +258,7 @@ function topicView(root,a,d){
     bar.style.width=100*items.length/peak+"%";track.append(bar);
     row.append(element("span",name),track,element("strong",items.length+" 件"));root.append(row);
   }
+  if(ordered.length)chartBrief(root,"熱門議題",{latest:ordered[0][0]+" · "+peak+" 件"});
   const grid=modelTable(["議題","7 日","30 日","90 日"],ordered.map(([name])=>[name,"","",""]));
   const details=element("div",undefined,"review-events");
   ordered.forEach(([,items],i)=>[7,30,90].forEach((days,j)=>{
@@ -256,12 +271,12 @@ function topicView(root,a,d){
       details.replaceChildren(element("strong",ordered[i][0]+" · "+days+" 日 · "+filtered.length+" 件"));
       for(const e of filtered){
         const row=element("div",undefined,"event");
-        row.append(referenceLink(e.url,e.title),element("small",[e.date,"事件日 "+(e.actual||"未知"),e.source,e.level,e.status,e.direction,e.method,"價格反映 "+(e.priced||"未知")].join(" · ")));
+        row.append(referenceLink(e.url,e.title),element("small",[e.date,"事件日 "+(e.actual||"未知"),e.source,e.level,e.category,e.status,e.direction,e.method,"價格反映 "+(e.priced||"未知")].join(" · ")));
         details.append(row);
       }
     },"quiet"));
   }));
-  if(events.length)root.append(grid,details);else root.append(element("p","未收錄有效日期的事件。"));
+  if(events.length){root.append(grid,details);chartBrief(root,"議題情緒熱圖",{latest:events.length+" 件 · "+topics.size+" 個主題",asof:d.date});}else root.append(element("p","未收錄有效日期的事件。"));
   for(const label of ["評級","市場預期"])evidenceSeries(root,a.series.filter(s=>s.metric===label),label);
   root.append(element("small","評級需註明量尺與方向，預期需為同一目標期間。新聞標題不轉成法人共識。","muted"));
 }
@@ -286,6 +301,7 @@ function fundTrends(root,a,d){
       row.append(element("span",name),track,element("strong",num(value)+"%"));root.append(row);
     }
   }else root.append(element("p",total>101?"地區權重合計異常。":"無可核對的地區配置。","muted"));
+  if(total>0&&total<=101)chartBrief(root,"地區權重",{latest:num(total)+"% 已分類",source:f.holdingRef?.source});
   root.append(element("h3","基金規模與持股歷史"));
   const choices=[
     ["前十大與持股涵蓋率（%）",[f.positions,["top","coverage"],["已揭露前十大","持股涵蓋率"]]],
@@ -305,16 +321,17 @@ function fundTrends(root,a,d){
   });
   root.append(element("p","歷史依本機快照累積。前十大限已揭露部位，僅完整持股計算 HHI。規模以流通單位乘淨值估算，申贖為單位變化乘淨值，分割可能造成偏差。折溢價只採同日淨值與收盤。","muted"));
   if(f.stats)kv(root,d.profile?.index||"追蹤指數","含息差距 "+num(f.stats.difference)+" 個百分點 · 年化追蹤誤差 "+num(f.stats.error)+"%");
-  else root.append(element("p","追蹤品質需同指數、同幣別且至少 61 筆同日含息淨值與指數。","muted"));
+  else root.append(element("p","追蹤品質 · "+f.trackingReason,"muted"));
   root.append(element("h3","同類費用與含息績效"));
   const fees=a.series.filter(s=>["年費率","經理費率"].includes(s.metric)).map(s=>s.points.at(-1));
   if(fees.length){
-    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.ref?.published],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
+    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.feeRef?.published||"生效日不明"],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
     for(const r of fees)datedSource(root,{...r,published:r.date},r.name+" · "+r.note);
   }else root.append(element("p","同類年費率待補充。本基金 "+pct(f.fee),"muted"));
   if(f.peers.length)root.append(modelTable(["同類標的","起日","迄日","共同觀測日","本基金含息","同類含息"],
     f.peers.map(p=>[p.name,p.start,p.end,p.n,pct(p.own),pct(p.other)])));
   else root.append(element("p","同類績效需要至少兩個共同日期的同幣別含息序列。","muted"));
+  if(f.feeRef?.url)datedSource(root,f.feeRef,"總費用率 · "+(f.feeRef.published||"僅記錄取得日 "+f.feeRef.obtained?.slice(0,10)));
   if(f.ref)datedSource(root,f.ref,"同類標的由使用者指定，請核對費用口徑、幣別與比較基準");
 }
 
@@ -323,7 +340,7 @@ function returnView(root,a,d){
   if(!levels.length){root.append(element("p","缺少可驗證歷史價格。"+d.quality.blocks.join("、")));return;}
   const end=levels.at(-1)[0];
   datedSource(root,a.ref,levels[0][0]+" 至 "+end+" · "+basis+"報酬，單位 %");
-  root.append(element("h3","月度報酬熱圖"),element("small","以相鄰月份末筆價格相除。最新月與年度截至末筆資料。綠色為正、橘色為負，缺月留空。選取數值可查起迄日。","muted"));
+  root.append(element("h3","月度報酬熱圖"),element("small","以相鄰月份末筆價格相除。最新月與年度截至末筆資料。台股紅漲綠跌，美股綠漲紅跌。零值中性，缺月留空。選取數值可查起迄日。","muted"));
   const years=[...new Set(levels.map(([stamp])=>stamp.slice(0,4)))].reverse();
   const lookup=new Map(monthly.map(r=>[r.date.slice(0,7),r]));
   const table=modelTable(["年份",...Array.from({length:12},(_,i)=>i+1+" 月"),"年度"],years.map(y=>[y,...Array(13).fill("—")]));
@@ -334,13 +351,14 @@ function returnView(root,a,d){
       const p=j===13?yearly.find(r=>r.date.startsWith(y)):lookup.get(y+"-"+String(j).padStart(2,"0"));
       if(!p)continue;
       const cell=rows[i+1].cells[j];
-      tintCell(cell,p.value,j===13?40:12);
+      tintCell(cell,p.value,j===13?40:12,true);
       const label=(j===13?"年度":"月份")+" · "+p.start+" 至 "+p.date+" · "+pct(p.value);
       const b=button(num(p.value),()=>note.textContent=label,"quiet");
       b.title=label;cell.replaceChildren(b);
     }
   });
   root.append(table,note);
+  chartBrief(root,"月度報酬熱圖",{...chartObservation(monthly,r=>r.value,"%"),source:a.ref?.source});
   signalPlot(root,"年度報酬 · %",yearly,["value"],["年度"],true);
   analysisPicker(root,"滾動期間",[20,60,120,252].map(n=>[n+" 交易日",n]),(plot,n)=>{
     const stable=levels.filter(([date])=>date>=a.returns.continuousStart);

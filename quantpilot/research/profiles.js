@@ -120,11 +120,12 @@ function assetCharts(d){
       row.append(element("span",name),meter,element("span",num(v)+"%"));sector.append(row);
     }
   }else sector.append(element("small","缺產業分類或持股日期。"));
+  if(groups.length)chartBrief(sector,"基金產業權重",{latest:groups[0][0]+" "+num(groups[0][1])+"%",asof:p.holdings.published,source:p.holdings.source});
   const t=p.tracking;
-  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+p.inputs.published:"N/A")+
+  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+(p.feeRef?.published||"僅有取得日"):"N/A")+
     "　收盤折溢價 "+(Number.isFinite(p.premium)?pct(p.premium)+" · "+d.quoteDate:"N/A")),
     element("p",t?t.start+" ～ "+t.end+" · 年化追蹤誤差 "+num(t.error)+"% · 累積差距 "+num(t.difference)+" 百分點":
-      "追蹤誤差 N/A · 需至少 61 筆同幣別含息淨值與實際追蹤指數的配對資料。","muted"));
+      "追蹤誤差 N/A · "+p.trackingReason,"muted"));
   citationRow(sector,[p.holdings,p.flow,p.inputs,p.profile?.evidence]);
   return [card,sector];
 }

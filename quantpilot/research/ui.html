@@ -278,6 +278,9 @@
       let file;
       try {
         if (!check(await version())) return;
+        file = "chartbrief.js";
+        await load(file, "__SRI_CHARTBRIEF__");
+        if (typeof chartBrief !== "function") throw new Error();
         file = "desk.js";
         await load(file, "__SRI_DESK__");
         if (typeof initDesk !== "function" || !(selected instanceof Set)) throw new Error();

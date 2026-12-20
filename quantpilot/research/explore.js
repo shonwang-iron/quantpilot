@@ -17,15 +17,16 @@ function heatmap(grid,target,currency,months=12){
     cell.style.background="color-mix(in srgb, var("+(delta>=0?"--accent":"--red")+") "+Math.min(32,Math.abs(delta)*2)+"%, var(--card))";
     cell.append(element("small"," "+(delta>0?"+":"")+num(delta)+"%"));
   }
+  chartBrief(grid,"估值敏感度",{latest:"中心 "+num(target)+" "+currency,scope:months+" 個月假設，百分比相對中心"});
   grid.prepend(element("small",months+" 個月情境 · "+currency+" · 色階及百分比為相對中心假設的差距"));
   return grid;
 }
-function canvas(root,label,height=300){
+function canvas(root,label,height=300,meta={}){
   const wrap=element("div",undefined,"scroll figure"),ns="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(ns,"svg");
   svg.setAttribute("viewBox","0 0 840 "+height);
   svg.setAttribute("aria-label",label);
-  wrap.append(svg);root.append(wrap);
+  wrap.append(svg);root.append(wrap);chartBrief(root,label.split("，")[0],meta);
   function shape(tag,attrs,text){
     const a=document.createElementNS(ns,tag);
     for(const [key,v] of Object.entries(attrs))a.setAttribute(key,v);
@@ -39,7 +40,7 @@ function holdingMap(root,entries,title){
   if(!(total>0&&total<=101)){root.append(element("p","缺少有效持股權重。"));return;}
   const out=element("p",undefined,"readout");
   root.append(element("small",title+" · 面積按圖內合計 "+num(total)+"% 正規化，未揭露部位不在圖內。"),out);
-  const {shape}=canvas(root,title,250);
+  const {shape}=canvas(root,title,250,{latest:"已揭露合計 "+num(total)+"%"});
   function split(list,x,y,w,h){
     if(list.length>1){
       const sum=list.reduce((a,b)=>a+b[1],0);
@@ -65,7 +66,11 @@ function observations(root,rows,config){
   if(!rows.length){root.append(element("p","這份快照缺少可比較的資料。","muted"));return;}
   const out=element("div",undefined,"readout");
   out.setAttribute("aria-live","polite");root.append(out);
-  const {shape,svg}=canvas(root,config.title+"，左右鍵查閱資料");
+  const observation=chartObservation(rows,r=>Object.hasOwn(r,"index")?r.index:r.c??r.values[0]);
+  const last=rows.at(-1),meta={...observation,source:last.ref?.source||last.events?.find(e=>e.level==="來源")?.source};
+  if(last.note)meta.latest=last.note;
+  if(last.bands)Object.assign(meta,{asof:null,trend:"不同期限的假設",change:"各期限獨立比較",scope:"情境估值"});
+  const {shape,svg}=canvas(root,config.title+"，左右鍵查閱資料",300,meta);
   const values=rows.flatMap(r=>r.values).filter(Number.isFinite);
   if(!values.length){root.append(element("p","無有效觀測值。"));return;}
   const lo=Math.min(...values),hi=Math.max(...values),span=hi-lo||1;

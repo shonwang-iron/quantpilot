@@ -227,6 +227,7 @@ def _summary(path, modified):
     visible = market.history_only(prices, check)
     claims = [b.get("text", "") for b in schema.section(report, "summary")["blocks"]
               if "AI 引用" in b.get("kind", "")] if sections else []
+    from .report import chart_context
     overview = market.overview(asset, data, visible, check, model, report["date"])
     overview["trend"] = technical(valid).get("state")
     overview["ai"] = claims[:2]
@@ -239,6 +240,8 @@ def _summary(path, modified):
         "candles": [[p.get(k) for k in ("date", "open", "high", "low", "close", "volume")]
                     for p in visible[-252:]],
         "overview": overview,
+        "chartContext": report.get("chartContext") or chart_context(
+            data, report.get("research", {}).get("ai"), report["date"], bool(check["blocks"])),
         "profile": profiles.profile(asset, data, facts, valid, report["date"]),
         "growth": growth,
         "flows": report.get("flows") or industry.flow_history([], data.get("institutions"), report["date"]),
@@ -256,7 +259,7 @@ def _summary(path, modified):
                            events=[dict(title=e["title"], date=e["published"][:10], url=e.get("url"),
                                         source=e.get("source"), level=e.get("level", "L1"), status=digest.status(e),
                                         direction=e.get("sentiment") or "未評估", method=e.get("method"),
-                                        timing=sessions.event_time(e, asset["market"]),
+                                        category=digest.category(e), timing=sessions.event_time(e, asset["market"]),
                                         first=e.get("first_obtained") or e.get("obtained"),
                                         actual=e.get("event_date"), priced=e.get("priced_in"), kind=e.get("kind"),
                                         score=e.get("score")) for e in events]),

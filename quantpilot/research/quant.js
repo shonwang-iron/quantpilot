@@ -97,8 +97,8 @@ function forwardView(root,q,d){
   root.append(modelTable(["月","中位數","50%","80%","95%"],intervals.map((g,i)=>[g.months,pct(g.center),
     ...bounds[i].map(t=>t.bounds.map(pct).join(" ～ "))])));
 }
-function quantAxes(root,title,min,max){
-  const {svg,shape}=canvas(root,title);
+function quantAxes(root,title,min,max,meta={}){
+  const {svg,shape}=canvas(root,title,300,meta);
   if(max===min){max+=1;min-=1;}
   const y=v=>249-213*(v-min)/(max-min);
   for(let i=0;i<=4;i++){
@@ -110,7 +110,7 @@ function quantAxes(root,title,min,max){
 }
 function distributionView(root,s,title,price=0){
   qTitle(root,title);
-  const {shape,y}=quantAxes(root,title,0,Math.max(...s.counts));
+  const {shape,y}=quantAxes(root,title,0,Math.max(...s.counts),{latest:"樣本 "+num(s.n)+" 筆 · VaR 95% "+pct(s.var)});
   const w=706/s.counts.length,span=s.maximum-s.minimum;
   const label=v=>price?num(price*(1+v/100)):pct(v);
   const out=element("small");
@@ -149,10 +149,10 @@ function simulationView(root,q,d){
 }
 function plotTraces(root,s,values){
   const value=r=>s.price*(1+r/100);
-  const {shape,y:scale}=quantAxes(root,"模擬路徑 · 還原報酬等值",value(Math.min(...values)),value(Math.max(...values)));
+  const {shape,y:scale}=quantAxes(root,"模擬路徑 · 還原報酬等值",value(Math.min(...values)),value(Math.max(...values)),{latest:"期末中位報酬 "+pct(s.percentiles[2]),asof:s.end,scope:"區塊重抽模擬"});
   const y=v=>scale(value(v));
   for(const line of s.paths)shape("polyline",{points:line.map((v,i)=>(96+i*706/s.months)+","+y(v)).join(" "),
-    stroke:line.at(-1)<0?"var(--risk)":"var(--accent)",opacity:.44,"stroke-width":1.5,fill:"none"});
+    stroke:line.at(-1)<0?"var(--down)":"var(--up)",opacity:.44,"stroke-width":1.5,fill:"none"});
   return {shape};
 }
 async function portfolioView(root,item,d){
@@ -239,7 +239,7 @@ function portfolioResults(root,p){
     [...map.querySelectorAll("tr")].slice(1).forEach((tr,i)=>{
       p.correlations[i].forEach((v,j)=>tintCell(tr.cells[j+1],v,1));
     });
-    root.append(map);qNote(root,"綠色表示正相關，橘色表示負相關。波動為零時無法估計。");
+    root.append(map);chartBrief(root,"日報酬相關矩陣",{latest:p.n+" 筆配對報酬",asof:p.end});qNote(root,"綠色表示正相關，橘色表示負相關。波動為零時無法估計。");
   }
   analysisPicker(root,"壓力測試標的",rows.slice().reverse().map(r=>[r.name,r]),(view,r)=>{
     distributionView(view,r.distribution,"單日歷史報酬分布（%／筆）");
@@ -250,7 +250,7 @@ function portfolioResults(root,p){
     observed.forEach((t,i)=>{
       const x=96+706*(i+.5)/observed.length,v=t.worst.value;
       draw("rect",{x:x-36,y:Math.min(height(v),height(0)),width:72,height:Math.abs(height(v)-height(0)),
-        fill:v<0?"var(--risk)":"var(--accent)"});
+        fill:v<0?"var(--down)":"var(--up)"});
       draw("text",{x,y:279,"text-anchor":"middle"},t.length+" 日 · "+pct(v));
     });
     view.append(modelTable(["交易日","有效視窗","起日","迄日","最低報酬"],

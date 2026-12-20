@@ -225,5 +225,10 @@ def stock(asset, data, fin, check, history):
         scores[k] = dict(score=mean(p["score"] for p in parts), factors=parts,
                          rationale="等權平均 · "+"、".join(
                              f"{p['name']} {p['raw']:.2f}（{p['score']:.1f} 分）" for p in parts))
-    return dict(metrics=metrics, profile="金融業" if financial else "一般企業", sector=sector, scores=scores,
+    sales_basis = None
+    if not financial and positive(sales) and positive(b.get("shares")) and income is not None:
+        sales_basis = dict(period=fiscal, perShare=sales/b["shares"], margin=100*income/sales,
+                           growth=growth({d: row["revenue"] for d, row in flows.items() if "revenue" in row}, 1))
+    earnings = dict(period=max(eps), growth=growth(eps, 1)) if eps and trailing is not None else None
+    return dict(salesBasis=sales_basis, earnings=earnings, metrics=metrics, profile="金融業" if financial else "一般企業", sector=sector, scores=scores,
                 multiples=buckets, trailing=trailing, growth=growth(eps, 3), dcf=dcf, fiscal=fiscal)

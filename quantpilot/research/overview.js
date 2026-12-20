@@ -216,6 +216,7 @@ function fold(label,render){
 }
 function researchBoard(item,d){
   const board=element("div",undefined,"research-board");
+  board.chartContext=d.chartContext;
   const grid=element("div",undefined,"desk-grid");
   const [history,relative]=historyView(item,d);
   grid.append(relative,insights(item,d));

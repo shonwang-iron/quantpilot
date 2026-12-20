@@ -9,7 +9,7 @@ from quantpilot.research import (analysis, cli, etf, forecast, funds, providers,
                                 research_inputs, valuation, workspace)
 
 ASSET = dict(symbol="2330", market="TW", name="測試公司", currency="TWD", type="股票")
-FUND = dict(ASSET, type="ETF", symbol="0056")
+FUND = dict(ASSET, type="ETF", symbol="0056", name="元大高股息")
 TODAY = date.today()
 
 
@@ -89,6 +89,9 @@ class StockTests(unittest.TestCase):
         result = report.build(ASSET,sample(),None,[])
         self.assertEqual([g["months"] for g in result["scenarios"]],list(analysis.HORIZONS))
         self.assertIn("EPS",result["scenarios"][3]["method"])
+        self.assertAlmostEqual(result["model"]["salesBasis"]["perShare"], 20)
+        self.assertAlmostEqual(result["model"]["salesBasis"]["margin"], 15)
+        self.assertAlmostEqual(result["snapshot"]["earnings"]["growth"], 10)
 
     def test_inputs_are_bounded_and_dated(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,7 +135,8 @@ class ETFTests(unittest.TestCase):
         paired = [dict(date=r["date"],nav=r["close"],index=2*r["close"]) for r in prices]
         data = dict(fund=dict(index="目標", holdings=[dict(symbol=k,weight=50) for k in "AB"],
                               holdings_evidence=dict(published=TODAY.isoformat())),
-                    inputs=dict(tracking=paired,benchmark="目標",date=TODAY.isoformat(),expense_pct=.25))
+                    inputs=dict(tracking=paired, benchmark="目標", date=TODAY.isoformat(), expense_pct=.25,
+                                currency="TWD", basis="total_return", evidence=dict(published=TODAY.isoformat())))
         m = etf.analyse(FUND, data, prices, {}, TODAY.isoformat())
         self.assertAlmostEqual(m["tracking"]["error"],0)
         self.assertAlmostEqual(m["scores"]["costs"]["score"],75)
