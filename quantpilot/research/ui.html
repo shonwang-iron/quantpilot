@@ -63,8 +63,8 @@
     </div>
     <div id="backtest" class="view" hidden>
       <section class="card">
-        <div class="row heading"><h2>歷史探索</h2><span class="bt-badge">未經樣本外驗證</span></div>
-        <p class="muted">僅使用本機資料。收盤產生訊號，最早次日開盤成交。過去表現不保證未來報酬。</p>
+        <div class="row heading"><h2>策略與時序驗證</h2><span class="bt-badge">本機歷史試算</span></div>
+        <p class="muted">僅使用本機資料。一般訊號收盤產生，最早次日開盤成交。停利停損另依開盤及盤中觸價處理。過去表現不保證未來報酬。</p>
         <div class="row bt-saved"><select id="bt-library" aria-label="已儲存回測"></select><button id="bt-open" class="secondary">重開紀錄</button></div>
         <form id="bt-form">
           <fieldset id="bt-fields">
@@ -89,9 +89,51 @@
             <div class="row bt-strategies">
               <label><input type="checkbox" name="strategy" value="hold" checked> ① 買進持有</label>
               <label><input type="checkbox" name="strategy" value="dca" checked> ② 定期定額</label>
+              <label><input type="checkbox" name="strategy" value="drip"> ③ 股息再投入</label>
               <label><input type="checkbox" name="strategy" value="ma" checked> ④ 均線交叉</label>
+              <label><input type="checkbox" name="strategy" value="rsi"> ⑤ RSI</label>
+              <label><input type="checkbox" name="strategy" value="macd"> ⑥ MACD</label>
+              <label><input type="checkbox" name="strategy" value="bands"> ⑦ 布林通道</label>
+              <label><input type="checkbox" name="strategy" value="momentum"> ⑧ 動能</label>
             </div>
-            <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。均線策略須有起日前的暖機資料。基準採 100% 配置。</p>
+            <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。股息再投入須有入帳日，入帳後下單。技術策略須有起日前的暖機資料。基準採 100% 配置。</p>
+            <details id="bt-parameters">
+              <summary>技術參數、停利停損與成本壓力</summary>
+              <p class="muted">MACD 沿用上方短、長均線天數。停利停損填 0 關閉，採平均成本，雙觸預設先停損。基準不套用停利停損。</p>
+              <div class="bt-grid">
+                <label>RSI 週期<input id="bt-rsiDays" type="number" value="14" min="2" max="200" step="1" required></label>
+                <label>RSI 買進上限<input id="bt-rsiLow" type="number" value="30" min="0" max="99" step="1" required></label>
+                <label>RSI 賣出下限<input id="bt-rsiHigh" type="number" value="70" min="1" max="100" step="1" required></label>
+                <label>MACD 訊號線天數<input id="bt-signalDays" type="number" value="9" min="2" max="100" step="1" required></label>
+                <label>布林通道天數<input id="bt-bandDays" type="number" value="20" min="2" max="250" step="1" required></label>
+                <label>布林標準差倍數<input id="bt-bandWidth" type="number" value="2" min="0.1" max="10" step="0.1" required></label>
+                <label>動能回看日數<input id="bt-lookback" type="number" value="60" min="2" max="500" step="1" required></label>
+                <label>動能跳過日數<input id="bt-skip" type="number" value="5" min="0" max="250" step="1" required></label>
+                <label>動能門檻（%）<input id="bt-threshold" type="number" value="0" min="-99" max="1000" step="0.1" required></label>
+                <label>停損（%）<input id="bt-stop" type="number" value="0" min="0" max="99" step="0.1" required></label>
+                <label>停利（%）<input id="bt-take" type="number" value="0" min="0" max="1000" step="0.1" required></label>
+                <label>壓力成本倍數<input id="bt-stress" type="number" value="2" min="1" max="5" step="0.1" required></label>
+                <label>年無風險利率（%）<input id="bt-riskFree" type="number" value="0" min="-50" max="100" step="0.01" required></label>
+                <label>年最低要求報酬（%）<input id="bt-mar" type="number" value="0" min="-50" max="100" step="0.01" required></label>
+              </div>
+              <label><input type="checkbox" id="bt-sensitivity"> 比較鄰近參數、手續費及滑價壓力</label>
+            </details>
+            <section class="bt-validation">
+              <h3>樣本切分與驗證</h3>
+              <div class="bt-grid">
+                <label>驗證模式<select id="bt-mode"><option value="explore">歷史探索</option><option value="split">單次樣本內外</option><option value="expanding">前推 · 擴張訓練窗</option><option value="rolling">前推 · 固定訓練窗</option></select></label>
+                <label>預先指定主指標<select id="bt-objective"><option value="total">總報酬</option><option value="sharpe">Sharpe</option><option value="calmar">Calmar</option></select></label>
+              </div>
+              <div class="bt-grid" id="bt-windows" hidden>
+                <label>訓練日數（最低／固定）<input id="bt-train" type="number" value="60" min="10" max="2000" step="1" required></label>
+                <label>每折驗證日數<input id="bt-window" type="number" value="30" min="5" max="500" step="1" required></label>
+                <label>前推折數<input id="bt-folds" type="number" value="3" min="2" max="8" step="1" required></label>
+                <label>最終保留日數<input id="bt-reserve" type="number" value="40" min="5" max="1000" step="1" required></label>
+                <label>標籤期限（交易日）<input id="bt-horizon" type="number" value="1" min="1" max="250" step="1" required></label>
+                <label>驗證前間隔（交易日）<input id="bt-gap" type="number" value="1" min="0" max="100" step="1" required></label>
+              </div>
+              <p id="bt-split-note" class="muted"></p>
+            </section>
             <details id="bt-rules"><summary>成本、交割與公司行動</summary>
               <p>以下為研究假設，請依市場與商品自行核對。1 基點為 0.01%。交易量上限以前一日成交量計算，缺股息入帳日時只列應收。</p>
               <div class="bt-grid">
@@ -361,6 +403,8 @@
         file = "overview.js";
         await load(file, "__SRI_OVERVIEW__");
         if (typeof researchBoard !== "function") throw new Error();
+        file = "validation.js";
+        await load(file, "__SRI_VALIDATION__");
         file = "backtest.js";
         await load(file, "__SRI_BACKTEST__");
         if (typeof btPage !== "function") throw new Error();

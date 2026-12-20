@@ -8,11 +8,11 @@ import threading
 import uuid
 import zlib
 
-from ..quant import catalog
+from ..quant import catalog, validation
 from ..quant.catalog import frozen
 from ..quant.execution import simulate, rules
-from ..quant.strategies import LABELS, Strategy, drawdowns
-from . import completion, market, quality, sessions
+from ..quant.strategies import LABELS, Strategy, drawdowns, lookback
+from . import completion, experiments, holdout, market, quality, sessions
 from .ui_bundle import git_revision
 
 NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
@@ -67,9 +67,9 @@ def describe(root, config):
 
 def parameters(config):
     selected = config.get("strategies")
-    if (not isinstance(selected, list) or not 1 <= len(selected) <= 3 or
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= len(LABELS) or
             any(name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
-        raise ValueError("請選擇一至三種策略")
+        raise ValueError("請選擇一至八種策略")
     if config.get("benchmark") not in ("hold", "dca", "0050"):
         raise ValueError("比較基準無效")
     for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
@@ -86,8 +86,9 @@ def parameters(config):
         raise ValueError("請設定初始資金或每月入金")
     if not rules.number(config["initial"]) and ("hold" in selected or config["benchmark"] != "dca"):
         raise ValueError("買進持有需設定正值初始本金")
-    if not rules.number(config["monthly"]) and ("dca" in selected or config["benchmark"] == "dca"):
+    if not rules.number(config["monthly"]) and (set(selected) & {"dca","drip"} or config["benchmark"] == "dca"):
         raise ValueError("定期定額需設定每月入金")
+    validation.options(config)
     if rules.day(config["start"]) >= rules.day(config["end"]):
         raise ValueError("起日必須早於迄日")
     for name in ("verified_raw_splits", "assume_no_actions"):
@@ -106,9 +107,10 @@ def prepare(obj, cfg, ma):
     if len(selected) > 3000:
         raise ValueError("單次上限 3,000 個交易日")
     prev = sessions.recent([r for r in rows if r["date"] <= start], region)[:-1]
-    history = prev[-(cfg["slow"]-1):] if ma else []
-    if ma and len(history) < cfg["slow"]-1:
-        raise ValueError(f"{key} 均線暖機需要起日前 {cfg['slow']-1} 日，僅有 {len(history)} 日。請延後起日或縮短長均線")
+    need = max(lookback(s,cfg) for s in cfg["strategies"]) if ma else 0
+    history = prev[-need:] if need else []
+    if len(history)<need:
+        raise ValueError(f"{key} 指標暖機需要起日前 {need} 日，僅有 {len(history)} 日。請延後起日或縮短週期")
     dates = [r["date"] for r in history+selected]
     rules.series(history+selected, region)
     warnings = [obj["warning"]] if obj.get("warning") else []
@@ -116,6 +118,10 @@ def prepare(obj, cfg, ma):
         raise ValueError(key+" 缺收盤價，暫停均線與權益比較")
     if any(not quality.positive(r.get("open")) and not r.get("halted") for r in selected):
         raise ValueError(key+" 缺少未還原開盤價，請縮短期間或補齊日線")
+    if ma and (cfg.get("stop") or cfg.get("take")) and any(
+            not r.get("halted") and not (quality.positive(r.get("high")) and quality.positive(r.get("low"))
+            and r["low"]<=min(r["open"],r["close"])<=max(r["open"],r["close"])<=r["high"]) for r in selected):
+        raise ValueError("啟用停利停損需有一致的開高低收")
     if any(not quality.positive(r.get("high")) or not quality.positive(r.get("low")) for r in selected):
         warnings.append("部分日線缺高低價，圖表改標收盤點")
     bad = sum(not quality.positive(r.get("volume")) for r in selected)
@@ -173,7 +179,25 @@ def plans(root, config):
     obj = packet(root, config)
     if config.get("fingerprint") and config["fingerprint"] != catalog.digest(obj):
         raise ValueError("資料已更新，請重新載入行情範圍")
-    primary = prepare(obj, config, "ma" in config["strategies"])
+    config = validation.options(config)
+    plan = None
+    if config["mode"]!="explore":
+        dates = [r["date"] for r in prices(obj) if config["start"]<=r["date"]<=config["end"]]
+        if not dates or dates[0]!=config["start"] or dates[-1]!=config["end"] or len(dates)>3000:
+            raise ValueError("請選擇有效交易日起迄，單次最多 3,000 日")
+        if any(not sessions.continuous({"date":a},{"date":b},obj["asset"]["market"]) for a,b in zip(dates,dates[1:])):
+            raise ValueError("驗證區間需為連續開市日，請補齊缺口")
+        plan = validation.plan(dates,obj["asset"]["market"],config)
+        if catalog.path(root).is_file():
+            with connection(root) as con:
+                if (con.execute("SELECT 1 FROM sqlite_master WHERE name='holdouts'").fetchone()
+                        and holdout.used(con,config["key"],plan["final"]["start"])):
+                    raise ValueError("保留期間已使用或早於已揭露資料，請核對原紀錄或改用較晚的未見期間")
+        config = dict(config,end=plan["developmentEnd"])
+    primary = prepare(obj, config, True)
+    primary["plan"]=plan
+    if plan:
+        primary["note"]["warnings"].append(f"已封存 {config['reserve']} 日，開發資料截至 {config['end']}")
     objects, specs = [obj], [primary]
     if config["benchmark"] == "0050":
         if obj["asset"]["market"] != "TW":
@@ -187,11 +211,23 @@ def plans(root, config):
 
 
 def evaluate(spec, name, config, update):
-    model = Strategy(name, config, spec["history"], spec["events"], update)
-    result = simulate(spec["asset"], spec["bars"], [], spec["actions"], spec["settings"], decide=model)
+    # An unrelated selected strategy must not change the EMA seed or RSI smoother.
+    warmup = lookback(name, config)
+    history = spec["history"][-warmup:] if warmup else []
+    model = Strategy(name, config, history, spec["events"], update)
+    settings = dict(spec["settings"], stop=config.get("stop",0), take=config.get("take",0),
+                    takeFirst=config.get("takeFirst",False))
+    result = simulate(spec["asset"], spec["bars"], [], spec["actions"], settings, decide=model)
     result.update(name=LABELS[name], strategy=name, skipped=model.skipped, indicators=model.indicators,
                   maxDrawdown=drawdowns(result["equity"]))
     return result
+
+
+def baseline(spec,cfg,update):
+    name = "dca" if cfg["benchmark"]=="dca" else "hold"
+    base = evaluate(spec,name,dict(cfg,allocation=100,stop=0,take=0),update)
+    base["name"]=spec["note"]["key"]+" · "+LABELS[name]
+    return base
 
 
 class Cancelled(Exception):
@@ -200,6 +236,8 @@ class Cancelled(Exception):
 
 def execute(root, cfg, progress):
     progress(1, "核對行情與快照")
+    cfg=validation.options(cfg)
+    cfg.pop("takeFirst",None)
     objects, specs = plans(root, cfg)
     fingerprints = [catalog.digest(obj) for obj in objects]
     if cfg.get("checked") and fingerprints != cfg["checked"]:
@@ -210,25 +248,30 @@ def execute(root, cfg, progress):
     if len(versions)>1:
         config["baseVersion"] = versions[1]
     settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
-                    seed=None, packages="Python 標準函式庫", engine="28.3.1")
+                    seed=None, packages="Python 標準函式庫", engine="29.2.1")
     with catalog.execution(root, settings) as (con, run):
         n = len(specs[0]["bars"])
         names = cfg["strategies"]
         def step(index, name):
             def update(day):
-                progress(10+int(80*(index+day/n)/(len(names)+1)), f"{name} · {day+1} / {n} 日")
+                progress(10+int(34*(index+day/n)/(len(names)+1)), f"{name} · {day+1} / {n} 日")
             return update
         results = [evaluate(specs[0], name, cfg, step(i,LABELS[name])) for i,name in enumerate(names)]
-        base = "dca" if cfg["benchmark"]=="dca" else "hold"
-        benchmark = evaluate(specs[-1], base, dict(cfg,allocation=100), step(len(names),"比較基準"))
-        benchmark["name"] = specs[-1]["note"]["key"]+" · "+LABELS[base]
+        benchmark = baseline(specs[-1],cfg,step(len(names),"比較基準"))
+        experiments.score(benchmark,benchmark,cfg)
         for result in results:
+            experiments.score(result,benchmark,cfg)
             if [(r["date"], r["deposit"]) for r in result["equity"]] != [
                     (r["date"], r["deposit"]) for r in benchmark["equity"]]:
                 raise ValueError("現金流日期或金額不符，拒絕比較")
             result["excess"] = float(result["summary"]["returnPct"])-float(benchmark["summary"]["returnPct"])
+        plan=specs[0]["plan"]
+        experiment=None
+        if plan or cfg["sensitivity"] or cfg["stop"] or cfg["take"]:
+            experiment=experiments.run_trials(con,run,objects,cfg,plan,progress)
         progress(92, "核對每日權益並儲存")
-        report = dict(config=config, notice=NOTICE, sources=[p["note"] for p in specs], results=results,
+        report = dict(config=config, experiment=experiment, periodEnd=specs[0]["bars"][-1]["date"],
+                      notice="開發期間試算 · 分折結果另列，未包含最終保留集" if plan else NOTICE, sources=[p["note"] for p in specs], results=results,
                       bars=specs[0]["bars"], benchmark=benchmark, reference=reference(objects[0], specs[0]["bars"]),
                       calendar=sessions.VERSION, engine=settings["engine"], revision=settings["revision"])
         checksum = catalog.archive(con, catalog.encode(report).encode())
@@ -268,6 +311,7 @@ def saved(root, op, data):
                 raise ValueError()
         except (ValueError,zlib.error) as exc:
             raise ValueError("回測結果校驗失敗") from exc
+        holdout.info(con,run,report)
         return dict(report, run=run, checksum=row[0], title=row[2], created=row[3])
 
 
@@ -304,6 +348,10 @@ class Jobs:
         cfg = data.get("config", {})
         if not isinstance(cfg, dict):
             raise ValueError("請提供回測設定")
+        if op=="reveal":
+            if data.get("confirm") is not True or set(data)!={"op","run","confirm"} or self.running():
+                raise ValueError("需在回測完成後明確確認揭露原實驗")
+            return holdout.reveal(self.root,data["run"])
         if op == "describe":
             return describe(self.root, cfg)
         if op == "check":

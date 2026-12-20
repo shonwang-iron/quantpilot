@@ -63,6 +63,21 @@ CREATE TABLE IF NOT EXISTS web_backtests(
  run_id TEXT PRIMARY KEY REFERENCES runs(id), version TEXT NOT NULL REFERENCES frozen_inputs(version),
  asset TEXT NOT NULL, result_id TEXT NOT NULL REFERENCES objects(id), title TEXT, created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS validation_trials(
+ run_id TEXT NOT NULL REFERENCES runs(id), ordinal INTEGER NOT NULL, payload TEXT NOT NULL,
+ PRIMARY KEY(run_id,ordinal)
+);
+CREATE TABLE IF NOT EXISTS validation_folds(
+ run_id TEXT NOT NULL REFERENCES runs(id), ordinal INTEGER NOT NULL, boundaries TEXT NOT NULL,
+ checksum TEXT NOT NULL, PRIMARY KEY(run_id,ordinal)
+);
+CREATE TABLE IF NOT EXISTS holdouts(
+ run_id TEXT PRIMARY KEY REFERENCES web_backtests(run_id), asset TEXT NOT NULL, start TEXT NOT NULL,
+ end TEXT NOT NULL, payload TEXT NOT NULL, checksum TEXT NOT NULL, created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS holdout_access(
+ run_id TEXT NOT NULL REFERENCES web_backtests(run_id), action TEXT NOT NULL, created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
 
