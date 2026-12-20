@@ -14,7 +14,7 @@
       title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     <nav id="nav" aria-label="主導覽">
       <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
-      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#lab">研究工具</a>
+      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#backtest">策略回測</a><a href="#lab">研究工具</a>
       <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
@@ -60,6 +60,64 @@
       <div class="row heading instrument"><select id="instrument" aria-label="切換標的"></select>
         <div class="row" id="overview-actions"></div></div>
       <div id="overview-content"></div>
+    </div>
+    <div id="backtest" class="view" hidden>
+      <section class="card">
+        <div class="row heading"><h2>歷史探索</h2><span class="bt-badge">未經樣本外驗證</span></div>
+        <p class="muted">僅使用本機資料。收盤產生訊號，最早次日開盤成交。過去表現不保證未來報酬。</p>
+        <div class="row bt-saved"><select id="bt-library" aria-label="已儲存回測"></select><button id="bt-open" class="secondary">重開紀錄</button></div>
+        <form id="bt-form">
+          <fieldset id="bt-fields">
+            <div class="bt-grid">
+              <label>市場<select id="bt-market"><option value="">全部市場</option><option value="TW">台灣</option><option value="US">美國</option></select></label>
+              <label>標的<select id="bt-asset" required></select></label>
+              <label>資料版本<select id="bt-version"></select></label>
+              <label>比較基準<select id="bt-benchmark"><option value="hold">同標的買進持有</option><option value="dca">同標的定期定額</option><option value="0050">0050 買進持有</option></select></label>
+            </div>
+            <p id="bt-range" class="muted"></p>
+            <div class="bt-grid">
+              <label>起始交易日<input id="bt-start" type="date" required></label>
+              <label>結束交易日<input id="bt-end" type="date" required></label>
+              <label>初始資金<input id="bt-initial" type="number" value="100000" step="0.01" min="0" required></label>
+              <label>每月入金<input id="bt-monthly" type="number" value="10000" step="0.01" min="0" required></label>
+              <label>每月投入日<input id="bt-day" type="number" value="10" min="1" max="31" required></label>
+              <label>目標配置（%）<input id="bt-allocation" type="number" value="100" min="0.01" step="0.01" max="100" required></label>
+              <label>短均線（日）<input id="bt-fast" type="number" value="5" min="1" max="249" required></label>
+              <label>長均線（日）<input id="bt-slow" type="number" value="20" min="2" max="250" required></label>
+            </div>
+            <h3>策略比較</h3>
+            <div class="row bt-strategies">
+              <label><input type="checkbox" name="strategy" value="hold" checked> ① 買進持有</label>
+              <label><input type="checkbox" name="strategy" value="dca" checked> ② 定期定額</label>
+              <label><input type="checkbox" name="strategy" value="ma" checked> ④ 均線交叉</label>
+            </div>
+            <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。均線策略須有起日前的暖機資料。基準採 100% 配置。</p>
+            <details id="bt-rules"><summary>成本、交割與公司行動</summary>
+              <p>以下為研究假設，請依市場與商品自行核對。1 基點為 0.01%。交易量上限以前一日成交量計算，缺股息入帳日時只列應收。</p>
+              <div class="bt-grid">
+                <label>單邊手續費（基點）<input id="bt-fee" type="number" value="10" min="0" step="0.01" required></label>
+                <label>單筆最低費用<input id="bt-minimum" type="number" value="0" min="0" step="0.01" required></label>
+                <label>賣出稅（基點）<input id="bt-tax" type="number" value="0" min="0" step="0.01" required></label>
+                <label>單邊滑價（基點）<input id="bt-slip" type="number" value="5" min="0" step="0.01" required></label>
+                <label>交易單位（股）<input id="bt-lot" type="number" value="1" min="1" required></label>
+                <label>成交參與上限（%）<input id="bt-participation" type="number" value="1" min="0.01" max="100" step="0.01" required></label>
+                <label>交割延遲（交易日）<input id="bt-settlement" type="number" value="0" min="0" max="30" required></label>
+              </div>
+              <label><input id="bt-split" type="checkbox"> 已核對拆股前後價格與股息皆採當時未還原單位</label>
+              <label><input id="bt-missing" type="checkbox"> 如缺公司行動清單，假設期間沒有公司行動</label>
+            </details>
+          </fieldset>
+          <p id="bt-cost" class="muted"></p>
+          <div class="row bt-actions"><button type="button" id="bt-check" class="secondary">檢查資料</button>
+            <button type="submit" id="bt-run">開始回測</button>
+            <button type="button" id="bt-repeat" class="secondary" hidden>原設定重算</button>
+            <button type="button" id="bt-cancel" class="secondary" hidden>取消回測</button>
+          </div>
+        </form>
+        <progress id="bt-progress" max="100" value="0" hidden></progress>
+        <p id="bt-status" role="status"></p><div id="bt-notes"></div>
+      </section>
+      <div id="bt-result"></div>
     </div>
     <div id="lab" class="view" hidden>
       <section class="card">
@@ -303,6 +361,9 @@
         file = "overview.js";
         await load(file, "__SRI_OVERVIEW__");
         if (typeof researchBoard !== "function") throw new Error();
+        file = "backtest.js";
+        await load(file, "__SRI_BACKTEST__");
+        if (typeof btPage !== "function") throw new Error();
         file = "lab.js";
         await load(file, "__SRI_LAB__");
         if (typeof drawLab !== "function") throw new Error();
