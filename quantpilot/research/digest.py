@@ -11,6 +11,20 @@ def status(event):
     return "待核實"
 
 
+def category(event):
+    """Direction concerns the disclosed event, never a prediction about the price."""
+    evidence = status(event)
+    if evidence == "未證實傳聞":
+        return "未經證實的傳聞"
+    score = event.get("score")
+    if score not in (-1, 0, 1) or event.get("relevant") is False:
+        return "方向待核對"
+    if score == 0:
+        return "中立事件"
+    confirmed = evidence == "官方公告" and event.get("method") == "來源分類"
+    return ("已確認" if confirmed else "潛在") + ("利多" if score > 0 else "利空")
+
+
 def catalysts(ai, date):
     rows = [r for r in ai.get("calendar", []) if day(r.get("date")) and r["date"] >= date and r.get("urls")]
     return sorted(rows, key=lambda r: r["date"])

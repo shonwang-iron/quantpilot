@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai, industry, quality, refresh, research_inputs, schema
+from . import ai, feeds, industry, quality, refresh, research_inputs, schema
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -124,6 +124,9 @@ def run(query, root, no_ai=False, retry=None, score_months=None):
                              if not e.startswith(prefixes + ("AI 網路研究", "L3 補充研究", "未設定 OPENAI_API_KEY")))
     else:
         data = collect(asset, client)
+    if asset["type"] == "股票":
+        data["public_series"] = feeds.merge(state.get("public_series", []), data.get("public_series", []))
+        state["public_series"] = data["public_series"]
     research_inputs.attach(root, asset, data, client.errors)
     result = supplement = None
     if not no_ai and os.environ.get("OPENAI_API_KEY"):

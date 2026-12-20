@@ -32,7 +32,7 @@ function moodTrend(root,mood,days){
   list.append(element("summary","事件與原始來源 · "+events.length+" 件"));
   for(const e of events){
     const row=element("div",undefined,"event");
-    row.append(element("small",[e.level,e.status,e.source,"發布 "+(e.timing?.local_time||e.date),e.timing?.session,
+    row.append(element("small",[e.level,e.category,e.status,e.source,"發布 "+(e.timing?.local_time||e.date),e.timing?.session,
       "可反應 "+(e.timing?.effective_session||"未知"),"首次取得 "+(e.first||"未保存"),"發生 "+(e.actual||"未提供")].filter(Boolean).join(" · ")),
       referenceLink(e.url,e.title),element("p","推估方向 "+e.direction+" · "+(e.method||"方法未載明")+" · 價格反映 "+(e.priced||"未知"),"muted"));
     list.append(row);
@@ -47,7 +47,8 @@ function scenarioRanges(root,d,group){
   const prices=rows.map(r=>r[1]).concat(bands.flatMap(b=>[b.low_price,b.high_price]));
   const lo=Math.min(...prices),hi=Math.max(...prices);
   const y=p=>240-190*(p-lo)/(hi-lo||1),x=i=>440-345*(rows.length-i-1)/Math.max(1,rows.length-1);
-  const {shape}=canvas(root,"歷史收盤與 "+group.months+" 個月後的三情境假設區間 · "+d.currency,300);
+  const {shape}=canvas(root,"歷史收盤與 "+group.months+" 個月後的三情境假設區間 · "+d.currency,300,
+    {latest:"基期 "+num(end[1])+" "+d.currency,asof:end[0],scope:"左側歷史收盤，右側為期末假設"});
   const label=(x,y,t,anchor="middle")=>shape("text",{x,y,"text-anchor":anchor},t);
   const line=(x1,y1,x2,y2,stroke,width=1,dash="none")=>shape("line",{x1,y1,x2,y2,stroke,"stroke-width":width,"stroke-dasharray":dash});
   shape("rect",{x:440,y:33,width:390,height:225,fill:"var(--tint)"});
@@ -76,7 +77,8 @@ function scenarioRanges(root,d,group){
 
 function ratingRadar(root,items,labels){
   const axes=Object.keys(items), points=[];
-  const {shape}=canvas(root,"評分雷達 · 各軸 0 至 100 分，未評估留空",530);
+  const {shape}=canvas(root,"評分雷達 · 各軸 0 至 100 分，未評估留空",530,
+    {latest:axes.map(k=>labels[k]+" "+num(items[k].score)).join(" · ")});
   const point=(i,r)=>{
     const a=2*Math.PI*i/axes.length-Math.PI/2;
     return [420+Math.cos(a)*r,260+Math.sin(a)*r];
@@ -126,6 +128,7 @@ function scorePanel(d){
     reasons.push([r.labels[k],...(review.comparable?[num(prior),num(value),delta]:[]),
       before?"前次 "+before+"\n本次 "+item.rationale:item.rationale]);
   }
+  chartBrief(bars,"評分維度",{latest:r.label+" · 涵蓋率 "+num(r.coverage)+"%"});
   if(prev){
     const msg=review.comparable?"同版本，僅比較有完整數值的項目。":"評分版本不同，僅並列，不計差值。";
     root.append(element("p","前次 "+prev.date+" · "+(prev.score_version||"舊版")+" · "+(prev.score==null?"未完整評分":num(prev.score)+" 分")+"。"+msg));

@@ -90,7 +90,11 @@ def fetch(asset, data, client, key):
         data[key], source = fetch(asset, client)
         replace_source(data, key, source)
     elif key == "profile":
-        profile = funds.yuanta_profile(client, asset["symbol"])
+        if asset["market"] == "US":
+            profile = funds.ivv_profile(client)
+            data.setdefault("fund", {})["index"] = profile["index"]
+        else:
+            profile = funds.yuanta_profile(client, asset["symbol"])
         data.setdefault("fund", {})["profile"] = profile
         replace_source(data, key, profile["evidence"])
     elif key == "flow":
@@ -102,6 +106,8 @@ def fetch(asset, data, client, key):
             sectors = {r["symbol"]: r.get("sector") for r in old.get("holdings", [])}
             for row in rows:
                 row["sector"] = sectors.get(row["symbol"])
+        elif asset["symbol"] == "IVV":
+            rows, source = funds.ivv_holdings(client)
         else:
             rows, source = funds.spdr_holdings(asset["symbol"], client)
         old.update(funds.concentration(rows), holdings_evidence=source)

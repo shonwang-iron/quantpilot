@@ -26,7 +26,7 @@ ALIASES = {
     "NVIDIA": "NVDA", "輝達": "NVDA", "Apple": "AAPL", "蘋果": "AAPL",
     "SPDR S&P 500 ETF": "SPY",
 }
-US_ETFS = {"SPY": "State Street SPDR S&P 500 ETF Trust",
+US_ETFS = {"IVV": "iShares Core S&P 500 ETF", "SPY": "State Street SPDR S&P 500 ETF Trust",
            "QQQ": "Invesco QQQ Trust", "VOO": "Vanguard S&P 500 ETF"}
 
 
@@ -67,7 +67,7 @@ class Client:
         self.cache = {}
         self.progress = progress or (lambda message: None)
 
-    def get(self, url, *, sec=False, finmind=False, limit=50 * 1024 * 1024):
+    def get(self, url, *, sec=False, finmind=False, finnhub=False, limit=50 * 1024 * 1024):
         if not url.startswith("https://"):
             raise ValueError("僅接受 HTTPS 資料來源")
         if url in self.cache:
@@ -82,6 +82,10 @@ class Client:
         if finmind and os.environ.get("FINMIND_TOKEN"):
             headers["Authorization"] = "Bearer " + os.environ["FINMIND_TOKEN"]
         request = urllib.request.Request(url, headers=headers)
+        if finnhub:
+            if not url.startswith("https://finnhub.io/api/v1/stock/") or not os.getenv("FINNHUB_API_KEY"):
+                raise ValueError("Finnhub 來源或權限不符")
+            request.add_unredirected_header("X-Finnhub-Token", os.environ["FINNHUB_API_KEY"])
         with urllib.request.urlopen(request, timeout=25) as response:
             content = response.read(limit + 1)
         if len(content) > limit:
@@ -727,6 +731,8 @@ def collect(asset, client):
         data["benchmark"], source = bench
         source["series"] = "benchmark"
         data["sources"].append(source)
+    from . import feeds
+    feeds.collect(asset, data, client)
     data["macro"] = client.attempt("美國總體經濟資料", lambda: macro_data(client), {})
     if asset["type"] == "ETF":
         from .funds import collect_fund

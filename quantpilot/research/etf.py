@@ -23,10 +23,12 @@ def exposures(fund):
 
 def tracking(rows, cutoff, market="TW"):
     # Paired, same-currency, distribution-adjusted NAV and total-return index levels.
+    if not isinstance(rows, list) or any(not isinstance(r, dict) or not day(r.get("date")) for r in rows):
+        return None
     ordered = sorted(rows, key=lambda r: r["date"])
     if len(ordered) < 61 or len({r["date"] for r in ordered}) != len(ordered):
         return None
-    if any(not day(r["date"]) or r["date"] > cutoff or not positive(r.get("nav"))
+    if any(r["date"] > cutoff or not positive(r.get("nav"))
            or not positive(r.get("index")) for r in ordered):
         return None
     ordered = ordered[-253:]
@@ -39,10 +41,35 @@ def tracking(rows, cutoff, market="TW"):
                 difference=100*(last["nav"]/first["nav"]-last["index"]/first["index"]))
 
 
+def benchmark_check(fund, inputs, cutoff, currency, market):
+    if not inputs.get("tracking"):
+        return None, "缺含息淨值與基準指數配對序列"
+    if not day(inputs.get("date")) or inputs["date"] > cutoff:
+        return None, "資料日期無效或晚於行情基準日"
+    if inputs.get("currency") != currency or inputs.get("benchmark_currency", currency) != currency:
+        return None, "基金與指數必須同幣別"
+    if not fund.get("index") or fund["index"] == "不適用" or inputs.get("benchmark") != fund["index"]:
+        return None, "缺實際追蹤指數或指數名稱不符"
+    if inputs.get("basis") != "total_return" or inputs.get("benchmark_basis", "total_return") != "total_return":
+        return None, "基金與指數必須同為含息口徑"
+    stats = tracking(inputs["tracking"], inputs["date"], market)
+    return (stats, f"通過 · {stats['n']} 筆同幣別含息報酬") if stats else (None, "需至少 61 筆連續、同日、正值且不重複的配對")
+
+
+def fee_info(fund, inputs, cutoff, currency):
+    if (inputs.get("currency") == currency and day(inputs.get("date")) and inputs["date"] <= cutoff
+            and inputs.get("expense_pct") is not None):
+        return inputs["expense_pct"], inputs.get("evidence", {})
+    profile = fund.get("profile", {})
+    ref = profile.get("evidence", {})
+    stamp = ref.get("published") or (ref.get("obtained") or "")[:10]
+    if day(stamp) and stamp <= cutoff:
+        return profile.get("expense_pct"), ref
+    return None, {}
+
+
 def analyse(asset, data, rows, tech, cutoff):
     fund, inputs = data.get("fund", {}), data.get("inputs", {})
-    if not day(inputs.get("date")) or inputs["date"] > cutoff:
-        inputs = {}
     profile, flow = fund.get("profile", {}), fund.get("flow", {})
     scores, metrics = {}, []
     def add(name, value, unit, period, method):
@@ -69,13 +96,15 @@ def analyse(asset, data, rows, tech, cutoff):
     if roe is not None and day(profile_day) and profile_day <= cutoff:
         add("成分股加權 ROE", roe, "%", profile_day, "發行商公布口徑")
         score("quality", 30+3*roe, f"30＋3 × 發行商加權 ROE {roe:g}%")
-    if inputs.get("expense_pct") is not None:
-        fee = inputs["expense_pct"]
-        add("年度總費用率", fee, "%", inputs["date"], "補充資料，非個別經理費")
-        score("costs", 100-100*fee, f"100－100 × 總費用率 {fee:g}%")
+    fee, fee_ref = fee_info(fund, inputs, cutoff, asset["currency"])
+    if fee is not None:
+        add("年度總費用率", fee, "%", fee_ref.get("published") or (fee_ref.get("obtained") or "")[:10],
+            "來源揭露" if fee_ref.get("published") else "取得日，費率生效日不明，僅供描述")
+        if fee_ref.get("published"):
+            score("costs", 100-100*fee, f"100－100 × 總費用率 {fee:g}%")
     if profile.get("rules") and fund.get("index") and day(profile_day) and profile_day <= cutoff:
         score("rules", 100, "已揭露指數名稱及定期調整規則，只衡量揭露完整度")
-    track = tracking(inputs.get("tracking", []), cutoff, asset["market"]) if inputs.get("benchmark") == fund.get("index") and fund.get("index") else None
+    track, reason = benchmark_check(fund, inputs, cutoff, asset["currency"], asset["market"])
     if track:
         desc = f"{track['start']} 起共 {track['n']} 個日報酬，淨值與標的指數均含息"
         add("年化追蹤誤差", track["error"], "%", track["end"], desc)
@@ -99,7 +128,7 @@ def analyse(asset, data, rows, tech, cutoff):
         if rows and positive(flow.get("nav")):
             add("收盤折溢價", 100*(rows[-1]["close"]/flow["nav"]-1), "%", cutoff, "同日收盤價／每單位淨值－1")
     return dict(metrics=metrics, scores=scores, profile="ETF", complete=full, weight=total,
-                holdings_date=date_h, tracking=track, fund_profile=profile, index=fund.get("index"))
+                holdings_date=date_h, tracking=track, tracking_reason=reason, fund_profile=profile, index=fund.get("index"))
 
 
 def rating(model, mood, horizon=12):

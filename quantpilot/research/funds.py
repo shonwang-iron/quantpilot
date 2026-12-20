@@ -1,13 +1,17 @@
 """Issuer holdings adapters and concentration calculations."""
 
+import csv
 import io
+import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
 from datetime import datetime
+from html import unescape
 from html.parser import HTMLParser
 
+from . import issuers
 from .providers import evidence, number
 
 
@@ -165,6 +169,48 @@ def spdr_holdings(symbol, client):
     return rows, evidence(symbol + " 基金持股", url, "State Street", day, day, True, "基金持股")
 
 
+IVV_URL = "https://www.ishares.com/us/products/239726/ishares-core-s-p-500-etf"
+
+
+def ivv_holdings(client):
+    url = IVV_URL + "/latest-holdings.csv"
+    table = list(csv.reader(io.StringIO(client.get(url).decode("utf-8-sig"))))
+    if not table or table[0] != ["iShares Core S&P 500 ETF"]:
+        raise ValueError("iShares 基金身分不符")
+    stamp = next((r[1] for r in table if len(r) > 1 and r[0] == "Fund Holdings as of"), "")
+    stamp = datetime.strptime(stamp, "%b %d, %Y").date().isoformat()
+    header = next((i for i, r in enumerate(table) if {"Ticker", "Market Weight", "Asset Class"} <= set(r)), None)
+    if header is None:
+        raise ValueError("IVV 缺少市值權重欄位")
+    rows = []
+    for values in table[header+1:]:
+        row = dict(zip(table[header], values))
+        weight = number(row.get("Market Weight"))
+        if (row.get("Asset Class") == "Equity" and row.get("Ticker") and weight and 0 < weight <= 100):
+            rows.append(dict(symbol=row["Ticker"], name=row["Name"], sector=row.get("Sector"),
+                             region=row.get("Location"), weight=weight))
+    if stamp > datetime.now().date().isoformat() or not rows or sum(r["weight"] for r in rows) > 101:
+        raise ValueError("IVV 股票權重異常")
+    return rows, evidence("IVV 已揭露股票市值權重", url, "iShares", stamp, stamp, True, "基金持股")
+
+
+def ivv_profile(client):
+    url = "https://www.ishares.com/us/products/239726/ishares-core-sp-500-etf"
+    page = unescape(client.get(url).decode("utf-8"))
+    if '"ticker":"IVV"' not in page:
+        raise ValueError("iShares 商品代號不符")
+    def field(name):
+        match = re.search(r'"name":"' + name + r'","value":("[^"]+")', page)
+        return json.loads(match[1]) if match else None
+    index = field("Benchmark Index")
+    fee = number(field("Expense Ratio:"))
+    if not index or fee is None or not 0 <= fee <= 100:
+        raise ValueError("IVV 指數或總費用率欄位缺漏")
+    # This page gives no fee effective date. Keep the observed date distinct.
+    return dict(index=index, expense_pct=fee, evidence=evidence(
+        "IVV 指數與公開說明書費率", url, "iShares", official=True, kind="基金概況"))
+
+
 def concentration(rows):
     ordered = sorted(rows, key=lambda r: r["weight"], reverse=True)
     sectors = defaultdict(float)
@@ -178,7 +224,18 @@ def concentration(rows):
 
 def collect_fund(asset, client, data):
     symbol = asset["symbol"]
-    if symbol in ("0050", "0056") and asset["market"] == "TW":
+    identity = issuers.identify(asset)
+    if not identity:
+        client.errors.append("發行商持股：代號與發行商未核對，未套用其他基金資料")
+        return
+    fund = data.setdefault("fund", {})
+    fund["issuer"] = identity["issuer"]
+    if asset["market"] == "US" and symbol in issuers.BENCHMARKS:
+        index, url = issuers.BENCHMARKS[symbol]
+        fund["index"] = index
+        data["sources"].append(evidence("追蹤指數名稱（本機對照，須核對最新公開說明書）", url,
+                                        identity["issuer"], kind="指數對照"))
+    if identity["adapter"] == "yuanta":
         result = client.attempt("元大官方持股", lambda: yuanta_holdings(client, symbol))
         profile = client.attempt("元大基金概況", lambda: yuanta_profile(client, symbol))
         if profile:
@@ -194,7 +251,13 @@ def collect_fund(asset, client, data):
             sectors = {r["公司代號"]: r.get("產業別") for r in companies}
             for row in result[0]:
                 row["sector"] = sectors.get(row["symbol"])
-    elif asset["market"] == "US" and (symbol == "SPY" or "SPDR" in asset["name"].upper()):
+    elif identity["adapter"] == "ishares":
+        result = client.attempt("iShares 官方持股", lambda: ivv_holdings(client))
+        profile = client.attempt("iShares 基金概況", lambda: ivv_profile(client))
+        if profile:
+            fund.update(profile=profile, index=profile["index"])
+            data["sources"].append(profile["evidence"])
+    elif identity["adapter"] == "spdr":
         result = client.attempt("State Street 官方持股", lambda: spdr_holdings(symbol, client))
     else:
         result = None

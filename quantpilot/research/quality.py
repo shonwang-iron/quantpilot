@@ -2,8 +2,9 @@
 
 from datetime import date
 import math
+import os
 
-from . import sessions
+from . import issuers, sessions
 
 CAPITAL = {"institution_history": "法人歷史", "foreign_ownership": "外資持股",
            "margin": "融資融券", "large_ownership": "大戶持股"}
@@ -11,7 +12,7 @@ CAPITAL = {"institution_history": "法人歷史", "foreign_ownership": "外資�
 # Name, affected analysis, matching collector diagnostics.
 SOURCES = {
     **{key: ("FinMind "+label, "籌碼與量價", (label,)) for key, label in CAPITAL.items()},
-    "profile": ("元大基金概況", "ETF 費率與指數", ("元大基金概況",)),
+    "profile": ("發行商基金概況", "ETF 費率與指數", ("元大基金概況", "iShares 基金概況")),
     "multiples": ("FinMind 歷史估值", "估值百分位", ("歷史估值",)),
     "monthly": ("FinMind 歷史月營收", "月營收趨勢", ("歷史月營收",)),
     "history": ("歷史日線", "技術、情境", ("歷史價格", "交易所歷史價格", "台股月線")),
@@ -25,7 +26,7 @@ SOURCES = {
     "reddit": ("Reddit", "社群情緒", ("Reddit 公開討論",)),
     "benchmark": ("市場指數", "相對報酬", ("大盤比較",)),
     "macro": ("FRED", "總體環境", ("美國總體經濟資料",)),
-    "holdings": ("發行商持股", "ETF 集中度", ("元大官方持股", "State Street 官方持股", "持股產業分類")),
+    "holdings": ("發行商持股", "ETF 集中度", ("元大官方持股", "State Street 官方持股", "iShares 官方持股", "發行商持股", "持股產業分類")),
     "flow": ("元大申贖", "ETF 資金流", ("元大基金申贖",)),
 }
 
@@ -44,10 +45,13 @@ def available(asset):
             keys += ["tw", "finmind", "multiples", "monthly"]
     elif not etf:
         keys += ["sec", "filings"]
-    if etf and tw and asset["symbol"] in ("0050", "0056"):
-        keys += ["holdings", "flow", "profile"]
-    elif etf and not tw and (asset["symbol"] == "SPY" or "SPDR" in asset["name"].upper()):
+    adapter = (issuers.identify(asset) or {}).get("adapter") if etf else None
+    if adapter:
         keys.append("holdings")
+    if adapter in ("yuanta", "ishares"):
+        keys.append("profile")
+    if adapter == "yuanta":
+        keys.append("flow")
     return keys + ["news", "reddit", "benchmark", "macro"]
 
 
@@ -120,7 +124,7 @@ def assess(asset, data, errors=(), today=None):
         warnings.append(f"日線缺少 {calendar['count']} 個預期交易日，可能停牌或來源缺漏。日報酬不跨缺口。")
     if not calendar["supported"]:
         warnings.append("超出內建交易日曆年份，僅排除週末，可能把休市列為缺日。")
-    from . import availability
+    from . import availability, coverage
     excluded = len(data.get("facts", [])) - len(availability.known(data, stamp or today.isoformat(), asset["market"]))
     if excluded:
         warnings.append(f"{excluded} 筆財務資料缺發布日或超過基準日，僅保留供查閱，不納入時點計算。")
@@ -157,7 +161,8 @@ def assess(asset, data, errors=(), today=None):
         for item in health:
             if item["id"] == "quote":
                 item["status"] = "異常"
-    check = dict(date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
+    access = coverage.matrix(asset, data, stamp or today.isoformat(), errors)
+    check = dict(access=access, date=stamp, price=price, reason=reason, historyDate=end, quoteDate=official,
                  alignedDate=rows[-1]["date"] if rows else None, alignment=data.get("alignment"),
                  calendar=calendar, excludedFacts=excluded, warnings=warnings, blocks=blocks, sources=health, pe_ok=pe_ok,
                  intraday=data.get("intraday"), retry=data.get("retry"))
@@ -209,6 +214,11 @@ def source_health(asset, data, errors, end, official, bench_errors):
         result.append(dict(id=key, name=name, status=status, date=latest, impact=impact,
                            detail="；".join(issues)[:400], retry=True))
     if asset["type"] == "ETF" and "holdings" not in available(asset):
-        result.append(dict(id="holdings", name="發行商持股", status="尚未支援", date=None,
-                           impact="ETF 集中度", detail="本基金尚未接入持股來源", retry=False))
+        ref = fund.get("holdings_evidence") or {}
+        result.append(dict(id="holdings", name="發行商持股", status="本機補充" if ref.get("supplemental") else "尚未支援",
+                           date=ref.get("published"), impact="ETF 集中度", detail="本基金尚未接入自動持股來源", retry=False))
+    for row in result:
+        needs_key = row["id"] in ("sec", "filings") and not os.getenv("SEC_USER_AGENT")
+        row["mode"] = ("需權限" if needs_key or row["status"] == "需權限" else
+                       "需補充" if not row["retry"] else "自動可取")
     return result

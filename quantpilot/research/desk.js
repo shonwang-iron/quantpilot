@@ -174,12 +174,18 @@ function sourceHealth(item, data) {
   if(q.intraday) section.append(element("p","盤中參考 "+num(q.intraday.price)+" "+data.currency+" · "+q.intraday.date));
   if(q.blocks.length) section.append(element("p","技術與情境暫停 · "+q.blocks.join("、"),"quality-block"));
   if(q.warnings.length) section.append(element("p",q.warnings.join("。"),"quality-warn"));
+  const access=element("details",undefined,"source-access");
+  access.append(element("summary","來源與自動化程度 · "+q.access.filter(r=>r.mode==="自動可取").length+" 項專題可自動取得"),
+    element("p","取得方式依目前設定顯示，資料欄依所選快照顯示。可自動查詢的來源仍可能缺資料。","muted"),
+    modelTable(["專題","取得方式","快照資料","核對方式與限制"],q.access.map(r=>[r.name,r.mode,r.status,r.detail])));
+  if(data.type==="ETF")section.append(element("p",q.access.find(r=>r.name==="發行商與持股").status+" · "+q.access.find(r=>r.name==="含息追蹤基準").detail));
+  section.append(access);
   const details=element("details"), summary=element("summary","檢視 "+q.sources.length+" 個資料來源與重試選項");
   if(c?.count||q.blocks.length)details.open=true;
   details.append(summary,element("p","顯示研究時取得的資料。重試僅更新所選來源，成功後另存快照，不會使用付費 AI。","muted"));
   for(const s of [...q.sources].sort((a,b)=>Number(a.status==="已取得")-Number(b.status==="已取得"))){
     const row=element("div",undefined,"health-source");
-    row.append(element("strong",s.name),element("span",s.status,s.status==="已取得"?"quality-state":"quality-warn"),
+    row.append(element("strong",s.name+" · "+s.mode),element("span",s.status,s.status==="已取得"?"quality-state":"quality-warn"),
       element("span",s.date||"日期未知"),element("span","影響 · "+s.impact,"muted"));
     if(s.retry) {
       const retry=button("重新取得",()=>action("/api/retry-source",{key:item.key,stamp:item.stamp,source:s.id}),"secondary run");
@@ -224,6 +230,7 @@ function moodPanel(data) {
       }
       view.append(bar,element("small",["正向","中性","負向"].map(k=>k+" "+w.counts[k]+" 筆（"+num(100*w.counts[k]/w.count)+"%）").join("　")));
     }
+    if(w.count)chartBrief(view,"市場情緒占比",{latest:"有效 "+w.count+" 件 · "+score,asof:h.last});
     for(const [name,c] of Object.entries(w.channels)) kv(view,name+" · "+c.count+" 筆",c.count<5||c.index==null?"未評估":num(c.index));
     if(days==="7") for(const note of mood.signals||[]) view.append(element("p",note,"muted"));
     view.append(element("small","指數 −100 至 +100，每件事件等權，未滿 5 筆不評估。情緒無法直接預測股價。","muted"));
@@ -468,6 +475,7 @@ function priceChart(plot,data) {
   svg.onkeydown=e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();show(index+(e.key==="ArrowLeft"?-1:1));}};
   show(index);
   plot.append(readout,svg);
+  chartBrief(plot,"收盤價走勢",chartObservation(rows.map(([date,value])=>({date,value})),r=>r.value," "+data.currency));
 }
 async function drawCompare(){
   const root=$("comparison"),id=++compareVersion;

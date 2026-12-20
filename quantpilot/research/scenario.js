@@ -1,8 +1,13 @@
 "use strict";
 // Deterministic sensitivity paths only. No probability distribution or calibrated coverage.
+function revenueValue(sales,growth,margin,pe,months){
+  return sales>0&&growth>-100&&margin>0&&margin<=100&&pe>0?
+    sales*(1+growth/100)**(months/12)*margin/100*pe:NaN;
+}
 function scenarioFactor(p,etf){
   if(!etf)return 1+p.annual/100;
-  const rate=p.annual+p.tilt*p.concentration/100-p.fee+p.tracking;
+  const blended=p.coverage>0?p.annual+(p.earnings-p.annual)*p.coverage/100:p.annual;
+  const rate=blended+p.tilt*p.concentration/100-p.fee+p.tracking;
   return (1+rate/100)*(1+p.fx/100)*(1+p.repricing/100);
 }
 function scenarioPath(price,factor,vol,months){
@@ -24,7 +29,8 @@ function scenarioFan(root,history,points,currency){
   const start=Date.parse(past[0][0]),x=t=>100+716*(t-start)/(end-start);
   const data=[...past.map(r=>r[1]),...points.flatMap(r=>[r.low,r.high])];
   const lo=Math.min(...data),hi=Math.max(...data),y=v=>hi===lo?158:271-222*(v-lo)/(hi-lo);
-  const {shape,svg}=canvas(root,"歷史收盤與未來情境扇形圖，橫軸為日曆日期，左右鍵查閱假設",335);
+  const {shape,svg}=canvas(root,"歷史收盤與未來情境扇形圖，橫軸為日曆日期，左右鍵查閱假設",335,
+    {asof:last[0],latest:"假設期末中線 "+num(points.at(-1).center)+" "+currency,scope:"左側實際收盤，右側為試算"});
   svg.classList.add("scenario-fan");svg.setAttribute("tabindex","0");
   const text=(x,y,s,anchor="middle")=>shape("text",{x,y,"text-anchor":anchor},s);
   const line=(x1,y1,x2,y2,stroke,dash="")=>shape("line",{x1,y1,x2,y2,stroke,"stroke-dasharray":dash});
@@ -83,14 +89,26 @@ function scenarioLab(root,a,d){
   control("annual",etf?"指數年報酬 %":"假設年化報酬 %",0,-99,500);
   control("vol","年化波動 %",a.volatility,0,1000);
   if(etf){
-    const hold=a.fund.positions.at(-1);
+    const hold=a.fund.positions.at(-1),e=a.fund.earnings;
+    control("coverage","成分獲利假設權重 %",0,0,100);
+    control("earnings","成分股加權 EPS 年增率 %",e?.growth,-99,500);
+    root.append(element("h3","成分股獲利假設"),element("p","預設權重 0%，沿用指數年報酬。輸入權重後，該部分改用成分股加權 EPS 年增率，剩餘部位沿用指數年報酬。這是假設獲利等比例反映於報酬的敏感度試算。","muted"));
+    if(e){
+      const detail=element("details");
+      detail.append(element("summary","本機同日成分股研究 · "+e.date+" · 財期 "+e.period+" · 可用權重 "+num(e.coverage)+"% · 加權年增 "+pct(e.growth)),
+        modelTable(["代號","持股比重","近四季 EPS 年增"],e.rows.map(r=>[r.symbol,pct(r.weight),pct(r.growth)])),
+        element("p","僅計同財期且有可比資料的成分，持股比重乘年增率後加總，再除以可用權重。歷史年增率僅供試算。"));
+      root.append(detail,button("套用可用成分權重",()=>{controls.coverage.value=Math.min(e.coverage,100);controls.earnings.value=e.growth;update();},"quiet"));
+      datedSource(root,a.fund.holdingRef,"發行商持股");
+    }else root.append(element("p","缺同日持股及同財期個股 EPS。可自行輸入年增率與假設權重，無資料時不推算。","quality-warn"));
     control("concentration","前十大集中度 %",hold?.hhi!=null?hold.top:null,0,100);
     control("tilt","前十大相對指數年報酬差（百分點）",0,-100,500);
     control("repricing","指數估值額外年變動 %",0,-99,300);
     control("fee","年費率 %",a.fund.fee,0,100);
+    if(a.fund.feeRef?.url)datedSource(root,a.fund.feeRef,"費用假設來源 · "+(a.fund.feeRef.published||"生效日待核對"));
     control("tracking","扣費前追蹤差距（百分點）",0,-100,100);
     control("fx","外幣兌本幣年變動 %",0,-99,300);
-    root.append(element("p","追蹤 "+(d.profile?.index||"指數待確認")+"。年報酬為指數報酬加上前十大權重乘相對報酬差，再加扣費前追蹤差距並扣年費，最後複合匯率及額外估值變動。若已含估值變動請維持 0%。未揭露費用或完整持股時需手動輸入。","muted"));
+    root.append(element("p","追蹤 "+(d.profile?.index||"指數待確認")+"。年報酬為依上述權重混合的報酬加上前十大權重乘相對報酬差，再加扣費前追蹤差距並扣年費，最後複合匯率及額外估值變動。若已含估值變動請維持 0%。未揭露費用或完整持股時需手動輸入。","muted"));
   }
   root.append(fields,button("還原全部假設",()=>{
     for(const input of Object.values(controls))input.value=input.defaultValue;
@@ -99,6 +117,12 @@ function scenarioLab(root,a,d){
   const normal=stock&&model.profile!=="金融業";
   if(normal){
     const g=element("div",undefined,"scenario-fields");
+    const sales=model.salesBasis;
+    control("sales","年度每股營收 · "+d.currency,sales?.perShare,.000001,1e9,g);
+    control("salesGrowth","營收年成長率 %",sales?.growth,-99,500,g);
+    control("margin","期末淨利率 %",sales?.margin,.000001,100,g);
+    root.append(element("p",(sales?"快照財報 "+sales.period+" · 每股營收為年度營收除以同期末股數。":"缺完整同年度營收、淨利或股數，請自行輸入。")+
+      "營收試算採每股營收 × (1＋營收年成長率)^(月數／12) × 期末淨利率 × 期末 PE，假設股數固定。與 EPS 及 DCF 分開計算。","muted"));
     control("eps","近四季 EPS",model.trailing,.000001,1e8,g);
     control("pe","期末本益比",model.multiples?.pe?.quantiles?.[2]??model.multiples?.pe?.current,.01,10000,g);
     control("growth","EPS 年成長率 %",model.growth??0,-99,500,g);
@@ -112,7 +136,7 @@ function scenarioLab(root,a,d){
     const p=Object.fromEntries(Object.entries(controls).map(([k,c])=>[k,c.validity.valid?c.valueAsNumber:NaN]));
     output.replaceChildren();valueOutput.replaceChildren();
     const factor=scenarioFactor(p,etf);
-    if(![p.price,p.months,p.vol,factor].every(Number.isFinite)||factor<=0){
+    if((etf&&!Number.isFinite(p.coverage))||![p.price,p.months,p.vol,factor].every(Number.isFinite)||factor<=0){
       output.append(element("p","請填入有效的參數，含費用及匯率後的年報酬必須高於 −100%。","quality-warn"));
     }else{
       const points=scenarioPath(p.price,factor,p.vol,p.months),last=points.at(-1);
@@ -131,9 +155,10 @@ function scenarioLab(root,a,d){
     if(!normal)return;
     const grid=(title,labels,rows,base)=>{
       valueOutput.append(element("h3",title));
-      if(!(base>0)){valueOutput.append(element("p","請補齊有效假設，折現率須高於終值成長率。","muted"));return;}
+      if(!(base>0)){valueOutput.append(element("p",title.startsWith("DCF")?"請補齊現金流，折現率須高於終值成長率。":"請補齊有效數據和假設，虧損情境不適用 PE。","muted"));return;}
       const table=modelTable(labels,rows.map(([name,...values])=>[name,...values.map(v=>v>0?num(v):"—")]));
       rows.forEach((row,i)=>row.slice(1).forEach((v,j)=>{if(v>0)tintCell(table.querySelector("table").rows[i+1].cells[j+1],v/base-1,.4);}));
+      chartBrief(table,title,{latest:"中心 "+num(base)+" "+d.currency,scope:"可編輯假設，並非公司財測"});
       valueOutput.append(table,element("small","中心 "+num(base)+" "+d.currency+" · 綠色高於中心，橘色低於中心，無效組合留空。","muted"));
     };
     const offsets=[-2,-1,0,1,2];
@@ -141,6 +166,10 @@ function scenarioLab(root,a,d){
     const multiples=offsets.map(j=>p.pe*(1+j*.1));
     grid("EPS × PE · "+num(p.months)+" 個月",["年成長／倍數",...multiples.map(num)],
       offsets.map(i=>[pct(p.growth+i*5),...multiples.map(m=>target(p.growth+i*5,m))]),target(p.growth,p.pe));
+    const salesValue=(growth,margin)=>revenueValue(p.sales,growth,margin,p.pe,p.months);
+    grid("營收成長 × 淨利率 · "+num(p.months)+" 個月",["營收年增／淨利率",...offsets.map(j=>pct(p.margin+j))],
+      offsets.map(i=>[pct(p.salesGrowth+i*5),...offsets.map(j=>salesValue(p.salesGrowth+i*5,p.margin+j))]),
+      salesValue(p.salesGrowth,p.margin));
     function pv(r,t){
       if(!(r>t&&r>0))return NaN;
       const ratio=(100+p.growthCF)/(100+r);

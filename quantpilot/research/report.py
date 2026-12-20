@@ -179,6 +179,27 @@ def add_model_sections(add, model, risk, performance, alternatives, data, curren
                     fmt(r["center"], "%"), fmt(r["actual"], "%")) for r in performance["recent"]]))
 
 
+def chart_context(data, ai, stamp, blocked=False):
+    """Only cite explicitly sourced AI sections from the same snapshot."""
+    sources = {}
+    for topic, records in ((6, [r.get("evidence", {}) for r in data.get("facts", [])]),
+                           (5, data.get("events", [])), (10, [r for r in data.get("sources", [])
+                            if r.get("kind") == "價格" and r.get("series") != "benchmark"])):
+        names = sorted({r["source"] for r in records if r.get("source")})
+        if names:
+            sources[str(topic)] = "、".join(names[:4]) + " · 原文見報告來源"
+    claims = {}
+    for section in (ai or {}).get("sections", []):
+        n = section.get("section")
+        if blocked and n in (10, 11):
+            continue
+        for claim in section.get("claims", []):
+            if claim.get("urls") and claim.get("text"):
+                claims[str(n)] = claim["text"][:450] + " · " + claim["urls"][0]
+                break
+    return dict(date=stamp, ai=claims, sources=sources)
+
+
 def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
     state = state or {}
     today = date.today()
@@ -212,6 +233,8 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
         if key:
             first = seen.get(key) or event.get("obtained") or event.get("available_at")
             observations["seen"][key] = event["first_obtained"] = first
+    for event in events:
+        event["category"] = digest.category(event)
     mood = sentiment(events, today)
     eligible_events = [e for e in events if e.get("effective_session") and e["effective_session"] <= asof]
     score_mood = sentiment(eligible_events, date.fromisoformat(asof))
@@ -249,7 +272,7 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
         rating["version"] += "-finance"
     review = scoring.comparison(rating, previous, state.get("history", []))
     relations = {r["role"] + "／" + r["name"]: r["relation"] for r in sector["nodes"]}
-    snapshot = {"date": today.isoformat(), "price": price, "price_date": price_date,
+    snapshot = {"date": today.isoformat(), "price": price, "earnings": model.get("earnings"), "price_date": price_date,
                 "report_version": schema.REPORT_VERSION, "fund_stats": fund_stats, **scoring.summary(rating),
                 "type": asset["type"], "currency": asset["currency"], "pb": multiples.get("pb"), "ps": multiples.get("ps"),
                 "price_forecasts": {str(g["months"]): [[b["low_return"], b["high_return"]] for b in g["bands"]]
@@ -310,8 +333,10 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
         add(2, para(warning, "資料限制"))
     if not usable:
         add(1, para("暫停技術、價格衍生估值與情境計算。" + "；".join(quality["blocks"]), "資料限制"))
-    add(18, table(("資料健康中心", "狀態", "最近資料期", "影響", "原因"),
-                  [(s["name"], s["status"], s["date"] or "未知", s["impact"], s["detail"] or "—")
+    add(18, table(("來源與自動化程度", "取得方式", "本次資料", "限制"),
+                  [(r["name"], r["mode"], r["status"], r["detail"]) for r in quality["access"]]))
+    add(18, table(("資料健康中心", "取得方式", "狀態", "最近資料期", "影響", "原因"),
+                  [(s["name"], s["mode"], s["status"], s["date"] or "未知", s["impact"], s["detail"] or "—")
                    for s in quality["sources"]]))
     if data.get("institutions"):
         inst = data["institutions"]
@@ -348,16 +373,16 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
                      [(rating["labels"][k], fmt(v["before"]), fmt(v["after"]), v["prior"] or "未記錄", v["reason"])
                       for k, v in review["changes"].items()]))
     if recent:
-        add(4, table(("發布／事件日", "時段／可反應日", "類型／來源", "摘要", "方向／程度", "可信度／期限", "反映股價", "等級", "連結"),
+        add(4, table(("發布／事件日", "時段／可反應日", "事件分類", "類型／來源", "摘要", "方向／程度", "可信度／期限", "反映股價", "等級", "連結"),
             [((e.get("published") or "未知") + "／" + (e.get("event_date") or "未知"),
               (e.get("local_time") or "時間未知") + " · " + e.get("session", "未知") + "／" + (e.get("effective_session") or "未知"),
-              e.get("kind", "") + "／" + (e.get("source") or "未知") + " · " + e["tier"] + " · " + digest.status(e), e.get("summary") or e["title"],
+              e["category"], e.get("kind", "") + "／" + (e.get("source") or "未知") + " · " + e["tier"] + " · " + digest.status(e), e.get("summary") or e["title"],
               e["sentiment"] + "／" + str(e["impact"]) + " · " + e["method"], (str(e.get("confidence") or
               ("官方來源" if e.get("official") else "待核實")) + "／" +
               e.get("horizon", "待評估")),
               e.get("priced_in", "未知"), e.get("level", "L1"),
               " ".join(x["url"] for x in e["reports"] if x.get("url"))) for e in recent[:100]]))
-        add(4, para("S 官方公告、A 政府統計、B 媒體或法人觀點、C 社群、D 傳聞。來源分級不代表事件已證實。", "研究方法"))
+        add(4, para("已確認限官方原文且方向明確。未判讀不歸為中立。S 官方公告、A 政府統計、B 媒體或法人觀點、C 社群、D 傳聞。來源分級不代表事件已證實。", "研究方法"))
     else:
         add(4, para("近期事件資料不足。"))
     add(5, table(("期間", "樣本數", "指數", "狀態", "樣本可信度", "正向", "中性", "負向"),
@@ -431,12 +456,12 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
     if sector["indicators"]:
         for section, metrics in (("flow", {"外資持股", "大戶持股", "融資餘額", "融券餘額"}),
                                  (6, {"地區權重", "年費率", "經理費率"}), (4, {"評級", "市場預期"}),
-                                 (7, {"市占率", "供給", "需求", "庫存", "資本支出", "產業規模", "總經"})):
+                                 (7, {"市占率", "供給", "需求", "庫存", "資本支出", "產業規模", "產業成長", "總經"})):
             entries = [r for r in sector["indicators"] if r["metric"] in metrics]
             if entries:
-                add(section, table(("本機補充，待核實", "觀測日", "數值", "口徑與假設", "發布日", "來源"),
+                add(section, table(("指標", "觀測日", "數值", "口徑與假設", "發布或取得日", "來源"),
                     [(r["metric"]+" · "+r["name"], r["period"], fmt(r["value"], r["unit"]),
-                      r["note"], r["date"], r["source"]+" "+r["url"]) for r in entries]))
+                      r["note"], r["date"], r.get("status", "本機補充，待核實")+" · "+r["source"]+" "+r["url"]) for r in entries]))
     def citation(r):
         return " ".join([r["status"], r["source"], r["date"] or "日期未知", *r["urls"]])
     if sector["impacts"]:
@@ -568,7 +593,8 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
     for group in ("nodes", "peers", "impacts", "series", "outlook", "indicators"):
         for row in sector[group]:
             for url in row.get("urls") or [row["url"]]:
-                sources.append(dict(source=row["source"], url=url, published=row["date"],
+                sources.append(dict(source=row["source"], url=url,
+                                    published=None if row.get("status", "").startswith("取得日") else row["date"],
                                     official=row.get("status") == "官方歷史公告"))
     if data.get("inputs"):
         sources.append(data["inputs"]["evidence"])
@@ -606,7 +632,8 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
     if pe_series.get("points"):
         points = [dict(x=d, y=v) for d, v in pe_series["points"]]
         charts[4].update(data=[dict(name="月末 PE", points=points)], note="過往月末本益比（倍）· FinMind 或本機快照，詳見第 16 節")
-    return {"quantVersion": 2, "_observations": observations, "calibration": progress,
+    return {"chartContext": chart_context(data, ai, today.isoformat(), not usable),
+            "quantVersion": 2, "_observations": observations, "calibration": progress,
             "version": schema.REPORT_VERSION, "asset": asset, "date": today.isoformat(),
             "quality": quality, "sections": sections, "charts": charts,
             "model": model, "risk": risk, "performance": performance, "_forecast_log": ledger,

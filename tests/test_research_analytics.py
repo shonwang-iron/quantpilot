@@ -192,5 +192,10 @@ assert.equal(path[0].low,100);
 assert.ok(Math.abs(path[12].center-110)<1e-8);
 assert.ok(path[12].low<110&&path[12].high>110);
 assert.equal(scenarioPath(100,1,0,36)[36].high,100);
+assert.ok(Math.abs(revenueValue(100,10,20,15,12)-330)<1e-8);
+assert.ok(Number.isNaN(revenueValue(100,10,-1,15,12)));
+assert.ok(Number.isNaN(revenueValue(100,-100,5,15,12)));
+assert.ok(Math.abs(scenarioFactor({...p,coverage:25,earnings:18},true)-1.176)<1e-10);
+assert.equal(scenarioFactor({...p,coverage:0,earnings:NaN},true),scenarioFactor(p,true));
 """
         subprocess.run(["node", "-"], input=(code+check).encode("utf8"), check=True, timeout=15)

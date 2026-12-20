@@ -1,5 +1,6 @@
 (() => {
   "use strict";
+  const context = JSON.parse(document.getElementById("chart-context").textContent);
   const charts = JSON.parse(document.getElementById("chart-data").textContent);
   const select = document.getElementById("chart-select");
   const plot = document.getElementById("chart-plot");
@@ -89,7 +90,7 @@
     months.forEach(m => label(s,x(m),324,m+" 月",{"text-anchor":"middle"}));
     ["Bear","Base","Bull"].forEach((name,i) => {
       const points = rows.filter(r=>r.case===name).sort((a,b)=>a.months-b.months);
-      const c = colors[i];
+      const c = ["#b45b13","#245ece","#8058cb"][i];
       if (band && points.length > 1) {
         const poly = points.map(p=>x(p.months)+","+y(p.low)).concat(
           [...points].reverse().map(p=>x(p.months)+","+y(p.high))).join(" ");
@@ -209,6 +210,19 @@
     else if(c.kind==="compare") compare(c.data);
     else if(c.kind==="timeline") timeline(c.data);
     else c.data.length ? list(c.data) : message("資料不足，無法繪圖。");
+    const series=c.kind==="line"?c.data.find(s=>s.points.length):null;
+    const rows=c.kind==="chain"?c.data.nodes:c.data;
+    const meta={context,limit:c.note,latest:rows.length+" 筆或系列"};
+    if(series){
+      Object.assign(meta,chartObservation(series.points.map(p=>({date:p.x,value:p.y}))));
+      meta.latest=series.name+" · "+meta.latest;
+    }else if(c.kind==="forecast"||c.kind==="band"){
+      const base=rows.find(r=>r.case==="Base"&&r.months===12)||rows.find(r=>r.case==="Base");
+      if(base)meta.latest=base.months+" 個月基準假設 "+base.low.toFixed(2)+" ～ "+base.high.toFixed(2);
+      meta.scope="模型假設，非實際報酬";
+    }else if(c.kind==="bar")meta.latest=rows.map(r=>r.title+" "+r.value).join(" · ");
+    if(!rows.length||c.kind==="line"&&!series){meta.scope="資料不足，無可用圖形";meta.latest="未取得";}
+    chartBrief(plot,c.title,meta);
   }
   charts.forEach((c,i)=>{
     const option=document.createElement("option"); option.value=i;

@@ -34,7 +34,7 @@ def indicators(sector, macro, cutoff):
     grouped = defaultdict(list)
     for r in sector.get("indicators", []):
         if r["date"] <= cutoff:
-            grouped[(r["metric"], r["name"], r["unit"])].append(r)
+            grouped[(r["metric"], r["name"]+(" · "+r["source"] if r.get("automated") else ""), r["unit"])].append(r)
     series = [r for r in sector.get("series", []) if r["date"] <= cutoff]
     for i, r in enumerate(series):
         stage, why = industry.cycle(series[:i+1], r["period"])
@@ -75,6 +75,30 @@ def relations(series):
     return cells
 
 
+def constituent_growth(data, cutoff):
+    """Weight only matching same-date observations from the same fiscal period."""
+    fund = data.get("fund", {})
+    stamp = (fund.get("holdings_evidence") or {}).get("published")
+    weights = etf.exposures(fund)
+    if not stamp or stamp != cutoff or sum(weights.values()) > 101:
+        return None
+    groups = defaultdict(dict)
+    for component in data.get("components", []):
+        item = component.get("earnings") or {}
+        code = component.get("symbol")
+        end = day(item.get("period"))
+        if (code in weights and component.get("date") == stamp and end and end <= stamp
+                and capital.numeric(item.get("growth"))):
+            groups[end][code] = dict(symbol=code, weight=weights[code], growth=item["growth"])
+    if not groups:
+        return None
+    end = max(groups, key=lambda p: (sum(r["weight"] for r in groups[p].values()), p))
+    rows = list(groups[end].values())
+    weight = sum(r["weight"] for r in rows)
+    return dict(period=end, date=stamp, coverage=weight, rows=rows,
+                growth=sum(r["growth"]*r["weight"] for r in rows)/weight)
+
+
 def fund_view(asset, data, saved, rows, cutoff):
     fund = data.get("fund", {})
     inputs = data.get("inputs", {})
@@ -96,12 +120,12 @@ def fund_view(asset, data, saved, rows, cutoff):
                 regions[r["region"]] += r["weight"]
     aligned = (inputs.get("currency") == asset["currency"] and day(inputs.get("date"))
                and inputs["date"] <= cutoff)
-    matched = (aligned and inputs.get("benchmark") and inputs["benchmark"] == fund.get("index")
-               and inputs.get("basis") == "total_return")
-    tracking = sorted(inputs.get("tracking", []), key=lambda r: r["date"]) if matched else []
-    stats = etf.tracking(tracking, min(inputs["date"], rows[-1]["date"]), asset["market"]) if tracking and rows else None
+    stats, reason = etf.benchmark_check(fund, inputs, min(cutoff, rows[-1]["date"]) if rows else cutoff,
+                                        asset["currency"], asset["market"])
+    fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"])
     series = []
     if stats:
+        tracking = sorted(inputs["tracking"], key=lambda r: r["date"])
         tracking = tracking[-253:]
         for i, point in enumerate(tracking):
             nav, index = [100*(point[k]/tracking[0][k]-1) for k in ("nav", "index")]
@@ -123,7 +147,8 @@ def fund_view(asset, data, saved, rows, cutoff):
     return dict(positions=[r for r in history.get("positions", []) if r["date"] <= cutoff],
                 regions=dict(regions), holdingRef=fund.get("holdings_evidence"), activity=activity,
                 stats=stats, tracking=series, peers=peers, ref=inputs.get("evidence") if aligned else None,
-                fee=inputs.get("expense_pct") if aligned else None)
+                fee=fee, feeRef=fee_ref, trackingReason=reason,
+                earnings=constituent_growth(data, min(rows[-1]["date"], cutoff)) if rows else None)
 
 
 def build(report):

@@ -187,7 +187,8 @@ def analyse(asset, data, ai, cutoff):
     stage, reason = cycle(series, cutoff)
     return dict(sector=sector or "產業未分類", cycle=stage, reason=reason, nodes=nodes,
                 peers=peers, impacts=impacts, series=series, outlook=outlook,
-                indicators=[r for r in local.get("indicators", []) if r["date"] <= cutoff])
+                indicators=[r for r in [*local.get("indicators", []), *data.get("public_series", [])]
+                            if r["date"] <= cutoff])
 
 
 def flow_history(history, latest, cutoff):

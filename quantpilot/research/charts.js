@@ -23,7 +23,7 @@ function studyChart(root,bars,points,hidden,unit){
   out.setAttribute("aria-live","polite");
   root.append(out);
   const height=352+names.length*102;
-  const {svg,shape}=canvas(root,"技術與風險共用時間軸，左右鍵逐日查閱，Home 和 End 跳至首尾",height);
+  const {svg,shape}=canvas(root,"技術與風險共用時間軸，左右鍵逐日查閱，Home 和 End 跳至首尾",height,chartObservation(rows,r=>r.c," "+unit));
   svg.classList.add("studies");svg.setAttribute("tabindex","0");
   const w=730/rows.length,x=i=>90+w*(i+.5);
   const line=(x1,y1,x2,y2,stroke,dash="")=>shape("line",{x1,y1,x2,y2,stroke,"stroke-dasharray":dash});
