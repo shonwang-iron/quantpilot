@@ -585,17 +585,42 @@ def sec_fundamentals(asset, client):
 
 def macro_data(client):
     result = {}
-    for series, name in (("DGS10", "美國 10 年期公債殖利率"), ("CPIAUCSL", "美國 CPI")):
-        url = "https://fred.stlouisfed.org/graph/fredgraph.csv?" + urllib.parse.urlencode({"id": series})
+    base = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+
+    def series(ids):
+        url = base + ids
         raw = client.get(url, limit=5 * 1024 * 1024).decode("utf-8-sig")
-        rows = list(csv.reader(io.StringIO(raw)))
-        values = [(r[0], number(r[1])) for r in rows[1:] if len(r) >= 2 and number(r[1]) is not None]
-        if values:
+        rows = csv.reader(io.StringIO(raw))
+        fields = next(rows, [])
+        if fields[1:] != ids.split(","):
+            raise ValueError("FRED 欄位不符")
+        points = {k: [] for k in fields[1:]}
+        for row in rows:
+            if not row or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row[0]):
+                continue
+            for key, item in zip(fields[1:], row[1:]):
+                value = number(item)
+                if value is not None and (key != "DEXTAUS" or value > 0):
+                    points[key].append((row[0], value))
+        return points, url
+
+    try:
+        rates, url = series("DGS10,DEXTAUS")
+    except (OSError, ValueError, csv.Error):
+        rates, url = client.attempt("美國總體經濟資料（利率）", lambda: series("DGS10"), ({}, ""))
+    cpi, cpi_url = client.attempt("美國總體經濟資料（CPI）", lambda: series("CPIAUCSL"), ({}, ""))
+    for key, name, unit in (("DGS10", "美國 10 年期公債殖利率", "%"),
+                            ("DEXTAUS", "美元兌新台幣", "新台幣／美元"), ("CPIAUCSL", "美國 CPI", "指數")):
+        values = cpi.get(key) if key == "CPIAUCSL" else rates.get(key)
+        if not values:
+            client.errors.append("美國總體經濟資料：未取得"+name)
+        else:
             day, value = values[-1]
-            result[name] = {"value": value, "date": day, "unit": "%" if series == "DGS10" else "指數",
-                            "history": values[-(1260 if series == "DGS10" else 60):],
-                            "evidence": evidence(name, url, "FRED", day, day, True, "總體經濟")}
-            if series == "CPIAUCSL" and len(values) >= 13 and values[-13][1]:
+            result[name] = {"value": value, "date": day, "unit": unit,
+                            "history": values[-(60 if key == "CPIAUCSL" else 1260):],
+                            "evidence": evidence(name, cpi_url if key == "CPIAUCSL" else url,
+                                                 "FRED", day, day, True, "總體經濟")}
+            if key == "CPIAUCSL" and len(values) >= 13 and values[-13][1]:
                 result[name]["yoy"] = (value / values[-13][1] - 1) * 100
     return result
 

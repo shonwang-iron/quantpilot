@@ -7,7 +7,7 @@ from . import availability, capital, digest, evaluation, scoring, sessions
 from .quality import assess, day
 from .intelligence import signals, source_tier
 from .sampling import basis, ranked_events
-from . import valuation, etf, forecast, portfolio, industry, schema
+from . import valuation, etf, forecast, portfolio, industry, schema, risk_panel
 from .analysis import HORIZONS, financials, historical_scenarios, prepare_events, sentiment, technical
 
 METRICS = {
@@ -551,6 +551,11 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
                     fmt(t["var"], "%"), fmt(t["cvar"], "%")) for m, t in sims]))
     else:
         add(11, para("行情品質、連續樣本或變異不足，未執行蒙地卡羅。僅供檢視可用的假設情境。", "資料限制"))
+    indicators = risk_panel.panel(asset, data, valid_rows, model, events, asof, quality["pe_ok"])
+    add(13, table(("八大風險", "觀察指標", "數值或狀態", "資料日或財期", "解讀與缺口", "來源"),
+                  [(x["kind"], x["label"], fmt(x["value"], x["unit"]) if x["value"] is not None else x["status"],
+                    x["date"] or "—", x["note"], x["ref"].get("url") or x["ref"].get("source") or "—")
+                   for x in indicators]))
     add(13, table(("風險", "模型未涵蓋的因素"), list(portfolio.DISCLOSURES.items())))
     if is_index:
         add(11, para("指數僅使用點位與可用情境，無公司估值。情境範圍不代表統計信賴區間。", "研究方法"))

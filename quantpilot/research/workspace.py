@@ -6,7 +6,7 @@ from datetime import date
 from functools import lru_cache
 
 from .analysis import LABELS, financials, latest_facts, technical
-from . import etf, valuation, forecast, industry, schema, market
+from . import etf, valuation, forecast, industry, schema, market, risk_panel
 from .instruments import resolve_index, benchmark
 from . import availability, evaluation, sessions, digest, profiles, technicals, portfolio, simulation, analysis
 from .cli import save_json
@@ -93,7 +93,10 @@ def quant_view(report):
     preview = report.get("quantVersion", 0) < 2
     if preview and not check["blocks"]:
         groups = analysis.historical_scenarios(prices, region) + simulation.run(prices, market=region)
-    return dict(progress=evaluation.progress(groups, check["blocks"]), version=evaluation.VERSION,
+    indicators = risk_panel.panel(report["asset"], data, prices if not check["blocks"] else [],
+                                  report.get("model") or {}, report.get("events", []), check["date"] or report["date"],
+                                  check["pe_ok"])
+    return dict(indicators=indicators, progress=evaluation.progress(groups, check["blocks"]), version=evaluation.VERSION,
                 origin=check["date"], preview=preview, ref=market.evidence(data), blocks=check["blocks"],
                 history=[(r["date"], r["adjusted"]/prices[-1]["adjusted"]*prices[-1]["close"])
                          for r in prices[-126:]] if not check["blocks"] else [],
@@ -147,6 +150,7 @@ def _history(path, modified):
     rows = market.history_only(prices, check)
     line = technicals.timeline(rows, report.get("events", []), data.get("facts", []), asset["market"])
     return dict(asof=report["date"], asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
+                fund=data.get("fund", {}),
                 inputs=data.get("inputs", {}),
                 index=benchmark(asset), benchRef=next((s for s in data.get("sources", [])
                 if s.get("series") == "benchmark"), {}), multiples=(report.get("model") or {}).get("multiples", {}),
