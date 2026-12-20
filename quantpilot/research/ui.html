@@ -10,7 +10,8 @@
 <body>
   <header><div class="wrap bar">
     <a href="#overview" class="brand"><svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true"><path fill="#50e1c9" d="M1 27V16l7-5v16zm10 0V10l7-5v22zm10-26h7v26h-7z"/><path fill="#11243a" d="M0 21l13-9 5 3 12-9v4l-12 9-5-3-13 9z"/></svg>QuantPilot</a>
-    <small id="version" title="啟動時的版本與 Git 提交。星號代表研究模組有未提交的修改。">v__QP_VERSION__ · Git __QP_COMMIT__</small>
+    <button type="button" id="version" aria-haspopup="dialog" aria-controls="guide" disabled
+      title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     <nav id="nav" aria-label="主導覽">
       <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
       <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#lab">研究工具</a>
@@ -169,11 +170,21 @@
     </section>
     <dialog id="guide" aria-labelledby="guide-title">
       <div class="guide-head">
-        <h2 id="guide-title">功能介紹</h2>
+        <h2 id="guide-title" tabindex="-1">功能介紹</h2>
+        <button class="quiet" type="button" id="guide-history" aria-controls="release-panel">版本紀錄</button>
         <button class="quiet" type="button" id="guide-index" aria-controls="guide-topics" aria-expanded="false">功能目錄</button>
-        <button class="quiet" type="button" id="guide-close" aria-label="關閉功能介紹" autofocus>×</button>
+        <button class="quiet" type="button" id="guide-close" aria-label="關閉視窗" autofocus>×</button>
       </div>
-      <div class="guide-body">
+      <section id="release-panel" aria-label="各版本新增功能" data-releases="__QP_RELEASES__" hidden>
+        <div class="release-tools">
+          <input type="search" id="release-search" aria-label="搜尋版本紀錄" placeholder="搜尋功能、Phase 或 PR 編號" autocomplete="off">
+          <select id="release-version" aria-label="篩選版本"><option value="">全部版本</option></select>
+          <button type="button" class="quiet" id="release-clear">清除篩選</button>
+        </div>
+        <p id="release-count" role="status"></p>
+        <div id="release-list" tabindex="0" role="region" aria-label="版本紀錄清單"></div>
+      </section>
+      <div class="guide-body" id="guide-body">
         <div id="guide-topics">
           <label class="guide-search">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

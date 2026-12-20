@@ -21,7 +21,6 @@
 #lab .lab-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 #lab .lab-tags span{padding:5px 10px;background:var(--tint);border-radius:6px;font-size:14px}
 #lab .lab-tags .ok{background:var(--soft);color:var(--accent)}
-#version{color:#b8cde0;font:12px/1.6 Consolas,monospace}
 #restart{background:transparent;border-color:#466077;font-size:13px;white-space:nowrap;padding:8px 10px}
 #service-notice{border-left:4px solid var(--accent);padding:13px 16px;justify-content:space-between}
 #service-notice[hidden],#reload[hidden],main[hidden]{display:none}
@@ -249,7 +248,7 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #guide::backdrop{background:#07182b9c}
 html:has(#guide[open]){overflow:hidden}
 .guide-head{display:flex;align-items:center;gap:12px;padding:13px 20px 13px 25px;border-bottom:1px solid var(--line)}
-.guide-head h2{font-size:1.22rem;margin:0 auto 0 0}
+.guide-head h2{outline:none;font-size:1.22rem;margin:0 auto 0 0}
 #guide-close{font-size:1.65rem;line-height:1;width:36px;height:36px;padding:0;color:var(--muted);background:var(--tint)}
 #guide-index{display:none}
 .guide-body{display:grid;grid-template-columns:255px minmax(0,1fr);min-height:0;flex:1;grid-template-rows:minmax(0,1fr)}
@@ -298,6 +297,45 @@ html:has(#guide[open]){overflow:hidden}
   #guide-steps li+li{margin-top:14px}
   .guide-actions{justify-content:center;flex-direction:column}
   #guide-go{width:100%}
+}
+/* The guide and release history share a single dialog and focus boundary. */
+#version{color:#b8cde0;background:transparent;text-align:left;font:12px/1.5 Consolas,monospace;padding:3px 0;white-space:nowrap}
+#version span{color:#82eddc;font-weight:600}
+#version small{color:inherit;display:block;font:inherit}
+#version:hover span{text-decoration:underline;text-underline-offset:3px}
+#release-panel{min-height:0;display:flex;flex-direction:column;flex:1}
+.release-tools{display:flex;gap:12px;align-items:center;padding:18px 26px 8px;flex-wrap:wrap}
+.release-tools input{flex:1;min-width:130px}
+.release-tools select{max-width:100%}
+#release-count{font-size:.88rem;color:var(--muted);padding:0 26px 12px;border-bottom:1px solid var(--line)}
+#release-list{padding:0 28px 22px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;outline-offset:-3px}
+.release-card{position:relative;margin-left:6px;padding:22px 0 20px 26px;border-left:2px solid var(--line)}
+.release-card::before{content:"";position:absolute;top:28px;left:-7px;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--card)}
+.release-meta,.release-links{display:flex;gap:5px 14px;flex-wrap:wrap;align-items:center;color:var(--muted);font-size:.88rem}
+.release-meta strong{font:700 1.04rem/1.5 Consolas,monospace;color:var(--accent)}
+.release-current{background:var(--soft);color:var(--accent);border-radius:5px;padding:2px 8px;font-weight:600}
+.release-meta a{margin-left:auto}
+.release-card h3{font-size:1.22rem;line-height:1.5;margin:6px 0}
+.release-card ul{margin:4px 0 10px;padding-left:20px;line-height:1.8}
+.release-card li::marker{color:var(--muted)}
+.release-links{gap:4px 8px}
+.release-links button{padding:4px 9px;background:var(--soft);font-size:.88rem}
+@media(max-width:620px){
+  #version small{display:inline;margin-left:10px}
+  .guide-head{gap:4px;flex-wrap:wrap}
+  .guide-head h2{font-size:1.05rem}
+  #guide-history,#guide-index{font-size:.86rem;padding:6px 3px}
+  .release-tools{gap:8px;padding:12px 16px 8px}
+  .release-tools input{flex-basis:100%;font-size:16px}
+  .release-tools select{flex:1;min-width:0;font-size:16px}
+  #release-count{padding:0 16px 10px}
+  #release-list{padding:0 16px 14px}
+  .release-card{padding:18px 0 12px 16px}
+  .release-meta{gap:5px 9px}
+  .release-meta span:not(.release-current):last-of-type{flex-basis:55%}
+  .release-meta a{margin-left:0}
+  .release-card h3{font-size:1.12rem}
+  .release-links small{width:100%}
 }
 .chart-brief{min-width:0;max-width:100%;margin:10px 0;border-top:1px solid var(--line);font-size:.86rem}
 .chart-takeaway{font-size:.86rem;color:var(--muted);line-height:1.6}
