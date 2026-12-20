@@ -25,7 +25,7 @@ const btPage=(()=>{
       "，賣出稅 "+el("tax").value+" 基點，滑價 "+el("slip").value+" 基點 · T+"+el("settlement").value+" 交割";
   }
   function invalidate(){
-    checked=null;el("notes").replaceChildren();costs();
+    checked=null;el("notes").replaceChildren();costs();validationUI.update();
     if(!job)status(report?"下方保留上次結果。開始回測會套用目前設定，原設定重算沿用舊版資料。":"");
   }
   function conditions(){
@@ -34,6 +34,7 @@ const btPage=(()=>{
       start:el("start").value,end:el("end").value,strategies:strategies().filter(r=>r.checked).map(r=>r.value),
       benchmark:el("benchmark").value,verified_raw_splits:el("split").checked,assume_no_actions:el("missing").checked};
     for(const field of fields)cfg[field]=Number(el(field).value);
+    validationUI.read(cfg);
     if(cfg.benchmark==="0050"){
       cfg.baseStamp=latestItems().find(i=>i.key==="TW-0050")?.stamp;
       if(!cfg.baseStamp)throw Error("請先建立 0050 研究快照");
@@ -74,6 +75,7 @@ const btPage=(()=>{
       el("split").checked=restore.verified_raw_splits;
       el("missing").checked=restore.assume_no_actions;
       for(const box of strategies())box.checked=restore.strategies.includes(box.value);
+      validationUI.restore(restore);
     }
     if(!restore&&range.continuous<21)strategies().find(box=>box.value==="ma").checked=false;
     costs();lock(false);
@@ -94,13 +96,13 @@ const btPage=(()=>{
     report=next;
     el("market").value=cfg.key.slice(0,2);chooseAssets(cfg.key);
     if(el("asset").value===cfg.key)await describe(cfg.version,cfg);
-    el("repeat").hidden=false;
+    el("repeat").hidden=!!(next.experiment?.released||next.experiment?.blocked);
     notes(next.sources);
     btResults(next,async name=>{
       await api("save",{run,title:name});
       next.title=name;
       await library();
-    });
+    },open);
     status("已載入 "+next.config.key+" · "+run+" · "+next.notice);
     await library();
     if(scroll)el("result").scrollIntoView({block:"start"});
@@ -126,7 +128,8 @@ const btPage=(()=>{
   }
   function init(){
     el("form").oninput=invalidate;
-    el("form").addEventListener("invalid",()=>{el("rules").open=true;},true);
+    validationUI.update();
+    el("form").addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
     el("market").onchange=()=>{chooseAssets();describe();};
     el("asset").onchange=()=>describe();
     el("version").onchange=()=>describe(el("version").value);
@@ -234,6 +237,7 @@ function btTables(r){
   const side=x=>x==="buy"?"買進":"賣出";
   const kinds={initial:"初始本金",monthly:"每月入金",split:"拆併股",dividend:"股息",buy:"買進",sell:"賣出"};
   return [
+    ...(r.metrics?[["績效",["指標","數值","單位","說明"],r.metrics.map(m=>[m.label,m.value,m.unit,m.reason])]]:[]),
     ["成交",["日期","方向","股數","成交價","手續費","稅","滑價","持有日","已實現損益","成交後現金","委託"],
       r.fills.map(f=>[f.date,side(f.side),f.qty,f.price,f.fee,f.tax,f.slippage,f.holdingDays,f.realized,f.cashAfter,f.order])],
     ["委託",["訊號日","撮合日","方向","委託股數","成交股數","狀態","訊號理由","限制","委託"],
@@ -251,16 +255,27 @@ function btExport(report,r,type,summary,legends){
   const all=[...report.results,report.benchmark];
   if(type==="json"){
     mime="application/json";text=JSON.stringify({run:report.run,checksum:report.checksum,notice:report.notice,
-      config:report.config,calendar:report.calendar,revision:report.revision,engine:report.engine},null,2);
+      config:report.config,experiment:report.experiment,calendar:report.calendar,revision:report.revision,engine:report.engine},null,2);
   }else if(type==="csv"){
     mime="text/csv;charset=utf-8";
     const quote=v=>'"'+String(v??"").replaceAll('"','""')+'"';
-    const columns=[...new Set(btTables(r).flatMap(t=>t[1]))];
+    const trialHeaders=["階段","折次","起日","迄日","參數","狀態","主指標","報酬率 %","回撤 %","基準差（百分點）","說明"];
+    const entries=item=>{
+      const tables=btTables(item), exp=report.experiment;
+      if(!exp||item===report.benchmark)return tables;
+      const values=exp.trials.filter(t=>t.strategy===item.strategy).map(t=>[t.phase,t.fold,t.start,t.end,
+        JSON.stringify(t.params),t.status,t.objective,t.total,t.drawdown,t.excess,t.error]);
+      const out=exp.released?.results[item.strategy];
+      if(out)values.push(["最終保留集",0,out.start,out.end,JSON.stringify(out.params),"已揭露",out.objective,out.total,out.drawdown,out.excess]);
+      tables.push(["試驗",trialHeaders,values]);
+      return tables;
+    };
+    const columns=[...new Set([...btTables(r).flatMap(t=>t[1]),...trialHeaders])];
     const rows=[["執行 ID","標的","幣別","分組","策略","項目",...columns]];
-    for(const item of all)for(const [title,headers,values] of btTables(item)){
+    for(const item of all)for(const [title,headers,values] of entries(item)){
       const map=columns.map(k=>headers.indexOf(k));
       for(const row of values)rows.push([report.run,item.asset.market+"-"+item.asset.symbol,item.asset.currency,
-        item===report.benchmark?"基準":"歷史探索",item.name,title,...map.map(i=>row[i])]);
+        item===report.benchmark?"基準":title==="試驗"?"試驗":report.experiment?.plan?"開發期":"歷史探索",item.name,title,...map.map(i=>row[i])]);
     }
     text="\ufeff"+rows.map(row=>row.map(quote).join(",")).join("\r\n");
   }else{
@@ -270,18 +285,19 @@ function btExport(report,r,type,summary,legends){
       element("p","執行 ID "+report.run+" · "+report.created),element("p","資料版本 "+report.config.version),summary.cloneNode(true));
     for(const s of report.sources)root.append(element("p",[s.key,s.source,s.date,s.url,...s.warnings].filter(Boolean).join(" · ")));
     btTitles.forEach((t,i)=>root.append(element("h2",t),element("p",legends[i]),btPlot(report,r,i,0,report.bars.length-1,null)));
+    root.append(validationUI.holdout(report,null),validationUI.render(report,r,true));
     for(const item of all){
       root.append(element("h2",(item===report.benchmark?"基準 · ":"")+item.name));
       for(const [title,headers,values] of btTables(item))root.append(element("h3",title),modelTable(headers,values));
     }
     root.append(element("h2","執行條件"),element("pre",JSON.stringify(report.config,null,2)));
-    text='<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>歷史回測</title><style>body{font:15px/1.6 system-ui;color:#173448;max-width:1080px;margin:auto;padding:24px;overflow-wrap:anywhere}svg{width:100%}table{border-collapse:collapse;width:100%}td,th{padding:6px;white-space:nowrap;border:1px solid #ccd8df}.scroll,pre{overflow:auto}</style>'+root.outerHTML+'</html>';
+    text='<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>歷史回測</title><style>body{font:15px/1.6 system-ui;color:#173448;max-width:1080px;margin:auto;padding:24px;overflow-wrap:anywhere}svg{width:100%}table{border-collapse:collapse;width:100%}td,th{padding:6px;white-space:nowrap;border:1px solid #ccd8df}.scroll,pre{overflow:auto}.bt-bin{display:grid;grid-template-columns:150px 1fr 60px}</style>'+root.outerHTML+'</html>';
   }
   const a=element("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));
   a.download=report.config.key+"-"+report.run+"."+type;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
 
-function btResults(doc,save){
+function btResults(doc,save,reopen){
   const root=$("bt-result"), cfg=doc.config, base=doc.benchmark, bars=doc.bars;
   const unit=base.asset.currency, last=bars.length-1, pct=n=>btNum(n)+"%";
   const info=panel(cfg.key+" · 策略比較"), controls=element("div",undefined,"row");
@@ -301,9 +317,10 @@ function btResults(doc,save){
   metadata.append(element("summary","執行 ID · "+doc.run),element("p","凍結版本 "+cfg.version),
     element("p","結果校驗碼 "+doc.checksum),element("p",doc.created+" · "+doc.calendar+" · "+doc.revision),
     element("pre",JSON.stringify(cfg,null,2)));
-  info.append(element("p",doc.notice+" · "+cfg.start+" 至 "+cfg.end+" · "+unit,"bt-badge"),summary,
+  info.append(element("p",doc.notice+" · "+cfg.start+" 至 "+(doc.periodEnd||cfg.end)+" · "+unit,"bt-badge"),summary,
     element("p","總報酬採時間加權，排除外部入金。總成本包含已計入成交價的滑價。","muted"),
     element("p",doc.reference.name+" · "+(doc.reference.reason||"含息市場參考，未套用交易成本，未納入策略排名。")+" · "+doc.reference.code,"muted"),metadata,controls);
+  info.append(validationUI.holdout(doc,reopen));
   const analysis=panel("策略明細"), tools=element("div",undefined,"row"), plots=element("div"), tables=element("div");
   const legends=["歷史開高低收（"+unit+"） · 橙線 MA"+cfg.fast+"、紫線 MA"+cfg.slow,
     "青線收盤價（"+unit+"） · 空心圓為訊號、藍 ▲ 買進、橙 ▼ 賣出",
@@ -336,9 +353,9 @@ function btResults(doc,save){
         " · 費稅及滑價 "+btNum(+f.fee + +f.tax + +f.slippage)+" · 已實現損益 "+btNum(f.realized)+" · 持有 "+btNum(f.holdingDays)+" 日";
     });
     for(const signal of current.signals.filter(s=>s.signal===row.date))
-      audit.push("收盤訊號 · "+signal.reason+" · "+(signal.side==="buy"?"買":"賣")+" "+signal.qty+" 股");
+      audit.push((signal.protective?"保護委託 · 觸發價 "+btNum(signal.trigger)+" · ":"收盤訊號 · ")+signal.reason+" · "+(signal.side==="buy"?"買":"賣")+" "+signal.qty+" 股");
     detail.textContent=["開 "+btNum(row.open)+"　高 "+btNum(row.high)+"　低 "+btNum(row.low)+"　收 "+btNum(row.close),
-      "短均 "+btNum(m.fast)+"　長均 "+btNum(m.slow),"持有 "+d.shares+" 股","權益 "+btNum(d.equity),
+      m.value==null?"短均 "+btNum(m.fast)+"　長均 "+btNum(m.slow):current.name+" 指標 "+btNum(m.value),"持有 "+d.shares+" 股","權益 "+btNum(d.equity),
       "報酬 "+pct(d.returnPct),"基準 "+pct(base.equity[focus].returnPct),"回撤 "+pct(d.drawdown),...audit].join(" · ");
     const src=doc.sources[0];
     caption.replaceChildren(element("p",legends[mode],"bt-legend"),element("small",
@@ -367,9 +384,10 @@ function btResults(doc,save){
   plots.append(tabs,chart,zoom,detail,caption);
   function refresh(){
     current=doc.results[+picker.value];
-    tables.replaceChildren();
+    tables.replaceChildren(validationUI.render(doc,current));
     if(!current.fills.length)tables.append(element("p","期間無成交，請核對資金、均線狀態或委託限制。","quality-warn"));
     for(const [name,heads,rows] of btTables(current)){
+      if(name==="績效")continue;
       const box=element("details");box.open=name==="成交";
       const wrap=modelTable(heads,rows);
       box.append(element("summary",name+" · "+rows.length+" 筆"),wrap);

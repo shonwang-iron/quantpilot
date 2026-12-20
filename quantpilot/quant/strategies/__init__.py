@@ -1,11 +1,13 @@
 """Close-only decisions. The shared ledger owns fills and external cash flows."""
 from decimal import Decimal
+from .technical import Indicator, lookback
 from collections import deque
 
 from ..execution.rules import ZERO, number
 
 
-LABELS = {"hold": "買進持有", "dca": "定期定額", "ma": "均線交叉"}
+LABELS = {"hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
+          "rsi": "RSI 超買超賣", "macd": "MACD 趨勢", "bands": "布林通道", "momentum": "動能"}
 
 
 class Strategy:
@@ -17,9 +19,11 @@ class Strategy:
         self.history = deque(maxlen=self.slow)
         self.splits = {d: ratio for (d, kind), ratio in actions.items() if kind == "splits"}
         self.previous = None
+        self.indicator = Indicator(name, config)
         self.indicators, self.skipped = [], []
         for row in history:
             self.push(row["date"], number(row["close"], True))
+            self.indicator.push(float(row["close"]), self.splits.get(row["date"]))
 
     def push(self, stamp, price):
         # Only rescale preceding observations once the split is effective.
@@ -37,15 +41,31 @@ class Strategy:
         stamp, price = row["date"], row["mark"]
         fast, slow = self.push(stamp, price)
         self.indicators.append(dict(date=stamp, fast=float(fast) if fast else None, slow=float(slow) if slow else None))
+        signal = self.indicator.push(float(price), self.splits.get(stamp))
+        self.indicators[-1].update(signal)
         side = "buy"
         if self.name == "hold":
             if i:
                 return
             reason = "首日收盤配置，後續入金留現金"
+        elif self.name == "drip":
+            if not row["deposit"] and not row["dividendPaid"]:
+                return
+            reason = "已入帳股息再投入" if row["dividendPaid"] else "當日入金與未用預算"
         elif self.name == "dca":
             if not row["deposit"]:
                 return
             reason = "當日入金與未用本金，股息留現金"
+        elif self.name in ("rsi","macd","bands","momentum"):
+            if not signal:
+                return
+            prior = self.previous
+            self.previous = (signal["buy"],signal["sell"])
+            reason = LABELS[self.name]+f" · {signal['value']:.4f}"
+            if signal["sell"] and row["shares"]:
+                side = "sell"
+            elif not signal["buy"] or (prior and prior[0] and not row["deposit"]):
+                return
         else:
             if slow is None:
                 return
@@ -65,10 +85,11 @@ class Strategy:
             self.skipped.append(dict(date=stamp, reason="目前無持股可賣"))
             return
         # Use only closing information. A gap up cannot consume earmarked income.
-        if self.name == "ma":
+        if self.name not in ("hold","drip","dca"):
             budget = min(row["available"], row["equity"]*self.weight-row["marketValue"])
         else:
-            budget = min(row["available"], row["principal"]*self.weight-row["basis"])
+            income = row["incomePaid"] if self.name=="drip" else ZERO
+            budget = min(row["available"], (row["principal"]+income)*self.weight-row["purchased"])
         qty = int(max(ZERO, budget)//price)
         if not qty:
             self.skipped.append(dict(date=stamp, reason="配置餘額不足一股"))

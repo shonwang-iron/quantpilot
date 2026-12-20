@@ -35,6 +35,7 @@ class Account:
         self.settled = self.basis = self.realized = self.contributed = ZERO
         self.fees = self.tax = self.slip = self.income = ZERO
         self.qty, self.opened = 0, None
+        self.purchased = self.paid = self.today_paid = ZERO
         self.unsettled, self.flows, self.orders, self.daily, self.fills = [], [], [], [], []
 
     @property
@@ -52,11 +53,14 @@ class Account:
 
     def begin(self, stamp, rule, actions, pending):
         self.stamp, self.rule = stamp, rule
+        self.today_paid = ZERO
         for entry in self.unsettled[:]:
             if entry["due"] and entry["due"] <= stamp:
                 self.settled += entry["amount"]
                 entry["paid"] = stamp
                 self.unsettled.remove(entry)
+                if entry["kind"] == "dividend":
+                    self.today_paid += entry["amount"]
         ratio = actions.get((stamp, "splits"))
         if ratio:
             def scale(qty):
@@ -75,6 +79,9 @@ class Account:
             total = rule.money(self.qty*amount)
             self.income += total
             self.cashflow("dividend", total, due, qty=self.qty, perShare=amount)
+            if due and due<=stamp:
+                self.today_paid += total
+        self.paid += self.today_paid
 
     def capacity(self, order, bar, volume):
         rule, side, wanted = self.rule, order["side"], order["remaining"]
@@ -112,7 +119,8 @@ class Account:
     def match(self, order, bar, volume, previous):
         side, stamp, rule = order["side"], self.stamp, self.rule
         qty, reason = self.capacity(order, bar, volume)
-        time = clock(stamp, self.market, False)
+        time = (dict(local=stamp+" 盤中，時刻未知",utc=None) if order.get("intraday")
+                else clock(stamp, self.market, False))
         available = self.cash
         if qty:
             price = number(bar["open"], True)
@@ -129,6 +137,7 @@ class Account:
                     self.opened = stamp
                 self.qty += qty
                 self.basis -= fill["net"]
+                self.purchased -= fill["net"]
             else:
                 cost = self.basis if qty == self.qty else rule.money(self.basis*qty/self.qty)
                 self.basis -= cost
@@ -140,7 +149,7 @@ class Account:
             self.slip += fill["slippage"]
             self.cashflow(side, fill["net"], due, order=order["id"])
             self.fills.append(dict(order=order["id"], time=time, date=stamp, effective=rule.start, side=side,
-                                   qty=qty, open=price, due=due, realized=pnl, opened=self.opened,
+                                   qty=qty, open=order.get("sessionOpen",price), due=due, realized=pnl, opened=self.opened,
                                    holdingDays=(day(stamp)-day(self.opened)).days if side=="sell" else None,
                                    position=self.qty, cashBefore=available, cashAfter=self.cash, **fill))
             if not self.qty:
@@ -153,6 +162,31 @@ class Account:
                                 volumeDate=previous, capacity=volume, retry=retry))
         return qty, retry
 
+    def protect(self, bar, settings, capacity, previous, orders):
+        loss = number(settings.get("stop",0))/100
+        gain = number(settings.get("take",0))/100
+        if not (loss or gain) or not self.qty or bar.get("halted"):
+            return
+        op, hi, lo = (number(bar.get(k), True) for k in ("open","high","low"))
+        if not lo<=op<=hi or not lo<=number(bar["close"],True)<=hi:
+            raise ValueError("停利停損需完整且一致的開高低收")
+        basis = self.basis/self.qty
+        lower, upper = basis*(1-loss), basis*(1+gain)
+        gap = bool((loss and op<=lower) or (gain and op>=upper))
+        down, up = bool(loss and lo<=lower), bool(gain and hi>=upper)
+        if not (down or up):
+            return
+        both = down and up and not gap
+        stop = (op<=lower and loss) if gap else down and not (both and settings.get("takeFirst"))
+        trigger = op if gap else lower if stop else upper
+        note = ("跳空" if gap else "同日雙觸" if both else "盤中")+("停損" if stop else "停利")
+        item = dict(signal=self.stamp, side="sell", qty=self.qty, reason=note, protective=True,
+                    trigger=trigger, sessionOpen=op, ambiguous=both, intraday=not gap)
+        orders.append(item)
+        order = dict(item, id=len(orders), remaining=self.qty, life=1,
+                     decision=clock(self.stamp, self.market, False))
+        self.match(order, dict(bar,open=trigger), capacity, previous)
+
     def close(self, bar, prev, deposit):
         market_value = self.rule.money(self.qty * number(bar["close"], True)) if self.qty else ZERO
         receivable = sum((max(ZERO, r["amount"]) for r in self.unsettled), ZERO)
@@ -164,6 +198,7 @@ class Account:
         factor = equity/(prior+deposit) if prior+deposit else Decimal(1)
         nav = (prev["nav"] if prev else Decimal(1))*factor
         self.daily.append(dict(date=self.stamp, mark=bar["close"], deposit=deposit, principal=self.contributed,
+                               purchased=self.purchased, dividendPaid=self.today_paid, incomePaid=self.paid,
                                settled=self.settled, payable=self.settled-self.cash, available=self.cash,
                                receivable=receivable, shares=self.qty, basis=self.basis, marketValue=market_value,
                                realized=self.realized, unrealized=unrealized, dividends=self.income, equity=equity,
@@ -235,6 +270,7 @@ def _simulate(asset, bars, orders, actions, settings, decide):
                 capacity -= qty
             if retry:
                 outstanding.append(order)
+        account.protect(bar, settings, capacity, previous.get("date"), orders)
         if bar.get("close") is None and account.qty and last_close is None:
             raise ValueError("缺少停牌估值依據")
         if bar.get("close") is not None:
