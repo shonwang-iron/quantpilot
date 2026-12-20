@@ -1,0 +1,167 @@
+"""Local forecast desk. Only explicit actions append to the catalog."""
+from datetime import datetime, timezone
+
+from ..quant import catalog, models, tracking
+from ..quant.catalog import frozen
+from . import backtests, market, quality, sessions
+
+
+def clock():
+    return datetime.now(timezone.utc)
+
+
+def captured(obj):
+    return datetime.strptime(obj["stamp"], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+
+
+def history(obj, basis, now, start=None, end=None):
+    region = obj["asset"]["market"]
+    by_day, bad = {}, set()
+    limit = min(obj["cutoff"], end or obj["cutoff"])
+    supplied = min(captured(obj), now)
+    for r in obj["data"].get("prices", []):
+        stamp = quality.day(r.get("date"))
+        if not stamp or stamp > limit or (start and stamp < start):
+            continue
+        close = sessions.boundary(stamp,region)
+        if not close or close > supplied:
+            continue
+        if (not quality.positive(r.get("close")) or not quality.positive(r.get(basis))
+                or (basis=="adjusted" and r.get("unadjusted"))
+                or (stamp in by_day and any(by_day[stamp][k]!=r[k] for k in ("close",basis)))):
+            bad.add(stamp)
+            continue
+        by_day[stamp] = r
+    return [by_day[d] for d in sorted(by_day) if d not in bad], sorted(bad)
+
+
+def window(origin, region, now):
+    following = sessions.next_session(origin,region)
+    if not following:
+        return "交易日曆範圍不足"
+    if not sessions.boundary(origin,region) <= now < sessions.boundary(following,region,False):
+        return "請在最近收盤後、下一交易日開盤前使用最新日線建立正式預測"
+    return ""
+
+
+def preview(obj, data, now):
+    region = obj["asset"]["market"]
+    basis, unit, length = (data.get(k) for k in ("basis","unit","length"))
+    h = models.horizon(unit,length)
+    if basis not in ("close","adjusted"):
+        raise ValueError("價格口徑無效")
+    rows,bad = history(obj,basis,now)
+    if not rows:
+        raise ValueError("沒有可用的已收盤行情，請更新研究或改選收盤價")
+    origin = rows[-1]["date"]
+    target = models.target(origin,region,h)
+    blocked = window(origin,region,now)
+    if not target:
+        blocked = "到期日超出已核對的交易日曆，僅提供歷史重播"
+    if captured(obj)>now:
+        blocked = "快照時間晚於系統時間，請核對電腦時鐘"
+    if bad and bad[-1]>=origin:
+        blocked = "最新行情缺值、矛盾或缺還原價格，請先更新研究"
+    ref = market.evidence(obj["data"])
+    if basis=="adjusted" and any(abs(b["adjusted"]/a["adjusted"]-1)>.5
+                                 for a,b in zip(rows,rows[1:]) if sessions.continuous(a,b,region)):
+        blocked = "相鄰還原價變動超過 50%，請核對公司行動"
+    result = models.analyze(rows,region,basis,h)
+    return dict(result, key=obj["key"], currency=obj["asset"]["currency"],
+                unit=unit, length=length, days=h, basis=basis, calendar=sessions.VERSION,
+                origin=origin, price=rows[-1]["close"], start=rows[0]["date"], target=target,
+                due=sessions.boundary(target,region).isoformat() if target else None,
+                blocked=blocked, invalid=len(bad), source=ref.get("source") or "本機日線",
+                url=ref.get("url"), stamp=obj["stamp"], fingerprint=catalog.digest(obj))
+
+
+def resolve(obj, f, now):
+    region = obj["asset"]["market"]
+    def failed(reason, state="排除"):
+        return dict(state=state, reason=reason)
+    if f["calendar"]!=sessions.VERSION or f["currency"]!=obj["asset"]["currency"]:
+        return failed("交易日曆版本或幣別已改變")
+    rows,bad = history(obj,f["basis"],now,f["origin"],f["target"])
+    if bad:
+        return failed("區間內行情矛盾、無效或缺還原價格")
+    if not rows or rows[-1]["date"]!=f["target"]:
+        return failed("未取得指定到期日收盤，請更新研究後再結算","逾期缺價")
+    if len(rows)!=f["days"]+1 or rows[0]["date"]!=f["origin"]:
+        return failed("基期或中間交易日缺價，不以其他日期代替")
+    basis = f["basis"]
+    if basis=="close":
+        actions = market.evidence(obj["data"]).get("actions") or []
+        if any(a.get("kind")=="splits" and f["origin"]<str(a.get("date"))<=f["target"] for a in actions):
+            return failed("期間發生拆併股，收盤價口徑不可直接比較")
+        if abs(rows[0]["close"]/f["price"]-1)>.005:
+            return failed("基期收盤價遭修訂或分割")
+    elif any(abs(b[basis]/a[basis]-1)>.5 for a,b in zip(rows,rows[1:])):
+        return failed("相鄰還原價變動超過 50%，請核對公司行動")
+    # Adjusted prices must be compared within one revision, never across two snapshots.
+    ratio = rows[-1][basis]/(rows[0][basis] if basis=="adjusted" else f["price"])
+    actual = (ratio-1)*100
+    return dict(state="已結算", maturity=f["target"], actual=actual,
+                realized=f["price"]*ratio, close=rows[-1]["close"], error=f["center"]-actual,
+                baseValue=rows[0][basis], endValue=rows[-1][basis], stamp=obj["stamp"])
+
+
+def exchange(root, data):
+    op, key = data.get("op"), data.get("key")
+    if op not in ("preview","issue","settle","correct","review","list") or not isinstance(key,str):
+        raise ValueError("請選擇標的及操作")
+    now = clock()
+    result = {}
+    if op not in ("review","list"):
+        obj = backtests.packet(root,dict(key=key,stamp=data.get("stamp")))
+        if op in ("preview","issue"):
+            result["view"] = preview(obj,data,now)
+    if op not in ("preview","list"):
+        if data.get("confirm") is not True:
+            raise ValueError("請明確確認寫入預測紀錄")
+        reason = data.get("reason","")
+        if op in ("correct","review") and (not isinstance(reason,str) or not 1<=len(reason.strip())<=500):
+            raise ValueError("請填寫 1～500 字的更正或註記原因")
+        if op=="issue":
+            view = result["view"]
+            if data.get("fingerprint")!=view["fingerprint"]:
+                raise ValueError("預覽版本已變更，請重新載入")
+            if view["blocked"]:
+                raise ValueError(view["blocked"])
+        if op!="review":
+            if captured(obj)>now:
+                raise ValueError("快照時間晚於系統時間")
+            version = frozen.remember(root,obj)
+        with catalog.execution(root,dict(task="forecast_"+op, key=key, calendar=sessions.VERSION)) as (con,run):
+            con.execute("BEGIN IMMEDIATE")
+            now = clock()
+            created = now.isoformat()
+            if op=="issue":
+                block = window(view["origin"],obj["asset"]["market"],now)
+                if block:
+                    raise ValueError(block)
+                changed = tracking.register(con,run,version,view,created)
+            else:
+                entries = tracking.records(con,key,now)
+                if op=="settle":
+                    changed = 0
+                    for entry in entries.values():
+                        if entry["state"] not in ("已結算","待到期"):
+                            outcome = resolve(obj,entry["original"],now)
+                            changed += tracking.append(con,run,version,entry,outcome,created)
+                else:
+                    entry = entries.get(data.get("id"))
+                    if not entry:
+                        raise ValueError("找不到原始預測")
+                    if op=="review":
+                        changed = int(tracking.review(con,run,entry,reason.strip(),created))
+                    else:
+                        if entry["state"]!="已結算":
+                            raise ValueError("只能更正已結算的結果")
+                        prior = entry["history"][-1]
+                        if data.get("previous")!=prior["id"] or obj["stamp"]<=prior["stamp"]:
+                            raise ValueError("更正需使用較新快照並核對上次結算")
+                        outcome = resolve(obj,entry["original"],now)
+                        changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
+            result["changed"] = changed
+    entries = tracking.ledger(root,key,now)
+    return dict(result, entries=entries, groups=tracking.summarize(entries), asof=now.isoformat())

@@ -78,8 +78,35 @@ CREATE TABLE IF NOT EXISTS holdouts(
 CREATE TABLE IF NOT EXISTS holdout_access(
  run_id TEXT NOT NULL REFERENCES web_backtests(run_id), action TEXT NOT NULL, created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS forecasts(
+ id TEXT PRIMARY KEY, asset TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id),
+ version TEXT NOT NULL REFERENCES frozen_inputs(version), payload TEXT NOT NULL, checksum TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS forecast_asset ON forecasts(asset);
+CREATE TABLE IF NOT EXISTS settlements(
+ id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL REFERENCES forecasts(id),
+ previous TEXT REFERENCES settlements(id), run_id TEXT NOT NULL REFERENCES runs(id),
+ version TEXT NOT NULL REFERENCES frozen_inputs(version), payload TEXT NOT NULL, checksum TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS settlement_chain ON settlements(forecast_id,ifnull(previous,''));
+CREATE TABLE IF NOT EXISTS forecast_reviews(
+ id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL REFERENCES forecasts(id),
+ run_id TEXT NOT NULL REFERENCES runs(id), payload TEXT NOT NULL, checksum TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS review_forecast ON forecast_reviews(forecast_id);
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
+
+
+# Protect originals, revisions and notes from ordinary edits, including SQL REPLACE.
+for _table in ("forecasts", "settlements", "forecast_reviews"):
+    for _action in ("UPDATE", "DELETE", "INSERT"):
+        _when = (f" WHEN EXISTS (SELECT 1 FROM {_table} WHERE id=NEW.id)" if _action=="INSERT" else "")
+        if _table=="settlements" and _action=="INSERT":
+            _when += (" OR EXISTS (SELECT 1 FROM settlements WHERE forecast_id=NEW.forecast_id "
+                      "AND ifnull(previous,'')=ifnull(NEW.previous,''))")
+        SCHEMA += (f"CREATE TRIGGER IF NOT EXISTS protect_{_table}_{_action} BEFORE {_action} ON {_table}"
+                   f"{_when} BEGIN SELECT RAISE(ABORT,'append only'); END;\n")
 
 
 def path(root):
@@ -108,10 +135,10 @@ def execution(root, settings):
     try:
         with closing(sqlite3.connect(db, timeout=10)) as con:
             con.execute("PRAGMA foreign_keys=ON")
-            if con.execute("PRAGMA user_version").fetchone()[0] > 3:
+            if con.execute("PRAGMA user_version").fetchone()[0] > 4:
                 raise ValueError("研究目錄版本較新，請先更新程式")
             con.executescript(SCHEMA)
-            con.execute("PRAGMA user_version=3")
+            con.execute("PRAGMA user_version=4")
             with con:
                 con.execute("INSERT INTO runs(id, started, status, settings) VALUES (?, ?, 'running', ?)",
                             (ident, now(), encode(dict(settings, python=platform.python_version()))))
