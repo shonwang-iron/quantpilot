@@ -2,7 +2,7 @@
 // The deferred scripts share one page and the UI's request/element helpers.
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0;
-const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", backtest:"策略回測", lab:"研究工具"};
+const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", backtest:"策略回測", tracking:"預測追蹤中心", lab:"研究工具"};
 const pageKey = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const codeOf = item => item.key.slice(3);
 const num = value => Number.isFinite(value) ? value.toLocaleString("zh-TW",{maximumFractionDigits:2}) : "—";
@@ -41,6 +41,7 @@ function navigate(scroll=true) {
   if(page==="compare") drawCompare();
   if(page==="watch") drawWatch();
   if(page==="backtest") btPage();
+  if(page==="tracking") trackingPage();
   if(page==="lab") drawLab();
   if(page==="archive"||page==="assistant") drawArchive();
   if(scroll)window.scrollTo(0,0);

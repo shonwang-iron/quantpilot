@@ -194,7 +194,7 @@ class HoldingTests(unittest.TestCase):
             with patch.object(cli, "resolve", return_value=FUND), patch.object(cli, "collect", return_value=data):
                 cli.run("0050", root, no_ai=True)
             with closing(sqlite3.connect(db)) as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (3,))
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (4,))
                 self.assertEqual(con.execute("SELECT * FROM prior").fetchall(), [(1,)])
                 self.assertEqual(con.execute("SELECT as_of, symbol, weight, complete FROM memberships").fetchall(),
                                  [(END,"2330",60,0)])

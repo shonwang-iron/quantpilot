@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, backtests, completion, history, industry, lab, manual, quality, refresh, render, workspace
+from . import analytics, backtests, completion, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -388,6 +388,11 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if self.server.restart_requested:
                     return self.json(409, {"error": "服務正在重新啟動"})
+                if path == "/api/tracking":
+                    try:
+                        return self.json(200, tracking.exchange(self.server.root, data))
+                    except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
+                        raise ValueError("請核對預測設定及資料，" + str(exc)) from exc
                 if path == "/api/backtest":
                     try:
                         return self.json(200, self.server.backtests.dispatch(data))
