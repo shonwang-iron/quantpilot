@@ -15,7 +15,7 @@ from . import sessions
 APPLE = ("https://www.apple.com/newsroom/2025/08/"
          "apple-increases-us-commitment-to-600-billion-usd-announces-ambitious-program/")
 ROLES = ("上游", "下游", "競爭者", "相關企業")
-INDICATORS = {"產業規模", "市占率", "供給", "需求", "庫存", "資本支出", "總經", "評級", "市場預期",
+INDICATORS = {"產業規模", "產業營收", "產能利用率", "市占率", "供給", "需求", "庫存", "資本支出", "總經", "評級", "市場預期",
               "地區權重", "年費率", "經理費率", "大戶持股", "外資持股", "融資餘額", "融券餘額"}
 FIELDS = {
     "indicators": ("metric", "name", "unit", "period", "note"),
@@ -86,7 +86,7 @@ def validate(doc, key, cutoff):
                 if (r["metric"] not in INDICATORS or token in seen or day(r["period"]) != r["period"]
                         or r["period"] > r["date"] or abs(r["value"]) > 1e18):
                     raise ValueError("請確認指標類別、觀測日期、數值及重複資料")
-                if r["metric"] in {"市占率", "地區權重", "年費率", "經理費率", "大戶持股", "外資持股"} and (
+                if r["metric"] in {"產能利用率", "市占率", "地區權重", "年費率", "經理費率", "大戶持股", "外資持股"} and (
                         r["unit"] != "%" or not 0 <= r["value"] <= 100):
                     raise ValueError("比例須以 % 表示並介於 0～100")
                 if r["metric"] in {"融資餘額", "融券餘額"} and (r["unit"] != "張" or r["value"] < 0):

@@ -17,6 +17,10 @@ def read(path, key, cutoff, currency):
     if path.resolve() != path or path.stat().st_size > 2_000_000:
         raise ValueError("補充資料路徑或大小不符")
     obj = json.loads(path.read_text(encoding="utf-8-sig"))
+    return validate(obj, key, cutoff, currency)
+
+
+def validate(obj, key, cutoff, currency):
     if not isinstance(obj, dict) or obj.get("key") != key or obj.get("currency") != currency:
         raise ValueError("補充資料標的或幣別不符")
     url = urlsplit(obj.get("url", ""))

@@ -250,6 +250,7 @@ function sourceHealth(item, data) {
   const c=q.calendar, rev=q.revisions;
   if(c) section.append(element("p",c.market+" 交易日曆 "+c.first+"–"+c.last+" · 末段連續 "+c.consecutive+" 筆 · 預期缺日 "+c.count+
     (c.count?" · 最近缺日 "+c.latest.join("、")+"。跨缺日報酬已排除，技術指標重新累計。":"。")));
+  section.append(completionPanel(item,q));
   pointInTime(section,q);
   historyHealth(item,data,section);
   if(rev){

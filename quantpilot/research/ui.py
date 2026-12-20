@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, history, industry, lab, manual, quality, refresh, render, workspace
+from . import analytics, completion, history, industry, lab, manual, quality, refresh, render, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -357,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             path = urlsplit(self.path).path
             limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384,
-                     "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
+                     "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
             # Unread request bytes can reset the connection on Windows before a 403 arrives.
@@ -393,6 +393,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(202, {"ok": True})
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
+                if path == "/api/completion":
+                    if data.get("op") in ("save", "freeze") and self.server.jobs.status()["phase"] == "running":
+                        raise ValueError("請等研究完成後再儲存或凍結版本")
+                    return self.json(200, completion.exchange(self.server.root, data))
                 if path == "/api/industry":
                     key = data.get("key", "")
                     folder = safe_path(self.server.root, key)

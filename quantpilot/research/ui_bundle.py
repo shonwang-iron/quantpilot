@@ -17,7 +17,7 @@ ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
 VERSION = RELEASES[0]["version"]
 PORT = 8765
-FILES = {"chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
+FILES = {"completion.js": "text/javascript", "chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
          "reviewboard.js": "text/javascript", "analytics.js": "text/javascript", "scenario.js": "text/javascript",
@@ -43,8 +43,8 @@ def sources():
 
 
 def signature():
-    catalog = ASSETS.parent / "quant" / "catalog" / "__init__.py"
-    return [(str(path.relative_to(ASSETS.parent)), path.stat().st_mtime_ns) for path in sources()+[catalog]]
+    quant = sorted((ASSETS.parent / "quant").rglob("*.py"))
+    return [(str(path.relative_to(ASSETS.parent)), path.stat().st_mtime_ns) for path in sources()+quant]
 
 
 class Bundle:
@@ -66,7 +66,7 @@ class Bundle:
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
         page = page.replace("__QP_RELEASES__", escape(json.dumps(RELEASES, ensure_ascii=False)))
-        for name in ("chartbrief", "desk", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
+        for name in ("chartbrief", "desk", "completion", "explore", "overview", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         self.files["ui.html"] = page.encode()

@@ -344,5 +344,13 @@ html:has(#guide[open]){overflow:hidden}
 .chart-brief dt{color:var(--muted);font-weight:600}
 .chart-brief dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .source-access{margin:12px 0}.source-access td{min-width:6rem}.source-access td:last-child{min-width:14rem}
+.completion{min-width:0;overflow-wrap:anywhere;padding:12px 0}
+.completion>summary{cursor:pointer;font-weight:700}
+.completion h3{margin:18px 0 6px}
+.completion .row{margin:10px 0;flex-wrap:wrap}
+.completion select,.completion input,.completion textarea{max-width:100%;min-width:0}
+.completion textarea{font:14px/1.5 Consolas,monospace;tab-size:2;padding:12px}
+.completion code{user-select:all;white-space:normal}
+.completion .model-table{margin-bottom:12px}
 .review-events>a{display:block;padding:7px 0;overflow-wrap:anywhere}
 @media(max-width:540px){.chart-brief dl{grid-template-columns:1fr;gap:4px}.chart-brief dd{margin-bottom:6px}}
