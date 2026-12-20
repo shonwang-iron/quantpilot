@@ -66,6 +66,8 @@ def fetch(asset, data, client, key):
     elif key in ("history", "benchmark"):
         target = asset if key == "history" else p.benchmark(asset)
         rows, source = p.yahoo_prices(target, client)
+        if not rows:
+            raise ValueError("查無日線，保留原快照")
         source["series"] = key
         data["prices" if key == "history" else key] = rows
         replace_source(data, key, source)
@@ -89,6 +91,8 @@ def fetch(asset, data, client, key):
     elif key in ("multiples", "monthly"):
         fetch = p.tw_monthly if key == "monthly" else p.tw_multiples
         data[key], source = fetch(asset, client)
+        if not data[key]:
+            raise ValueError("重試未取得資料，保留原快照")
         replace_source(data, key, source)
     elif key == "profile":
         if asset["market"] == "US":
@@ -111,6 +115,8 @@ def fetch(asset, data, client, key):
             rows, source = funds.ivv_holdings(client)
         else:
             rows, source = funds.spdr_holdings(asset["symbol"], client)
+        if not rows:
+            raise ValueError("未取得持股，保留原快照")
         old.update(funds.concentration(rows), holdings_evidence=source)
         replace_source(data, key, source)
     data["retry"] = {"id": key, "name": SOURCES[key][0], "obtained": p.utcnow()}

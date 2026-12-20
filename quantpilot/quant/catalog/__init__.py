@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS memberships(
  run_id TEXT NOT NULL REFERENCES runs(id), as_of TEXT NOT NULL, published TEXT NOT NULL,
  symbol TEXT NOT NULL, weight REAL NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(run_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS frozen_inputs(
+ version TEXT PRIMARY KEY REFERENCES objects(id), asset TEXT NOT NULL, stamp TEXT NOT NULL,
+ run_id TEXT NOT NULL REFERENCES runs(id), created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ledgers(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id), version TEXT NOT NULL REFERENCES frozen_inputs(version),
+ result_id TEXT NOT NULL REFERENCES objects(id)
+);
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
 
@@ -81,10 +89,10 @@ def execution(root, settings):
     try:
         with closing(sqlite3.connect(db, timeout=10)) as con:
             con.execute("PRAGMA foreign_keys=ON")
-            if con.execute("PRAGMA user_version").fetchone()[0] > 2:
+            if con.execute("PRAGMA user_version").fetchone()[0] > 3:
                 raise ValueError("研究目錄版本較新，請先更新程式")
             con.executescript(SCHEMA)
-            con.execute("PRAGMA user_version=2")
+            con.execute("PRAGMA user_version=3")
             with con:
                 con.execute("INSERT INTO runs(id, started, status, settings) VALUES (?, ?, 'running', ?)",
                             (ident, now(), encode(dict(settings, python=platform.python_version()))))
