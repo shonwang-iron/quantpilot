@@ -127,6 +127,7 @@ const btPage=(()=>{
     job=s.job;el("progress").value=0;lock(true);poll();
   }
   function init(){
+    window.addEventListener("qp-evidence",()=>{signature="";});
     el("form").oninput=invalidate;
     validationUI.update();
     el("form").addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
@@ -237,6 +238,7 @@ function btTables(r){
   const side=x=>x==="buy"?"買進":"賣出";
   const kinds={initial:"初始本金",monthly:"每月入金",split:"拆併股",dividend:"股息",buy:"買進",sell:"賣出"};
   return [
+    ...(r.indicators?.some(i=>i.reason)?[["訊號依據",["日期","訊號理由","來源"],r.indicators.filter(i=>i.reason).map(i=>[i.date,i.reason,Array.isArray(i.source)?i.source.join("、"):i.source])]]:[]),
     ...(r.metrics?[["績效",["指標","數值","單位","說明"],r.metrics.map(m=>[m.label,m.value,m.unit,m.reason])]]:[]),
     ["成交",["日期","方向","股數","成交價","手續費","稅","滑價","持有日","已實現損益","成交後現金","委託"],
       r.fills.map(f=>[f.date,side(f.side),f.qty,f.price,f.fee,f.tax,f.slippage,f.holdingDays,f.realized,f.cashAfter,f.order])],
@@ -356,7 +358,7 @@ function btResults(doc,save,reopen){
       audit.push((signal.protective?"保護委託 · 觸發價 "+btNum(signal.trigger)+" · ":"收盤訊號 · ")+signal.reason+" · "+(signal.side==="buy"?"買":"賣")+" "+signal.qty+" 股");
     detail.textContent=["開 "+btNum(row.open)+"　高 "+btNum(row.high)+"　低 "+btNum(row.low)+"　收 "+btNum(row.close),
       m.value==null?"短均 "+btNum(m.fast)+"　長均 "+btNum(m.slow):current.name+" 指標 "+btNum(m.value),"持有 "+d.shares+" 股","權益 "+btNum(d.equity),
-      "報酬 "+pct(d.returnPct),"基準 "+pct(base.equity[focus].returnPct),"回撤 "+pct(d.drawdown),...audit].join(" · ");
+      "報酬 "+pct(d.returnPct),"基準 "+pct(base.equity[focus].returnPct),"回撤 "+pct(d.drawdown),...(m.reason?[m.reason]:[]),...audit].join(" · ");
     const src=doc.sources[0];
     caption.replaceChildren(element("p",legends[mode],"bt-legend"),element("small",
       bars[lo].date+" 至 "+bars[hi].date+" · "+src.source+" · "+current.name+" · 總成本 "+btNum(current.summary.costs)+" "+unit+

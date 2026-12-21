@@ -1,8 +1,8 @@
 "use strict";
 
 const validationUI=(()=>{
-  const names=["rsiDays","rsiLow","rsiHigh","signalDays","bandDays","bandWidth","lookback","skip","threshold","stop","take","stress","riskFree","mar","train","window","folds","reserve","horizon","gap"];
-  const namesZH={allocation:"配置 %",day:"投入日",fast:"短均線",rsiDays:"RSI 天數",signalDays:"訊號線",bandWidth:"通道倍數",
+  const names=["growthFloor","cheap","duration","moodFloor","heatFloor","rsiDays","rsiLow","rsiHigh","signalDays","bandDays","bandWidth","lookback","skip","threshold","stop","take","stress","riskFree","mar","train","window","folds","reserve","horizon","gap"];
+  const namesZH={growthFloor:"最低年增 %",cheap:"進場分位",duration:"持有日",moodFloor:"情緒門檻",allocation:"配置 %",day:"投入日",fast:"短均線",rsiDays:"RSI 天數",signalDays:"訊號線",bandWidth:"通道倍數",
     lookback:"動能回看",slip:"滑價",fee:"費率",minimum:"最低費",stop:"停損 %",take:"停利 %",takeFirst:"雙觸先停利"};
   const field=k=>document.getElementById("bt-"+k);
   const pct=v=>v==null?"—":btNum(v)+"%";
@@ -139,7 +139,7 @@ const validationUI=(()=>{
     if(out){
       root.append(element("p",(out.previouslyExplored?"期間曾用於探索，不能視為獨立證據。":"本機紀錄未發現先前探索重疊。")+" · 已使用 "+exp.accesses+" 次 · "+out.created),
         modelTable(["最終測試","選定參數","報酬","回撤","基準差（百分點）","成交"],
-          doc.results.map(r=>{const x=out.results[r.strategy];return [r.name,x?params(x.params):"未評估",pct(x?.total),pct(x?.drawdown),btNum(x?.excess),x?.fills];})));
+          doc.results.map(r=>{const x=out.results[r.strategy];return [r.name,x?params(x.params):"未評估",x?.error||pct(x?.total),pct(x?.drawdown),btNum(x?.excess),x?.fills];})));
     }
     if(!reopen)return root;
     const msg=element("p");msg.setAttribute("role","status");

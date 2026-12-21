@@ -226,6 +226,15 @@ function riskIndicators(root,rows,key){
     grid.append(card);
   }
   root.append(grid);
+  const radar=element("details");
+  radar.append(element("summary","八大風險雷達 · 比例尺與缺口"));
+  qNote(radar,"顯示各指標相對於參考刻度的幅度，非機率或綜合分數。滿刻度依序為波動 60%、成交額倒數（每日 100 萬當地幣以下滿刻度）、PE 60 或 PB 10、負債 100%、持股 100%、利率絕對變動 100 基點、匯率絕對變動 10%、政策占比 100%。缺值留空。");
+  const scales=[60,null,rows[2].label.startsWith("PB")?10:60,100,100,100,10,100];
+  const axes=Object.fromEntries(rows.map((r,i)=>[r.kind,{score:!Number.isFinite(r.value)?null:
+    Math.min(100,i===1?10000/Math.max(100,r.value):Math.abs(r.value)*100/scales[i])}]));
+  ratingRadar(radar,axes,Object.fromEntries(rows.map(r=>[r.kind,r.kind])),
+    "八大風險雷達 · 各軸相對刻度 0～100，缺值留空");
+  root.append(radar);
 }
 function exposureView(root,x){
   qTitle(root,"穿透曝險與重疊持股");
@@ -256,7 +265,7 @@ function exposureView(root,x){
     all.append(element("summary","全部可辨識部位 · "+x.rows.length+" 檔"),table(x.rows));
     root.append(all);
   }
-  qTitle(root,"單一成分衝擊試算");
+  qTitle(root,"多成分衝擊試算");
   const controls=element("div",undefined,"risk-controls"),sel=element("select"),shock=element("input");
   const output=element("output"),detail=element("div");
   output.setAttribute("aria-live","polite");
@@ -265,21 +274,34 @@ function exposureView(root,x){
   for(const [label,field] of [["受衝擊標的",sel],["假設漲跌幅 %",shock]]){
     const box=element("label",label);box.append(field);controls.append(box);
   }
+  const saved=new Map();
   function calculate(){
-    const r=x.rows[sel.selectedIndex],v=shock.valueAsNumber;
+    const row=x.rows[sel.selectedIndex],change=shock.valueAsNumber;
     detail.replaceChildren();
-    if(!Number.isFinite(v)||v< -100){
-      output.textContent="請輸入不低於 −100% 的有限漲跌幅。";return;
+    if(!Number.isFinite(change)||change< -100||change>1000){
+      output.textContent="請輸入 −100% 至 1000% 的有限漲跌幅。";return;
     }
-    const impact=w=>num(w/100*v)+" 個百分點";
-    output.textContent=r.key+" 對組合已知部位的影響 "+impact(r.weight);
-    detail.append(modelTable(["持有途徑","占組合","衝擊貢獻"],
-      Object.entries(r.parts).map(([key,w])=>[key,num(w)+"%",impact(w)])));
+    const shocks=new Map(saved);
+    shocks.set(row.key,change);
+    const parts=[],total=x.rows.reduce((sum,r)=>{
+      if(!shocks.has(r.key))return sum;
+      const v=shocks.get(r.key);
+      for(const [path,w] of Object.entries(r.parts))parts.push([r.key,path,num(w)+"%",num(v)+"%",num(w*v/100)]);
+      return sum+r.weight*v/100;
+    },0);
+    output.textContent=shocks.size+" 個成分 · 合計影響 "+num(total)+" 個百分點 · 未辨識 "+num(x.unknown)+"% 另列";
+    detail.append(modelTable(["成分","持有途徑","占組合","漲跌假設","貢獻（百分點）"],parts));
+    for(const [k,v] of saved)detail.append(button("移除 "+k+" "+num(v)+"%",()=>{
+      saved.delete(k);if(sel.value===k)shock.value=0;calculate();
+    },"quiet"));
   }
-  sel.onchange=shock.oninput=calculate;
-  controls.append(button("重設衝擊",()=>{sel.selectedIndex=0;shock.value="-10";calculate();},"quiet"));
+  sel.onchange=()=>{shock.value=saved.get(sel.value)??0;calculate();};
+  shock.oninput=calculate;shock.max="1000";shock.required=true;
+  controls.append(button("保留此成分",()=>{
+    if(shock.reportValidity()){saved.set(sel.value,shock.valueAsNumber);calculate();}
+  }),button("重設衝擊",()=>{saved.clear();sel.selectedIndex=0;shock.value="-10";calculate();},"quiet"));
   root.append(controls,output,detail);
-  qNote(root,"各途徑占組合比重 × 假設漲跌幅。其他已知成分維持不變，未辨識部位不估算。預設 −10% 供試算，可自行調整，不寫入研究。");
+  qNote(root,"預覽含目前選項。保留後可切換成分，同一代號只採最後設定。各途徑占組合比重 × 假設漲跌幅。其他已知成分維持不變，未辨識部位不估算。預設 −10% 供試算，可自行調整，不寫入研究。");
   calculate();
 }
 function contributionView(root,p){

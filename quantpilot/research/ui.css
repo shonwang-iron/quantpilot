@@ -303,7 +303,17 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #tracking .ft-track span{display:block;position:absolute;height:100%;border-radius:4px;min-width:2px}
 @media(max-width:850px){#tracking .ft-charts{grid-template-columns:1fr}}
 @media(max-width:650px){#tracking .ft-stats{grid-template-columns:1fr;gap:7px}#tracking .ft-stats button{grid-template-columns:1fr auto;align-items:center;padding:10px 14px}#tracking .ft-stats small{grid-column:1/-1}#tracking .card{padding:13px}}
-.bar nav{gap:12px}
+.bar nav{gap:10px}
+@media(min-width:1200px){.wrap.bar{gap:14px}.bar nav a{font-size:.93rem}}
+#events .row{flex-wrap:wrap}
+#events .card,#events p{min-width:0;overflow-wrap:anywhere}
+#events .lab-grid{margin:8px 0}
+#events textarea{width:100%;font:14px/1.6 monospace}
+#events .model-table td:nth-child(6){white-space:normal;min-width:170px}
+#events #ev-status{font-size:.9rem;color:var(--muted)}
+#events .model-table select{min-width:105px}
+#events .figure svg{min-width:460px}
+#bt-signals{padding:10px 0}
 .analytics>h2{display:flex;align-items:center;justify-content:space-between}
 .analytics>h2 button{padding:2px 6px}
 #guide{padding:0;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);box-shadow:0 22px 80px #0716274d;width:min(900px,94vw);height:min(640px,90dvh);max-width:none;max-height:none;overflow:hidden}

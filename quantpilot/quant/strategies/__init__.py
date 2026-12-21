@@ -1,17 +1,21 @@
 """Close-only decisions. The shared ledger owns fills and external cash flows."""
 from decimal import Decimal
 from .technical import Indicator, lookback
+from ...research.signals import LABELS as EXTERNAL
 from collections import deque
 
 from ..execution.rules import ZERO, number
 
 
-LABELS = {"hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
+LABELS = {**EXTERNAL, "hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
           "rsi": "RSI 超買超賣", "macd": "MACD 趨勢", "bands": "布林通道", "momentum": "動能"}
 
 
 class Strategy:
-    def __init__(self, name, config, history, actions, progress):
+    def __init__(self, name, config, history, actions, progress, evidence=None):
+        self.evidence = evidence or {}
+        self.duration = config.get("duration",20)
+        self.entered = None
         self.name = name
         self.fast, self.slow = config["fast"], config["slow"]
         self.weight = number(config["allocation"])/100
@@ -56,6 +60,26 @@ class Strategy:
             if not row["deposit"]:
                 return
             reason = "當日入金與未用本金，股息留現金"
+        elif self.name in EXTERNAL:
+            item = self.evidence.get(stamp)
+            if item:
+                self.indicators[-1].update(item)
+            if not row["shares"]:
+                self.entered = None
+            elif self.entered is None:
+                self.entered = i
+            expired = (self.name in ("cycle","mood") and self.entered is not None
+                       and i-self.entered+1>=self.duration)
+            if expired:
+                side,reason = "sell", f"持有期滿 {self.duration} 個交易日"
+            elif not item:
+                return
+            elif item["sell"] and row["shares"]:
+                side,reason = "sell",item["reason"]
+            elif item["buy"] and (not row["shares"] or row["deposit"]):
+                reason = item["reason"]
+            else:
+                return
         elif self.name in ("rsi","macd","bands","momentum"):
             if not signal:
                 return

@@ -75,9 +75,9 @@ function scenarioRanges(root,d,group){
   root.append(element("small","本機快照 · 左側為實際收盤，右側為同一期末的假設區間。虛線僅連接上下界，不表示預測路徑或機率。","muted"));
 }
 
-function ratingRadar(root,items,labels){
+function ratingRadar(root,items,labels,title="評分雷達 · 各軸 0 至 100 分，未評估留空"){
   const axes=Object.keys(items), points=[];
-  const {shape}=canvas(root,"評分雷達 · 各軸 0 至 100 分，未評估留空",530,
+  const {shape}=canvas(root,title,530,
     {latest:axes.map(k=>labels[k]+" "+num(items[k].score)).join(" · ")});
   const point=(i,r)=>{
     const a=2*Math.PI*i/axes.length-Math.PI/2;
