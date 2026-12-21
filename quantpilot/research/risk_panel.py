@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from math import isfinite, sqrt
 from statistics import median, pstdev
 
-from . import availability, market, portfolio, sessions
+from . import availability, event_stream, market, portfolio, sessions
 from .quality import day, positive
 
 
@@ -30,12 +30,18 @@ def environment(macro, key, cutoff, fx):
     if len(stamps) < 22:
         return None, None, f"有效觀測 {len(stamps)}/22，請更新 FRED 總體資料"
     start, end = stamps[0], stamps[-1]
+    dates = list(map(date.fromisoformat, stamps))
+    span = (dates[-1]-dates[0]).days
+    gap = max((b-a).days for a,b in zip(dates,dates[1:]))
+    detail = f"{start} 起 22 筆，跨度 {span} 天、最大缺口 {gap} 天"
+    if gap>10 or span>45:
+        return None, end, detail+"，缺口過長，請補齊觀測"
     age = (date.fromisoformat(cutoff)-date.fromisoformat(end)).days
     if age > 10:
-        return None, end, f"最新觀測已相隔 {age} 天，請更新 FRED"
+        return None, end, detail+f"，最新觀測已相隔 {age} 天，請更新 FRED"
     a, b = points[start], points[end]
     value = 100*(b/a-1) if fx else 100*(b-a)
-    return value, end, f"自 {start} 起 21 個觀測間隔，僅反映市場環境，可能含修訂"
+    return value, end, detail+"，僅反映市場環境，可能含修訂"
 
 
 def panel(asset, data, rows, model, events, cutoff, pe_ok=True):
@@ -111,9 +117,16 @@ def panel(asset, data, rows, model, events, cutoff, pe_ok=True):
     sample = [e for e in events if e.get("relevant") and e.get("tier") != "D" and e.get("url")
               and day(e.get("published")) and start <= e["published"] <= cutoff
               and day(e.get("effective_session")) and e["effective_session"] <= cutoff]
+    sample = list({e["url"]:e for e in sample}.values())
     policy = [e for e in sample if e.get("kind") == "政策與總體經濟"]
     add("政策", "90 日政策與總經事件占比", 100*len(policy)/len(sample) if len(sample) >= 5 else None,
         "%", cutoff, f"去重事件 {len(policy)}/{len(sample)}，僅代表關注度" if len(sample) >= 5
         else f"相關事件 {len(sample)}/5，請更新新聞並核對發布日期",
         {"source": "快照事件清單"})
+    counts = {"政策":0, "總經":0, "未細分":0}
+    for event in policy:
+        name = event_stream.topic(event)
+        counts[name if name in counts else "未細分"] += 1
+    result[-1]["groups"] = counts
+    result[-1]["note"] += "。"+"、".join(f"{k} {v} 筆" for k,v in counts.items())
     return result

@@ -9,6 +9,9 @@ const chartNames={"歷史股價走勢":"Historical price","未來股價三情境
   "技術與風險共用時間軸":"Technical indicators and risk","熱門議題":"Popular topics","評分維度":"Score breakdown",
   "議題情緒熱圖":"Sentiment by topic","市場情緒占比":"Sentiment mix","同版研究趨勢":"Score history"};
 const chartTopics=[
+  [/事件前後異常報酬/,"Event study","比較實際與事前模型預期報酬","事件重疊與同期財報可能混淆結果","無法推論因果，未扣成本","快照日線與控制序列",0],
+  [/產業景氣與股價/,"Industry cycle","觀察產業營收變化與價格時序","發布延遲與修訂影響解讀","公開時點僅供描述","產業序列與快照行情",0],
+  [/情緒與股價/,"Sentiment and price","觀察討論與價格的相對時間","來源集中與取樣偏差","情緒不能直接推論價格","公開新聞與快照行情",0],
   [/預測與實際/,"Predicted vs realized","比較預測與實際報酬","基準模型可能落後市場","區分歷史重播與正式結算","本機凍結紀錄",0],
   [/預測誤差變化/,"Forecast errors","觀察高估與低估情形","過往誤差可能無法延續","誤差採百分點","本機日線",0],
   [/三情境報酬區間/,"Historical scenarios","比較三種報酬範圍","極端損失可能超過分位帶","情境未分配機率","本機日線",0],

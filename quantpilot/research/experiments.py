@@ -4,7 +4,8 @@ from math import comb
 from ..quant import catalog, metrics
 
 
-AXIS = {"hold":("allocation",10), "dca":("allocation",10), "drip":("allocation",10), "ma":("fast",2),
+AXIS = {"growth":("growthFloor",5), "value":("cheap",5), "cycle":("duration",5), "mood":("moodFloor",20),
+        "hold":("allocation",10), "dca":("allocation",10), "drip":("allocation",10), "ma":("fast",2),
         "rsi":("rsiDays",2), "macd":("signalDays",2), "bands":("bandWidth",.5), "momentum":("lookback",5)}
 
 
@@ -63,7 +64,11 @@ def run_trials(con, run, objects, cfg, plan, progress):
             variant = dict(cfg, **params)
             variant.update(start=start,end=end,strategies=[name])
             bt.parameters(variant)
-            spec = bt.prepare(objects[0],variant,True)
+            train = None
+            if fold and phase!="訓練":
+                boundary = folds[fold-1]
+                train = boundary["trainStart"],boundary["trainEnd"]
+            spec = bt.prepare(objects[0],variant,True,train)
             result = bt.evaluate(spec,name,variant,check)
             token = (start,end,variant["fee"],variant["minimum"],variant["slip"],variant["day"])
             if token not in bases:

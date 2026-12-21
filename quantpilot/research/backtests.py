@@ -12,7 +12,7 @@ from ..quant import catalog, validation
 from ..quant.catalog import frozen
 from ..quant.execution import simulate, rules
 from ..quant.strategies import LABELS, Strategy, drawdowns, lookback
-from . import completion, experiments, holdout, market, quality, sessions
+from . import completion, event_inputs, experiments, holdout, market, quality, sessions, signals
 from .ui_bundle import git_revision
 
 NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
@@ -37,6 +37,9 @@ def packet(root, config):
             obj = frozen.read(con, version)
     else:
         obj = completion.exchange(root, dict(op="inspect", key=key, stamp=config.get("stamp")), packet_only=True)
+        local, _ = event_inputs.read(root,key)
+        if local:
+            obj["data"]["signals"]=local
     asset = obj["asset"]
     if obj["key"] != key or asset["market"]+"-"+asset["symbol"] != key or asset["type"] not in ("股票", "ETF"):
         raise ValueError("需選擇相符的股票或 ETF 快照")
@@ -69,7 +72,7 @@ def parameters(config):
     selected = config.get("strategies")
     if (not isinstance(selected, list) or not 1 <= len(selected) <= len(LABELS) or
             any(name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
-        raise ValueError("請選擇一至八種策略")
+        raise ValueError("請選擇一至十二種策略")
     if config.get("benchmark") not in ("hold", "dca", "0050"):
         raise ValueError("比較基準無效")
     for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
@@ -96,7 +99,7 @@ def parameters(config):
             raise ValueError("公司行動確認格式錯誤")
 
 
-def prepare(obj, cfg, ma):
+def prepare(obj, cfg, ma, training=None):
     key, data, asset = obj["key"], obj["data"], obj["asset"]
     region, currency = asset["market"], asset["currency"]
     start, end = cfg["start"], cfg["end"]
@@ -156,7 +159,13 @@ def prepare(obj, cfg, ma):
     if any(rules.number(settings[k]) != rules.number(settings[k]).quantize(Decimal("0.01"))
            for k in ("initial","monthly")):
         raise ValueError("入金金額最多兩位小數")
+    evidence, missing = signals.compile_signals(obj,selected,cfg,training) if ma else ({},{})
+    for name,why in missing.items():
+        warnings.append(LABELS[name]+"未評估，"+why)
+    if missing and len(missing)==len(cfg["strategies"]):
+        raise ValueError("。".join(warnings))
     return dict(asset=asset, bars=selected, actions=actions, history=history, events=events, settings=settings,
+                evidence=evidence,missing=missing,
                 note=dict(key=key, source=ref.get("source") or "本機行情", url=ref.get("url"), stamp=obj["stamp"],
                           date=obj["cutoff"], count=len(selected), warmup=len(history), warnings=warnings))
 
@@ -214,7 +223,7 @@ def evaluate(spec, name, config, update):
     # An unrelated selected strategy must not change the EMA seed or RSI smoother.
     warmup = lookback(name, config)
     history = spec["history"][-warmup:] if warmup else []
-    model = Strategy(name, config, history, spec["events"], update)
+    model = Strategy(name, config, history, spec["events"], update, spec.get("evidence",{}).get(name))
     settings = dict(spec["settings"], stop=config.get("stop",0), take=config.get("take",0),
                     takeFirst=config.get("takeFirst",False))
     result = simulate(spec["asset"], spec["bars"], [], spec["actions"], settings, decide=model)
@@ -248,10 +257,10 @@ def execute(root, cfg, progress):
     if len(versions)>1:
         config["baseVersion"] = versions[1]
     settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
-                    seed=None, packages="Python 標準函式庫", engine="29.2.1")
+                    seed=None, packages="Python 標準函式庫", engine="30.2.0")
     with catalog.execution(root, settings) as (con, run):
         n = len(specs[0]["bars"])
-        names = cfg["strategies"]
+        names = [k for k in cfg["strategies"] if k not in specs[0]["missing"]]
         def step(index, name):
             def update(day):
                 progress(10+int(34*(index+day/n)/(len(names)+1)), f"{name} · {day+1} / {n} 日")
@@ -268,7 +277,7 @@ def execute(root, cfg, progress):
         plan=specs[0]["plan"]
         experiment=None
         if plan or cfg["sensitivity"] or cfg["stop"] or cfg["take"]:
-            experiment=experiments.run_trials(con,run,objects,cfg,plan,progress)
+            experiment=experiments.run_trials(con,run,objects,dict(cfg,strategies=names),plan,progress)
         progress(92, "核對每日權益並儲存")
         report = dict(config=config, experiment=experiment, periodEnd=specs[0]["bars"][-1]["date"],
                       notice="開發期間試算 · 分折結果另列，未包含最終保留集" if plan else NOTICE, sources=[p["note"] for p in specs], results=results,

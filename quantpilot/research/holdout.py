@@ -91,7 +91,14 @@ def measure(root,report,start,end,exposed):
     out={}
     for name,params in report["experiment"]["winners"].items():
         variant=dict(cfg,strategies=[name],**params)
-        spec=bt.prepare(obj,variant,True)
+        final=report["experiment"]["plan"]["final"]
+        try:
+            spec=bt.prepare(obj,variant,True,(final["trainStart"],final["trainEnd"]))
+        except ValueError as exc:
+            if name not in bt.signals.LABELS:
+                raise
+            out[name]=dict(params=params,error=str(exc))
+            continue
         result=bt.evaluate(spec,name,variant,lambda _:None)
         out[name]=dict(compact(result,base,variant),metrics=result["metrics"],params=params)
     return dict(results=out,previouslyExplored=exposed,start=start,end=end,baseline=base["summary"],

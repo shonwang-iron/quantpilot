@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, backtests, completion, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import analytics, backtests, completion, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from .cli import approve
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
@@ -359,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             path = urlsplit(self.path).path
             limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384,
-                     "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
+                     "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
             # Unread request bytes can reset the connection on Windows before a 403 arrives.
@@ -388,6 +388,11 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if self.server.restart_requested:
                     return self.json(409, {"error": "服務正在重新啟動"})
+                if path == "/api/events":
+                    try:
+                        return self.json(200, events.exchange(self.server.root, data))
+                    except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
+                        raise ValueError("請核對事件資料與控制序列，"+str(exc)) from exc
                 if path == "/api/tracking":
                     try:
                         return self.json(200, tracking.exchange(self.server.root, data))
