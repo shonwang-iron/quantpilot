@@ -99,15 +99,28 @@
               <label><input type="checkbox" name="strategy" value="value"> ⑩ 估值區間</label>
               <label><input type="checkbox" name="strategy" value="cycle"> ⑪ 產業景氣循環</label>
               <label><input type="checkbox" name="strategy" value="mood"> ⑫ 市場情緒</label>
+              <label><input type="checkbox" name="strategy" value="qualityTrend"> ⑬ 基本面＋技術面</label>
+              <label><input type="checkbox" name="strategy" value="sectorMood"> ⑭ 產業趨勢＋市場情緒</label>
             </div>
             <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。股息再投入須有入帳日，入帳後下單。技術策略須有起日前的暖機資料。基準採 100% 配置。</p>
+            <div class="row">
+              <button type="button" id="bt-mix-load" class="secondary">套用混合策略範本</button>
+              <span class="muted" id="bt-mix-note" role="status">勾選 ⑬ 或 ⑭ 即可編輯條件與權重。</span>
+            </div>
+            <section id="bt-mix" hidden>
+              <h3>混合策略條件與權重</h3>
+              <p class="muted">AND 需全部命中，OR 任一命中即可。配置取目標與上限較低者，乘上命中組別的權重。調整第一組權重時，第二組自動補足 100%。</p>
+              <div id="bt-mix-editors"></div>
+              <p class="muted">持有日數與訊號門檻沿用下方參數。缺任一條件時暫停進場，仍檢查可判斷的退出條件。持有到期或退出訊號優先，停利停損當日不再進場。範本包含共用參數，儲存會取代此瀏覽器的舊範本。</p>
+              <button type="button" class="secondary" id="bt-mix-save">儲存混合策略範本</button>
+            </section>
             <details id="bt-signals">
               <summary>基本面、估值、產業與情緒參數</summary>
-              <p class="muted">⑨～⑫ 需有版本及當時可用時間。可至<a href="#events">事件研究</a>補充後選最新快照。估值退出分位為 100 減進場分位。情緒需每日 5 筆可信分類及前 20 日基線。</p>
+              <p class="muted">⑨～⑭ 需有版本及當時可用時間。可至<a href="#events">事件研究</a>補充後選最新快照。估值退出分位為 100 減進場分位。情緒需每日 5 筆可信分類及前 20 日基線。</p>
               <div class="bt-grid">
                 <label>營收與獲利最低年增 %<input id="bt-growthFloor" type="number" value="5" min="0" max="100" step="1" required></label>
                 <label>PE、PB 進場分位<input id="bt-cheap" type="number" value="25" min="5" max="45" step="1" required></label>
-                <label>產業與情緒持有日數<input id="bt-duration" type="number" value="20" min="1" max="250" step="1" required></label>
+                <label>⑪～⑭ 持有日數<input id="bt-duration" type="number" value="20" min="1" max="250" step="1" required></label>
                 <label>情緒絕對門檻<input id="bt-moodFloor" type="number" value="20" min="0" max="80" step="1" required></label>
                 <label>熱度最低增幅 %<input id="bt-heatFloor" type="number" value="50" min="0" max="200" step="1" required></label>
               </div>
@@ -467,6 +480,8 @@
         if (typeof researchBoard !== "function") throw new Error();
         file = "validation.js";
         await load(file, "__SRI_VALIDATION__");
+        file = "hybrid.js";
+        await load(file, "__SRI_HYBRID__");
         file = "backtest.js";
         await load(file, "__SRI_BACKTEST__");
         if (typeof btPage !== "function") throw new Error();

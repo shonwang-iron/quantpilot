@@ -1,13 +1,14 @@
 """Close-only decisions. The shared ledger owns fills and external cash flows."""
 from decimal import Decimal
 from .technical import Indicator, lookback
+from . import hybrid
 from ...research.signals import LABELS as EXTERNAL
 from collections import deque
 
 from ..execution.rules import ZERO, number
 
 
-LABELS = {**EXTERNAL, "hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
+LABELS = {**EXTERNAL, **hybrid.LABELS, "hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
           "rsi": "RSI 超買超賣", "macd": "MACD 趨勢", "bands": "布林通道", "momentum": "動能"}
 
 
@@ -19,6 +20,8 @@ class Strategy:
         self.name = name
         self.fast, self.slow = config["fast"], config["slow"]
         self.weight = number(config["allocation"])/100
+        if name in hybrid.LABELS:
+            self.weight = min(self.weight, number(config["hybrids"][name]["cap"])/100)
         self.progress = progress
         self.history = deque(maxlen=self.slow)
         self.splits = {d: ratio for (d, kind), ratio in actions.items() if kind == "splits"}
@@ -48,6 +51,7 @@ class Strategy:
         signal = self.indicator.push(float(price), self.splits.get(stamp))
         self.indicators[-1].update(signal)
         side = "buy"
+        target = self.weight
         if self.name == "hold":
             if i:
                 return
@@ -60,7 +64,7 @@ class Strategy:
             if not row["deposit"]:
                 return
             reason = "當日入金與未用本金，股息留現金"
-        elif self.name in EXTERNAL:
+        elif self.name in EXTERNAL or self.name in hybrid.LABELS:
             item = self.evidence.get(stamp)
             if item:
                 self.indicators[-1].update(item)
@@ -68,16 +72,29 @@ class Strategy:
                 self.entered = None
             elif self.entered is None:
                 self.entered = i
-            expired = (self.name in ("cycle","mood") and self.entered is not None
+            mixed = self.name in hybrid.LABELS
+            if mixed and item:
+                target *= number(item["weight"])/100
+                self.indicators[-1]["target"] = float(target*100) if item["buy"] else None
+            expired = ((mixed or self.name in ("cycle","mood")) and self.entered is not None
                        and i-self.entered+1>=self.duration)
             if expired:
                 side,reason = "sell", f"持有期滿 {self.duration} 個交易日"
+                if mixed:
+                    reason += " · "+item["reason"]
+                    self.indicators[-1].update(reason=reason,buy=False,sell=True,target=None)
             elif not item:
                 return
             elif item["sell"] and row["shares"]:
                 side,reason = "sell",item["reason"]
+            elif mixed and row.get("protective"):
+                note = "保護委託優先（"+row["protective"]+"），當日不再進場 · "+item["reason"]
+                self.indicators[-1].update(reason=note,buy=False,target=None)
+                return
             elif item["buy"] and (not row["shares"] or row["deposit"]):
                 reason = item["reason"]
+                if mixed:
+                    reason += f" · 目標配置 {target*100:g}%"
             else:
                 return
         elif self.name in ("rsi","macd","bands","momentum"):
@@ -110,7 +127,7 @@ class Strategy:
             return
         # Use only closing information. A gap up cannot consume earmarked income.
         if self.name not in ("hold","drip","dca"):
-            budget = min(row["available"], row["equity"]*self.weight-row["marketValue"])
+            budget = min(row["available"], row["equity"]*target-row["marketValue"])
         else:
             income = row["incomePaid"] if self.name=="drip" else ZERO
             budget = min(row["available"], (row["principal"]+income)*self.weight-row["purchased"])

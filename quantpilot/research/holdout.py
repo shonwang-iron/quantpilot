@@ -95,7 +95,7 @@ def measure(root,report,start,end,exposed):
         try:
             spec=bt.prepare(obj,variant,True,(final["trainStart"],final["trainEnd"]))
         except ValueError as exc:
-            if name not in bt.signals.LABELS:
+            if name not in bt.signals.LABELS and name not in bt.hybrid.LABELS:
                 raise
             out[name]=dict(params=params,error=str(exc))
             continue

@@ -270,6 +270,7 @@ def _simulate(asset, bars, orders, actions, settings, decide):
                 capacity -= qty
             if retry:
                 outstanding.append(order)
+        before_protection = len(orders)
         account.protect(bar, settings, capacity, previous.get("date"), orders)
         if bar.get("close") is None and account.qty and last_close is None:
             raise ValueError("缺少停牌估值依據")
@@ -280,7 +281,10 @@ def _simulate(asset, bars, orders, actions, settings, decide):
             last_close = last_close*ratio.denominator/ratio.numerator
         account.close(dict(bar, close=last_close), account.daily[-1] if account.daily else None, deposit)
         if decide:
-            decision = decide(i, account.daily[-1])
+            state = account.daily[-1]
+            if len(orders) > before_protection:
+                state = dict(state, protective=orders[-1]["reason"])
+            decision = decide(i, state)
             if decision:
                 order = order_book([decision], {stamp}, region)[stamp][0]
                 orders.append(decision)

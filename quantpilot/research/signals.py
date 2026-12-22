@@ -103,7 +103,7 @@ def financial(data, dates, region, cfg, names, training):
     return result
 
 
-def compile_signals(obj, bars, cfg, training=None):
+def compile_signals(obj, bars, cfg, training=None, *, cycle_states=None):
     selected = set(cfg["strategies"]) & LABELS.keys()
     if not selected:
         return {},{}
@@ -118,11 +118,15 @@ def compile_signals(obj, bars, cfg, training=None):
         for d,row in stream.cycles(events,dates).items():
             if d<dates[0]:
                 continue
-            if row["stage"]!=last:
-                last=row["stage"]
-                up=last in ("成長","復甦")
-                output["cycle"][d]=dict(value=row["value"],buy=up,sell=not up,
-                    source=row["url"],reason=last+" · "+row["note"])
+            stage = row["stage"]
+            up = stage in ("成長","復甦")
+            state = dict(value=row["value"],buy=up,sell=not up,
+                         source=row["url"],reason=stage+" · "+row["note"])
+            if cycle_states is not None:
+                cycle_states[d] = state
+            if stage!=last:
+                last=stage
+                output["cycle"][d]=state
     if "mood" in selected:
         rows,_ = stream.news(data,obj["asset"],dates[-1],True)
         days = sorted({r["date"] for r in data["prices"] if r["date"]<=dates[-1] and sessions.verified(r["date"],region)})

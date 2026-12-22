@@ -11,8 +11,8 @@ import zlib
 from ..quant import catalog, validation
 from ..quant.catalog import frozen
 from ..quant.execution import simulate, rules
-from ..quant.strategies import LABELS, Strategy, drawdowns, lookback
-from . import completion, event_inputs, experiments, holdout, market, quality, sessions, signals
+from ..quant.strategies import LABELS, Strategy, drawdowns, hybrid
+from . import comparison, completion, event_inputs, experiments, holdout, market, quality, sessions, signals
 from .ui_bundle import git_revision
 
 NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
@@ -71,8 +71,8 @@ def describe(root, config):
 def parameters(config):
     selected = config.get("strategies")
     if (not isinstance(selected, list) or not 1 <= len(selected) <= len(LABELS) or
-            any(name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
-        raise ValueError("請選擇一至十二種策略")
+            any(not isinstance(name,str) or name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
+        raise ValueError("請選擇一至十四種策略")
     if config.get("benchmark") not in ("hold", "dca", "0050"):
         raise ValueError("比較基準無效")
     for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
@@ -92,6 +92,7 @@ def parameters(config):
     if not rules.number(config["monthly"]) and (set(selected) & {"dca","drip"} or config["benchmark"] == "dca"):
         raise ValueError("定期定額需設定每月入金")
     validation.options(config)
+    hybrid.configure(config)
     if rules.day(config["start"]) >= rules.day(config["end"]):
         raise ValueError("起日必須早於迄日")
     for name in ("verified_raw_splits", "assume_no_actions"):
@@ -110,7 +111,9 @@ def prepare(obj, cfg, ma, training=None):
     if len(selected) > 3000:
         raise ValueError("單次上限 3,000 個交易日")
     prev = sessions.recent([r for r in rows if r["date"] <= start], region)[:-1]
-    need = max(lookback(s,cfg) for s in cfg["strategies"]) if ma else 0
+    trees = hybrid.configure(cfg) if ma else {}
+    cfg = dict(cfg, hybrids=trees)
+    need = max(hybrid.warmup(s,cfg) for s in cfg["strategies"]) if ma else 0
     history = prev[-need:] if need else []
     if len(history)<need:
         raise ValueError(f"{key} 指標暖機需要起日前 {need} 日，僅有 {len(history)} 日。請延後起日或縮短週期")
@@ -159,7 +162,26 @@ def prepare(obj, cfg, ma, training=None):
     if any(rules.number(settings[k]) != rules.number(settings[k]).quantize(Decimal("0.01"))
            for k in ("initial","monthly")):
         raise ValueError("入金金額最多兩位小數")
-    evidence, missing = signals.compile_signals(obj,selected,cfg,training) if ma else ({},{})
+    evidence, missing = {}, {}
+    if ma:
+        deps = {k for tree in trees.values() for k in hybrid.keys(tree) if k in signals.LABELS}
+        cycle_states = {}
+        inputs = dict(cfg, strategies=sorted(set(cfg["strategies"]) | deps))
+        evidence, gaps = signals.compile_signals(obj, selected, inputs, training, cycle_states=cycle_states)
+        missing.update((k,v) for k,v in gaps.items() if k in cfg["strategies"])
+        for name, tree in trees.items():
+            absent = [gaps[k] for k in hybrid.keys(tree) if k in gaps]
+            if absent:
+                missing[name] = "、".join(absent)
+                continue
+            daily = hybrid.compile_tree(name,cfg,dict(evidence,cycle=cycle_states),history,selected,events)
+            incomplete = sum(bool(item["missing"]) for item in daily.values())
+            if incomplete == len(selected):
+                missing[name] = "沒有全部條件同日可用的交易日"
+                continue
+            if incomplete:
+                warnings.append(f"{LABELS[name]} 有 {incomplete} 日條件不全，暫停進場，仍檢查退出")
+            evidence[name] = daily
     for name,why in missing.items():
         warnings.append(LABELS[name]+"未評估，"+why)
     if missing and len(missing)==len(cfg["strategies"]):
@@ -221,7 +243,9 @@ def plans(root, config):
 
 def evaluate(spec, name, config, update):
     # An unrelated selected strategy must not change the EMA seed or RSI smoother.
-    warmup = lookback(name, config)
+    if name in hybrid.LABELS:
+        config = dict(config, hybrids=hybrid.configure(config))
+    warmup = hybrid.warmup(name, config)
     history = spec["history"][-warmup:] if warmup else []
     model = Strategy(name, config, history, spec["events"], update, spec.get("evidence",{}).get(name))
     settings = dict(spec["settings"], stop=config.get("stop",0), take=config.get("take",0),
@@ -247,6 +271,7 @@ def execute(root, cfg, progress):
     progress(1, "核對行情與快照")
     cfg=validation.options(cfg)
     cfg.pop("takeFirst",None)
+    cfg["hybrids"] = hybrid.configure(cfg)
     objects, specs = plans(root, cfg)
     fingerprints = [catalog.digest(obj) for obj in objects]
     if cfg.get("checked") and fingerprints != cfg["checked"]:
@@ -257,7 +282,7 @@ def execute(root, cfg, progress):
     if len(versions)>1:
         config["baseVersion"] = versions[1]
     settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
-                    seed=None, packages="Python 標準函式庫", engine="30.2.0")
+                    seed=None, packages="Python 標準函式庫", engine="30.3.0")
     with catalog.execution(root, settings) as (con, run):
         n = len(specs[0]["bars"])
         names = [k for k in cfg["strategies"] if k not in specs[0]["missing"]]
@@ -283,6 +308,7 @@ def execute(root, cfg, progress):
                       notice="開發期間試算 · 分折結果另列，未包含最終保留集" if plan else NOTICE, sources=[p["note"] for p in specs], results=results,
                       bars=specs[0]["bars"], benchmark=benchmark, reference=reference(objects[0], specs[0]["bars"]),
                       calendar=sessions.VERSION, engine=settings["engine"], revision=settings["revision"])
+        report["ranking"] = comparison.board([report])
         checksum = catalog.archive(con, catalog.encode(report).encode())
         progress(99, "完成對帳")
         con.execute("INSERT INTO web_backtests VALUES (?,?,?,?,?,?)",
@@ -361,6 +387,12 @@ class Jobs:
             if data.get("confirm") is not True or set(data)!={"op","run","confirm"} or self.running():
                 raise ValueError("需在回測完成後明確確認揭露原實驗")
             return holdout.reveal(self.root,data["run"])
+        if op == "compare":
+            runs = data.get("runs")
+            if (not isinstance(runs,list) or not 2<=len(runs)<=6
+                    or any(not isinstance(x,str) for x in runs) or len(set(runs))!=len(runs)):
+                raise ValueError("請選擇 2～6 份不同的回測紀錄")
+            return comparison.board([saved(self.root,"open",dict(run=k)) for k in runs])
         if op == "describe":
             return describe(self.root, cfg)
         if op == "check":

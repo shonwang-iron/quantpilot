@@ -267,6 +267,17 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #bt-status{margin-top:8px}
 #bt-progress{width:100%;accent-color:var(--accent)}
 #bt-result{scroll-margin-top:14px}
+#bt-mix{margin-block:18px}
+#backtest .mix-card{margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;min-width:0}
+#backtest .mix-card legend{padding:0 8px;color:var(--accent);font-weight:700}
+.mix-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mix-pair>div{background:var(--tint);border-radius:9px;padding:12px}
+.mix-pair .row{margin-top:8px;gap:12px}
+.mix-pair label{cursor:pointer}
+#backtest .mix-pair .bt-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0 0}
+.mix-preview{display:block;background:var(--soft);color:var(--ink);border-inline-start:3px solid var(--accent);padding:10px 12px;margin:12px 0;overflow-wrap:anywhere}
+#backtest .bt-saved select{min-width:0;max-width:100%}
+@media(max-width:760px){.mix-pair{grid-template-columns:minmax(0,1fr)}}
 #backtest .scroll,#backtest pre{overflow:auto;max-height:410px;margin:12px 0}
 #backtest .bt-tabs button,#backtest .bt-zoom button{font-size:.92rem;padding:6px 10px}
 #backtest button[aria-pressed=true]{background:var(--accent);color:var(--card)}
