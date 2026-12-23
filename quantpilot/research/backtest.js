@@ -25,7 +25,7 @@ const btPage=(()=>{
       "，賣出稅 "+el("tax").value+" 基點，滑價 "+el("slip").value+" 基點 · T+"+el("settlement").value+" 交割";
   }
   function invalidate(){
-    checked=null;el("notes").replaceChildren();costs();validationUI.update();
+    checked=null;el("notes").replaceChildren();costs();validationUI.update();hybridUI.update();
     if(!job)status(report?"下方保留上次結果。開始回測會套用目前設定，原設定重算沿用舊版資料。":"");
   }
   function conditions(){
@@ -35,6 +35,7 @@ const btPage=(()=>{
       benchmark:el("benchmark").value,verified_raw_splits:el("split").checked,assume_no_actions:el("missing").checked};
     for(const field of fields)cfg[field]=Number(el(field).value);
     validationUI.read(cfg);
+    cfg.hybrids=hybridUI.read();
     if(cfg.benchmark==="0050"){
       cfg.baseStamp=latestItems().find(i=>i.key==="TW-0050")?.stamp;
       if(!cfg.baseStamp)throw Error("請先建立 0050 研究快照");
@@ -75,7 +76,7 @@ const btPage=(()=>{
       el("split").checked=restore.verified_raw_splits;
       el("missing").checked=restore.assume_no_actions;
       for(const box of strategies())box.checked=restore.strategies.includes(box.value);
-      validationUI.restore(restore);
+      validationUI.restore(restore);hybridUI.restore(restore);
     }
     if(!restore&&range.continuous<21)strategies().find(box=>box.value==="ma").checked=false;
     costs();lock(false);
@@ -128,6 +129,7 @@ const btPage=(()=>{
   }
   function init(){
     window.addEventListener("qp-evidence",()=>{signature="";});
+    hybridUI.init();
     el("form").oninput=invalidate;
     validationUI.update();
     el("form").addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
@@ -257,13 +259,15 @@ function btExport(report,r,type,summary,legends){
   const all=[...report.results,report.benchmark];
   if(type==="json"){
     mime="application/json";text=JSON.stringify({run:report.run,checksum:report.checksum,notice:report.notice,
-      config:report.config,experiment:report.experiment,calendar:report.calendar,revision:report.revision,engine:report.engine},null,2);
+      config:report.config,ranking:report.ranking,experiment:report.experiment,calendar:report.calendar,revision:report.revision,engine:report.engine},null,2);
   }else if(type==="csv"){
     mime="text/csv;charset=utf-8";
     const quote=v=>'"'+String(v??"").replaceAll('"','""')+'"';
     const trialHeaders=["階段","折次","起日","迄日","參數","狀態","主指標","報酬率 %","回撤 %","基準差（百分點）","說明"];
     const entries=item=>{
       const tables=btTables(item), exp=report.experiment;
+      const rank=item!==report.benchmark&&report.ranking?.rows.find(x=>x.strategy===item.strategy);
+      if(rank)tables.push(["排名",["名次","主指標名稱","主指標","不排名原因"],[[rank.rank,report.ranking.objective,rank.score,rank.reason]]]);
       if(!exp||item===report.benchmark)return tables;
       const values=exp.trials.filter(t=>t.strategy===item.strategy).map(t=>[t.phase,t.fold,t.start,t.end,
         JSON.stringify(t.params),t.status,t.objective,t.total,t.drawdown,t.excess,t.error]);
@@ -272,7 +276,7 @@ function btExport(report,r,type,summary,legends){
       tables.push(["試驗",trialHeaders,values]);
       return tables;
     };
-    const columns=[...new Set([...btTables(r).flatMap(t=>t[1]),...trialHeaders])];
+    const columns=[...new Set([...btTables(r).flatMap(t=>t[1]),"訊號理由","來源",...trialHeaders,"名次","主指標名稱","不排名原因"])];
     const rows=[["執行 ID","標的","幣別","分組","策略","項目",...columns]];
     for(const item of all)for(const [title,headers,values] of entries(item)){
       const map=columns.map(k=>headers.indexOf(k));
@@ -285,6 +289,7 @@ function btExport(report,r,type,summary,legends){
     const root=element("main");
     root.append(element("h1",report.config.key+" · "+r.name),element("p",report.title||""),element("p",report.notice),
       element("p","執行 ID "+report.run+" · "+report.created),element("p","資料版本 "+report.config.version),summary.cloneNode(true));
+    if(report.ranking)root.append(element("h2","同條件策略排名"),hybridUI.table(report.ranking,report.run));
     for(const s of report.sources)root.append(element("p",[s.key,s.source,s.date,s.url,...s.warnings].filter(Boolean).join(" · ")));
     btTitles.forEach((t,i)=>root.append(element("h2",t),element("p",legends[i]),btPlot(report,r,i,0,report.bars.length-1,null)));
     root.append(validationUI.holdout(report,null),validationUI.render(report,r,true));
@@ -412,7 +417,7 @@ function btResults(doc,save,reopen){
   }
   picker.onchange=refresh;
   analysis.append(tools,plots,tables);
-  root.replaceChildren(info,analysis);refresh();
+  root.replaceChildren(info,...(doc.ranking?[hybridUI.ranking(doc)]:[]),analysis);refresh();
   const observer=new ResizeObserver(()=>{if(chart.isConnected&&chart.clientWidth)redraw();});
   root._observer?.disconnect();root._observer=observer;observer.observe(chart);
 }

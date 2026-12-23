@@ -4,7 +4,8 @@ from math import comb
 from ..quant import catalog, metrics
 
 
-AXIS = {"growth":("growthFloor",5), "value":("cheap",5), "cycle":("duration",5), "mood":("moodFloor",20),
+AXIS = {"qualityTrend":("duration",5), "sectorMood":("duration",5),
+        "growth":("growthFloor",5), "value":("cheap",5), "cycle":("duration",5), "mood":("moodFloor",20),
         "hold":("allocation",10), "dca":("allocation",10), "drip":("allocation",10), "ma":("fast",2),
         "rsi":("rsiDays",2), "macd":("signalDays",2), "bands":("bandWidth",.5), "momentum":("lookback",5)}
 

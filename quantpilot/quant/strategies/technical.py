@@ -47,6 +47,9 @@ class Indicator:
                 ema.scale(factor)
         self.window.append(price)
         c,w = self.c,self.window
+        if self.name=="ma" and len(w)==w.maxlen:
+            fast, slow = fmean(list(w)[-c["fast"]:]), fmean(w)
+            return dict(value=fast, threshold=slow, buy=fast>slow, sell=fast<=slow)
         if self.name=="macd":
             fast, slow = self.fast.push(price), self.slow.push(price)
             if slow is not None:
