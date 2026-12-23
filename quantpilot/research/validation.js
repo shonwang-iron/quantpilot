@@ -1,8 +1,8 @@
 "use strict";
 
 const validationUI=(()=>{
-  const names=["growthFloor","cheap","duration","moodFloor","heatFloor","rsiDays","rsiLow","rsiHigh","signalDays","bandDays","bandWidth","lookback","skip","threshold","stop","take","stress","riskFree","mar","train","window","folds","reserve","horizon","gap"];
-  const namesZH={growthFloor:"最低年增 %",cheap:"進場分位",duration:"持有日",moodFloor:"情緒門檻",allocation:"配置 %",day:"投入日",fast:"短均線",rsiDays:"RSI 天數",signalDays:"訊號線",bandWidth:"通道倍數",
+  const names=["factorFloor","growthFloor","cheap","duration","moodFloor","heatFloor","rsiDays","rsiLow","rsiHigh","signalDays","bandDays","bandWidth","lookback","skip","threshold","stop","take","stress","riskFree","mar","train","window","folds","reserve","horizon","gap"];
+  const namesZH={factorFloor:"多因子門檻",growthFloor:"最低年增 %",cheap:"進場分位",duration:"持有日",moodFloor:"情緒門檻",allocation:"配置 %",day:"投入日",fast:"短均線",rsiDays:"RSI 天數",signalDays:"訊號線",bandWidth:"通道倍數",
     lookback:"動能回看",slip:"滑價",fee:"費率",minimum:"最低費",stop:"停損 %",take:"停利 %",takeFirst:"雙觸先停利"};
   const field=k=>document.getElementById("bt-"+k);
   const pct=v=>v==null?"—":btNum(v)+"%";
@@ -14,7 +14,10 @@ const validationUI=(()=>{
     for(const input of field("windows").querySelectorAll("input"))input.disabled=simple;
     field("folds").disabled=single||simple;
     const n=k=>Number(field(k).value);
-    const required=n("train")+n("window")*(single?1:n("folds"))+n("reserve")+n("gap")+n("horizon");
+    const ai=document.querySelector('[name="strategy"][value="factorAI"]').checked;
+    field("factor").hidden=!ai;
+    field("factorFloor").disabled=!ai;
+    const required=n("train")+n("window")*(single?1:n("folds"))+n("reserve")+n("gap")+Math.max(ai?5:1,n("horizon"));
     field("split-note").textContent=simple?"使用完整區間探索。若要保留未見資料，請在首次執行前選擇切分方式。":
       "至少 "+required+" 個交易日，另需指標暖機。只依各折訓練期選參，先移除標籤跨界資料。最後 "+n("reserve")+" 日須另行確認才會揭露。";
   }
@@ -26,6 +29,7 @@ const validationUI=(()=>{
   }
   function read(c){
     for(const k of names)c[k]=Number(field(k).value);
+    if(!c.strategies.includes("factorAI"))delete c.factorFloor;
     c.mode=field("mode").value;c.objective=field("objective").value;c.sensitivity=field("sensitivity").checked;
   }
   function heat(headers,rows){

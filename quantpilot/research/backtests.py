@@ -11,7 +11,7 @@ import zlib
 from ..quant import catalog, validation
 from ..quant.catalog import frozen
 from ..quant.execution import simulate, rules
-from ..quant.strategies import LABELS, Strategy, drawdowns, hybrid
+from ..quant.strategies import LABELS, Strategy, drawdowns, hybrid, factors
 from . import comparison, completion, event_inputs, experiments, holdout, market, quality, sessions, signals
 from .ui_bundle import git_revision
 
@@ -72,7 +72,7 @@ def parameters(config):
     selected = config.get("strategies")
     if (not isinstance(selected, list) or not 1 <= len(selected) <= len(LABELS) or
             any(not isinstance(name,str) or name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
-        raise ValueError("請選擇一至十四種策略")
+        raise ValueError("請選擇一至十五種策略")
     if config.get("benchmark") not in ("hold", "dca", "0050"):
         raise ValueError("比較基準無效")
     for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
@@ -93,6 +93,8 @@ def parameters(config):
         raise ValueError("定期定額需設定每月入金")
     validation.options(config)
     hybrid.configure(config)
+    if factors.NAME in selected and config.get("factorRecipe",factors.recipe())!=factors.recipe():
+        raise ValueError("多因子模型版本或權重不符，請建立新試算")
     if rules.day(config["start"]) >= rules.day(config["end"]):
         raise ValueError("起日必須早於迄日")
     for name in ("verified_raw_splits", "assume_no_actions"):
@@ -165,10 +167,21 @@ def prepare(obj, cfg, ma, training=None):
     evidence, missing = {}, {}
     if ma:
         deps = {k for tree in trees.values() for k in hybrid.keys(tree) if k in signals.LABELS}
+        if factors.NAME in cfg["strategies"]:
+            deps.update(signals.LABELS)
         cycle_states = {}
         inputs = dict(cfg, strategies=sorted(set(cfg["strategies"]) | deps))
         evidence, gaps = signals.compile_signals(obj, selected, inputs, training, cycle_states=cycle_states)
         missing.update((k,v) for k,v in gaps.items() if k in cfg["strategies"])
+        if factors.NAME in cfg["strategies"]:
+            daily, issues = factors.build(rows,selected,region,actions,cfg,dict(evidence,cycle=cycle_states),training)
+            note = "、".join(f"{why}（{n} 日）" for why,n in issues.items())
+            if sum(issues.values())==len(selected):
+                missing[factors.NAME] = note
+            else:
+                evidence[factors.NAME] = daily
+                if issues:
+                    warnings.append(factors.LABEL+" 部分日期停用，"+note)
         for name, tree in trees.items():
             absent = [gaps[k] for k in hybrid.keys(tree) if k in gaps]
             if absent:
@@ -273,6 +286,8 @@ def execute(root, cfg, progress):
     cfg.pop("takeFirst",None)
     cfg["hybrids"] = hybrid.configure(cfg)
     objects, specs = plans(root, cfg)
+    if factors.NAME in cfg["strategies"]:
+        cfg["factorRecipe"] = factors.recipe()
     fingerprints = [catalog.digest(obj) for obj in objects]
     if cfg.get("checked") and fingerprints != cfg["checked"]:
         raise ValueError("預覽後資料已更新，請重新檢查")
@@ -282,7 +297,7 @@ def execute(root, cfg, progress):
     if len(versions)>1:
         config["baseVersion"] = versions[1]
     settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
-                    seed=None, packages="Python 標準函式庫", engine="30.3.0")
+                    seed=None, packages="Python 標準函式庫", engine="31.1.0")
     with catalog.execution(root, settings) as (con, run):
         n = len(specs[0]["bars"])
         names = [k for k in cfg["strategies"] if k not in specs[0]["missing"]]

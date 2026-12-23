@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 
 from ..quant import catalog, models, tracking
 from ..quant.catalog import frozen
+from ..quant.models import walk
+from .ui_bundle import git_revision
 from . import backtests, market, quality, sessions
 
 
@@ -67,12 +69,21 @@ def preview(obj, data, now):
                                  for a,b in zip(rows,rows[1:]) if sessions.continuous(a,b,region)):
         blocked = "相鄰還原價變動超過 50%，請核對公司行動"
     result = models.analyze(rows,region,basis,h)
+    extra = data.get("extra","none")
+    if unit=="sessions":
+        splits = {a.get("date") for a in ref.get("actions") or [] if a.get("kind")=="splits"} if basis=="close" else set()
+        walk.expand(result,rows,region,basis,h,extra,splits)
+    elif extra!="none":
+        raise ValueError("選用模型僅支援交易日")
+    result.update(dataVersion=catalog.digest(obj),revision=git_revision(),assetType=obj["asset"]["type"])
+    # Runtime and peak memory vary on repeated runs and do not change model identity.
+    signature = catalog.digest([{k:v for k,v in result.items() if k!="runtime"},unit,length,basis,sessions.VERSION])
     return dict(result, key=obj["key"], currency=obj["asset"]["currency"],
                 unit=unit, length=length, days=h, basis=basis, calendar=sessions.VERSION,
                 origin=origin, price=rows[-1]["close"], start=rows[0]["date"], target=target,
                 due=sessions.boundary(target,region).isoformat() if target else None,
                 blocked=blocked, invalid=len(bad), source=ref.get("source") or "本機日線",
-                url=ref.get("url"), stamp=obj["stamp"], fingerprint=catalog.digest(obj))
+                url=ref.get("url"), stamp=obj["stamp"], fingerprint=signature)
 
 
 def resolve(obj, f, now):
@@ -107,25 +118,29 @@ def resolve(obj, f, now):
 
 def exchange(root, data):
     op, key = data.get("op"), data.get("key")
-    if op not in ("preview","issue","settle","correct","review","list") or not isinstance(key,str):
+    if op not in ("preview","issue","settle","correct","review","list","archive","open") or not isinstance(key,str):
         raise ValueError("請選擇標的及操作")
     now = clock()
     result = {}
-    if op not in ("review","list"):
+    if op=="open":
+        if not isinstance(data.get("run"),str):
+            raise ValueError("請選擇比較試算")
+        result["view"] = tracking.studies(root,key,data["run"])
+    elif op not in ("review","list"):
         obj = backtests.packet(root,dict(key=key,stamp=data.get("stamp")))
-        if op in ("preview","issue"):
+        if op in ("preview","issue","archive"):
             result["view"] = preview(obj,data,now)
-    if op not in ("preview","list"):
+    if op not in ("preview","list","open"):
         if data.get("confirm") is not True:
             raise ValueError("請明確確認寫入預測紀錄")
         reason = data.get("reason","")
         if op in ("correct","review") and (not isinstance(reason,str) or not 1<=len(reason.strip())<=500):
             raise ValueError("請填寫 1～500 字的更正或註記原因")
-        if op=="issue":
+        if op in ("issue","archive"):
             view = result["view"]
             if data.get("fingerprint")!=view["fingerprint"]:
                 raise ValueError("預覽版本已變更，請重新載入")
-            if view["blocked"]:
+            if op=="issue" and view["blocked"]:
                 raise ValueError(view["blocked"])
         if op!="review":
             if captured(obj)>now:
@@ -135,7 +150,12 @@ def exchange(root, data):
             con.execute("BEGIN IMMEDIATE")
             now = clock()
             created = now.isoformat()
-            if op=="issue":
+            if op in ("issue","archive"):
+                tracking.archive(con,run,version,view,created)
+                result["run"] = run
+            if op=="archive":
+                changed = 1
+            elif op=="issue":
                 block = window(view["origin"],obj["asset"]["market"],now)
                 if block:
                     raise ValueError(block)
@@ -164,4 +184,4 @@ def exchange(root, data):
                         changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
             result["changed"] = changed
     entries = tracking.ledger(root,key,now)
-    return dict(result, entries=entries, groups=tracking.summarize(entries), asof=now.isoformat())
+    return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries), asof=now.isoformat())

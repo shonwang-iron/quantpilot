@@ -267,6 +267,11 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #bt-status{margin-top:8px}
 #bt-progress{width:100%;accent-color:var(--accent)}
 #bt-result{scroll-margin-top:14px}
+#tracking .ft-saved{margin:14px 0;gap:10px}
+#ft-history{min-width:0;max-width:100%;flex:1 1 260px}
+#tracking .ft-stats button{min-width:0;overflow-wrap:anywhere}
+#tracking .ft-stats{grid-auto-rows:1fr}
+#tracking .card>.card{box-shadow:none;border:1px solid var(--line);margin-top:12px}
 #bt-mix{margin-block:18px}
 #backtest .mix-card{margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;min-width:0}
 #backtest .mix-card legend{padding:0 8px;color:var(--accent);font-weight:700}

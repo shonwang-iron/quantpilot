@@ -9,8 +9,8 @@ DEFAULTS = dict(mode="explore", folds=3, window=30, train=60, reserve=40, horizo
                 objective="total", stress=2, stop=0, take=0, riskFree=0, mar=0,
                 rsiDays=14, rsiLow=30, rsiHigh=70, signalDays=9, bandDays=20,
                 bandWidth=2, lookback=60, skip=5, threshold=0, sensitivity=False,
-                growthFloor=5, cheap=25, duration=20, moodFloor=20, heatFloor=50)
-RANGES = dict(growthFloor=(0,100),cheap=(5,45),duration=(1,250),moodFloor=(0,80),heatFloor=(0,200),
+                factorFloor=20, growthFloor=5, cheap=25, duration=20, moodFloor=20, heatFloor=50)
+RANGES = dict(factorFloor=(1,100),growthFloor=(0,100),cheap=(5,45),duration=(1,250),moodFloor=(0,80),heatFloor=(0,200),
               folds=(2,8),window=(5,500),train=(10,2000),reserve=(5,1000),horizon=(1,250),
               gap=(0,100),rsiDays=(2,200),signalDays=(2,100),bandDays=(2,250),lookback=(2,500),skip=(0,250))
 
@@ -31,6 +31,8 @@ def options(cfg):
         raise ValueError("RSI 買進門檻須低於賣出門檻")
     if c["mode"]!="explore" and not float(c.get("initial",0)):
         raise ValueError("分折驗證需有初始資金")
+    if "factorAI" in c.get("strategies",[]):
+        c["horizon"] = max(5,c["horizon"])
     return c
 
 

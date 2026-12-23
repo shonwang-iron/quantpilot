@@ -121,26 +121,56 @@ const trackingPage=(()=>{
       ["P5","P25","P50","P75","P95"],source,v.origin,true));
     return grid;
   }
+  function compare(v,m,source){
+    const c=v.comparison, box=card("共同日期與模型穩健性");
+    const current=c.rows.find(r=>r.model===m.model);
+    box.append(p(v.key+" · "+v.assetType+" · "+u(v)+" · "+basis(v.basis)+" · "+v.regime+" · 未扣交易成本"),
+      p("基準重播 "+c.total+" 筆，已執行模型共同 "+c.origins.length+" 筆，扣除各自校準期後共同測試 "+c.testOrigins.length+" 筆。可用率以基準重播為分母。"),
+      modelTable(["模型","個別可用率","排除","共同筆數","MAE","RMSE","方向命中","共同測試 MAE","穩健性"],
+        c.rows.map(r=>[r.method,r.share==null?"—":pct(100*r.share),r.excluded,r.stats.n,num(r.stats.mae),
+          num(r.stats.rmse),pct(r.stats.direction),num(r.test.mae),r.rolling.note])),
+      p(c.testOrigins.length<c.minimum?"共同測試未滿 "+c.minimum+" 筆，無法判定模型優劣。":"僅供比較，不會自動升級或取代模型。","ft-warn"),
+      detail("共同樣本完整指標",stats(c.rows.map(r=>[r.method+" · "+r.version,r.stats])),
+        stats(c.rows.map(r=>[r.method+" · 校準後",r.test])),note(v.currency)),
+      detail("選用模型與執行條件",p("額外模型採單一 CPU 工作、固定種子 "+v.recipe.seed+"，每次最多 90 筆歷史重播及最新一筆，限時 "+v.recipe.timeout+" 秒。"),
+        p(v.runtime?.elapsed!=null?"選用模型工作耗時 "+num(v.runtime.elapsed)+" 秒，工作程序尖峰記憶體 "+num(v.runtime.peakMiB)+" MiB。":"未執行額外訓練。"),
+        modelTable(["候選","套件","最低成熟樣本","狀態"],v.optional.map(r=>[r.method,r.library+" "+(r.package||""),r.minimum,r.reason||"已執行，詳見個別結果"]))),
+      element("h3",m.method+" · 市場環境與誤差"),
+      p("依基期前 20 日報酬分組。高於 5% 為上行，低於 −5% 為下行。其餘為盤整，資料不足另列。"),
+      stats(Object.entries(current.regimes)),
+      p("每 10 筆共同觀測一窗，自最新往前切分。連續 3 窗 MAE 超過歷史中位數模型的 1.2 倍，且各至少多 0.1 個百分點，建議重新驗證。"),
+      p(current.rolling.note,current.rolling.alert?"ft-warn":"muted"));
+    const periods=current.rolling.windows;
+    if(periods.length)box.append(chart("分窗絕對誤差",m.method+" 與中位數基準 · MAE（百分點）",
+      periods.map(w=>({label:w.start+" 至 "+w.end,values:[w.mae,w.base]})),["模型","中位數"],source,periods.at(-1).end));
+    if(m.impact&&Object.keys(m.impact).length)
+      box.append(detail(m.model==="arima"?"最新差分參數":"最新因子貢獻（百分點）",
+        modelTable(["項目","數值"],Object.entries(m.impact).map(([k,x])=>[k,x.toFixed(5)]))));
+    return box;
+  }
   function study(){
     const v=view,root=el("study");root.replaceChildren();
     if(!v)return;
     const source=v.key+" · "+v.source+" · "+v.stamp+" · "+basis(v.basis)+" · "+u(v);
-    const box=card("基準模型比較"),grid=element("div",undefined,"ft-stats");
-    const m=v.models.find(r=>r.model===selection), c=m.calibration;
+    const box=card(v.comparison?"交易日多模型比較":"月期基準模型比較"),grid=element("div",undefined,"ft-stats");
+    const m=v.models.find(r=>r.model===selection)||v.models[2], c=m.calibration;
+    selection=m.model;
     box.append(p(v.key+" · "+v.origin+" 收盤 "+num(v.price)+" "+v.currency+" → "+(v.target||"日曆未涵蓋")+
       " · "+u(v)+" · "+basis(v.basis)+" · "+v.source));
     for(const r of v.models){
       const pick=button(r.method,()=>{selection=r.model;study();});
       pick.setAttribute("aria-pressed",r===m);
-      pick.append(element("strong",r.center==null?"樣本不足":pct(r.center)+" · "+num(r.prediction)),
+      pick.append(element("strong",r.center==null?"暫無估計":pct(r.center)+" · "+num(r.prediction)),
         element("small","區間檢驗 "+r.status+" · 重播 "+r.stats.n+" 筆"));
       grid.append(pick);
     }
-    box.append(grid,p(m.assumption+"。"+v.start+" 起有效訓練 "+v.train+" 筆，排除跨缺口 "+v.omitted+" 筆、無效日 "+v.invalid+" 日。"+
+    box.append(grid,p(m.assumption+"。"+v.start+" 起，有效訓練 "+(m.train??v.train)+" 筆，訓練截止 "+(m.trainEnd||v.origin)+"。基準排除跨缺口 "+v.omitted+" 筆、無效日 "+v.invalid+" 日。"+
       "同期限報酬可重疊。歷史重播使用目前快照，可能含事後修訂。"+(v.basis==="close"?"收盤報酬未計股息，拆併股可能造成跳動。":"含息等值按基期收盤換算，並非未來成交價。")));
     box.append(stats([["歷史重播",m.stats],["獨立測試",m.testStats]]),note(v.currency));
-    if(!m.points.length)box.append(p("同一批重播至少需要 "+(v.minimum+2*v.days)+" 筆交易日行情。請補齊資料或縮短期限。","ft-warn"));
-    const skip=Object.entries(v.skips).map(([k,n])=>k+" "+n+" 筆").join("、");
+    if(m.model==="lstm"||m.model==="forest"||m.model==="xgb")box.append(p("選用模型僅供比較，目前未提供個別特徵貢獻。"));
+    if(m.failure)box.append(p(m.failure,"ft-warn"));
+    if(!m.points.length&&(!m.skips||!v.comparison.total))box.append(p("同一批重播至少需要 "+(v.minimum+2*v.days)+" 筆交易日行情。請補齊資料或縮短期限。","ft-warn"));
+    const skip=Object.entries(m.skips||v.skips).map(([k,n])=>k+" "+n+" 筆").join("、");
     box.append(element("h3","區間檢驗 · "+m.status),p(c.reason+"。校準 "+c.fit+"／"+c.target+"，獨立測試 "+c.test+"／"+c.required+
       "。"+(skip?"重播排除 "+skip:""),c.passed?"muted":"ft-warn"));
     if(c.checks.length)box.append(modelTable(["名目水準","容許差（百分點）","獨立測試涵蓋率","平均寬度","通過後的報酬區間"],
@@ -152,24 +182,24 @@ const trackingPage=(()=>{
       const b=button(n?"最近 "+n+" 筆":"全部",()=>{limit=n;study();});
       b.setAttribute("aria-pressed",limit===n);zoom.append(b);
     }
-    box.append(detail("逐筆重播與資料版本",p(source+" · "+m.version+" · "+v.calendar+" · "+v.fingerprint+" · "+(v.url||"")),
+    box.append(detail("逐筆重播與資料版本",p(source+" · "+m.version+" · "+v.calendar+" · "+v.revision+" · "+v.dataVersion+" · "+(v.url||"")),
       modelTable(["基期","到期","訓練筆數","預測","實際","誤差（百分點）"],m.points.slice().reverse().map(r=>[r.origin,r.maturity,r.train,pct(r.center),pct(r.actual),num(r.error)]))));
-    root.append(box,zoom,pair(m.points.slice(-limit),source+" · "+m.method,"歷史重播"),hypothetical(v,source));
+    root.append(box,...(v.comparison?[compare(v,m,source)]:[]),zoom,pair(m.points.slice(-limit),source+" · "+m.method,"歷史重播"),hypothetical(v,source));
   }
   function ledger(){
     const root=el("ledger"),box=card("正式預測紀錄 · 全部期限");
     root.replaceChildren(box);
     if(!doc?.entries.length){
-      box.append(p("此標的尚無正式紀錄。建立後會保存當下基準模型與資料版本，歷史重播不列入正式績效。"));return;
+      box.append(p("此標的尚無正式紀錄。建立後會保存當下可用模型與資料版本，歷史重播不列入正式績效。"));return;
     }
     const entries=doc.entries;
     const counts={};
     for(const e of entries)counts[e.state]=(counts[e.state]||0)+1;
     box.append(p(Object.entries(counts).map(([k,n])=>k+" "+n+" 筆").join("　")+" · 每次核對只處理此標的已到期、仍未結算的預測。"));
-    box.append(stats(doc.groups.map(g=>[[g.method,u(g),basis(g.basis),g.version,g.calendar].join(" · "),g.stats])),
+    box.append(stats(doc.groups.map(g=>[[g.method,g.assetType,g.regime,u(g),basis(g.basis),g.version,g.calendar].join(" · "),g.stats])),
       note(entries[0].original.currency));
-    box.append(detail("各組待結算與排除數",modelTable(["模型","期限","口徑","待到期或待結算","排除或缺價","已計分"],
-      doc.groups.map(g=>[g.method,u(g),basis(g.basis),g.pending,g.excluded,g.stats.n]))));
+    box.append(detail("各組待結算與排除數",modelTable(["模型","環境","期限","口徑","待到期或待結算","排除或缺價","已計分"],
+      doc.groups.map(g=>[g.method,g.regime,u(g),basis(g.basis),g.pending,g.excluded,g.stats.n]))));
     const filter=element("select");filter.setAttribute("aria-label","正式紀錄狀態");
     setOptions(filter,[["","所有狀態"],...Object.keys(counts).map(k=>[k,k])],"");
     const list=element("div");
@@ -203,7 +233,7 @@ const trackingPage=(()=>{
     const groups=new Map();
     for(const entry of entries){
       if(entry.state!=="已結算")continue;
-      const r=entry.original, name=[r.method,u(r),basis(r.basis),r.version,r.calendar].join(" · ");
+      const r=entry.original, name=[r.method,r.assetType||"未知",r.regime||"未知",u(r),basis(r.basis),r.version,r.calendar].join(" · ");
       if(!groups.has(name))groups.set(name,[]);
       groups.get(name).push({...r,...entry.history.at(-1)});
     }
@@ -221,8 +251,11 @@ const trackingPage=(()=>{
   }
   function lock(flag){
     busy=flag;
-    for(const k of ["key","term","basis","preview"])el(k).disabled=flag;
-    el("issue").disabled=flag||!view||!!view.blocked;
+    for(const k of ["key","term","basis","preview","history"])el(k).disabled=flag;
+    el("extra").disabled=flag||el("term").value.startsWith("months");
+    el("archive").disabled=flag||!view||!!view.archived;
+    el("open").disabled=flag||!el("history").value;
+    el("issue").disabled=flag||!view||!!view.blocked||!!view.archived;
     el("export").disabled=flag||!doc;
     el("settle").disabled=flag||!doc?.entries.some(r=>!["待到期","已結算"].includes(r.state));
     for(const control of el("ledger").querySelectorAll("button"))control.disabled=flag;
@@ -238,16 +271,19 @@ const trackingPage=(()=>{
     try{
       if(!stamp)throw Error("請先新增股票或 ETF 研究。");
       const [unit,length]=el("term").value.split("-");
-      const params={key,stamp,unit,length:Number(length),basis:el("basis").value};
+      const params={key,stamp,unit,length:Number(length),basis:el("basis").value,extra:unit==="sessions"?el("extra").value:"none"};
       const response=await request("/api/tracking",{...params,op,confirm:op!=="preview",fingerprint:view?.fingerprint,...extra});
       doc=response;
+      setOptions(el("history"),response.studies?.length?response.studies.map(s=>[s.run,s.term+" · "+new Date(s.created).toLocaleString("zh-TW")+" · "+s.run.slice(0,8)]):[["","尚未封存"]],response.run||extra.run);
       if(response.view){
-        view=response.view;study();
-        el("info").textContent=(view.blocked?view.blocked+"。":"")+"只在確認後登記可用模型。更新研究後手動核對到期結果，重複核對不重複計分。";
+        view=response.view;
+        if(view.archived){el("term").value=view.unit+"-"+view.length;el("basis").value=view.basis;el("extra").value=view.recipe?.extra||"none";}
+        study();
+        el("info").textContent=view.archived?"正在查看封存試算 "+view.archived+"。請重新試算後再建立正式預測。":(view.blocked?view.blocked+"。":"")+"只在確認後登記可用模型。更新研究後手動核對到期結果，重複核對不重複計分。";
       }else if(view)doc.view=view;
       ledger();
-      if(op!=="preview")tab(true);
-      status.textContent=op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
+      if(op!=="preview")tab(!["open","archive"].includes(op));
+      status.textContent=op==="archive"?"已封存試算 "+response.run:op==="open"?"已載入封存試算":op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
     }catch(e){
       status.textContent=e.message;status.className="ft-warn";
       if(op==="preview"&&key){
@@ -258,13 +294,15 @@ const trackingPage=(()=>{
   return async ()=>{
     if(busy)return;
     if(!initialized){
-      for(const k of ["key","term","basis"])el(k).onchange=()=>{tab(false);perform("preview");};
-      el("preview").onclick=()=>perform("preview");
+      for(const k of ["key","term","basis","extra"])el(k).onchange=()=>{tab(false);perform("preview");};
+      el("preview").onclick=()=>{tab(false);perform("preview");};
+      el("archive").onclick=()=>perform("archive");
+      el("open").onclick=()=>perform("open",{run:el("history").value});
       el("forward").onclick=()=>tab(true);el("replay").onclick=()=>tab(false);
       el("issue").onclick=()=>{
         if(!view)return;
         const n=view.models.filter(m=>m.center!=null).length;
-        if(window.confirm("登記 "+view.key+" 的 "+n+" 個可用模型？基期 "+view.origin+"，到期 "+view.target+"，"+basis(view.basis)+"。正式預測將永久保留。"))perform("issue");
+        if(window.confirm("登記 "+view.key+" 的 "+n+" 個可用模型（含未通過區間檢驗的探索模型）？基期 "+view.origin+"，到期 "+view.target+"，"+basis(view.basis)+"。正式預測將永久保留。"))perform("issue");
       };
       el("settle").onclick=()=>{
         if(window.confirm("使用最新本機快照核對此標的所有已到期紀錄？"))perform("settle");
@@ -280,6 +318,7 @@ const trackingPage=(()=>{
     const instrument=$("instrument").value;
     const selected=currentInstrument!==instrument?instrument:el("key").value;
     currentInstrument=instrument;
+    el("history").onchange=()=>lock(busy);
     setOptions(el("key"),latestItems().filter(r=>["股票","ETF"].includes(r.latest.type)).map(r=>[r.key,symbolName(r)]),selected);
     tab(forward);await perform("preview");
   };
