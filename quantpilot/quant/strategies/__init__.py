@@ -1,14 +1,14 @@
 """Close-only decisions. The shared ledger owns fills and external cash flows."""
 from decimal import Decimal
 from .technical import Indicator, lookback
-from . import hybrid
+from . import hybrid, factors
 from ...research.signals import LABELS as EXTERNAL
 from collections import deque
 
 from ..execution.rules import ZERO, number
 
 
-LABELS = {**EXTERNAL, **hybrid.LABELS, "hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
+LABELS = {factors.NAME:factors.LABEL, **EXTERNAL, **hybrid.LABELS, "hold": "買進持有", "dca": "定期定額", "ma": "均線交叉", "drip": "定期定額與股息再投入",
           "rsi": "RSI 超買超賣", "macd": "MACD 趨勢", "bands": "布林通道", "momentum": "動能"}
 
 
@@ -64,7 +64,7 @@ class Strategy:
             if not row["deposit"]:
                 return
             reason = "當日入金與未用本金，股息留現金"
-        elif self.name in EXTERNAL or self.name in hybrid.LABELS:
+        elif self.name in EXTERNAL or self.name in hybrid.LABELS or self.name==factors.NAME:
             item = self.evidence.get(stamp)
             if item:
                 self.indicators[-1].update(item)
@@ -72,7 +72,7 @@ class Strategy:
                 self.entered = None
             elif self.entered is None:
                 self.entered = i
-            mixed = self.name in hybrid.LABELS
+            mixed = self.name in hybrid.LABELS or self.name==factors.NAME
             if mixed and item:
                 target *= number(item["weight"])/100
                 self.indicators[-1]["target"] = float(target*100) if item["buy"] else None

@@ -241,6 +241,8 @@ function btTables(r){
   const kinds={initial:"初始本金",monthly:"每月入金",split:"拆併股",dividend:"股息",buy:"買進",sell:"賣出"};
   return [
     ...(r.indicators?.some(i=>i.reason)?[["訊號依據",["日期","訊號理由","來源"],r.indicators.filter(i=>i.reason).map(i=>[i.date,i.reason,Array.isArray(i.source)?i.source.join("、"):i.source])]]:[]),
+    ...(r.strategy==="factorAI"?[["多因子貢獻",["日期","分數","可用權重 %","模型截止","訓練筆數","因子貢獻","缺少因子"],
+      r.indicators.map(i=>[i.date,i.value,i.available,i.trainEnd,i.train,JSON.stringify(i.parts),i.missing?.join("、")])]]:[]),
     ...(r.metrics?[["績效",["指標","數值","單位","說明"],r.metrics.map(m=>[m.label,m.value,m.unit,m.reason])]]:[]),
     ["成交",["日期","方向","股數","成交價","手續費","稅","滑價","持有日","已實現損益","成交後現金","委託"],
       r.fills.map(f=>[f.date,side(f.side),f.qty,f.price,f.fee,f.tax,f.slippage,f.holdingDays,f.realized,f.cashAfter,f.order])],
@@ -276,7 +278,7 @@ function btExport(report,r,type,summary,legends){
       tables.push(["試驗",trialHeaders,values]);
       return tables;
     };
-    const columns=[...new Set([...btTables(r).flatMap(t=>t[1]),"訊號理由","來源",...trialHeaders,"名次","主指標名稱","不排名原因"])];
+    const columns=[...new Set([...btTables(r).flatMap(t=>t[1]),"訊號理由","來源","分數","可用權重 %","模型截止","訓練筆數","因子貢獻","缺少因子",...trialHeaders,"名次","主指標名稱","不排名原因"])];
     const rows=[["執行 ID","標的","幣別","分組","策略","項目",...columns]];
     for(const item of all)for(const [title,headers,values] of entries(item)){
       const map=columns.map(k=>headers.indexOf(k));

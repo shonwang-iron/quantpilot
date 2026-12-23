@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS signal_reviews(
  run_id TEXT NOT NULL REFERENCES runs(id), asset TEXT NOT NULL, event TEXT NOT NULL, label TEXT NOT NULL,
  PRIMARY KEY(run_id,event)
 );
+CREATE TABLE IF NOT EXISTS forecast_studies(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id), asset TEXT NOT NULL,
+ version TEXT NOT NULL REFERENCES frozen_inputs(version), result TEXT NOT NULL REFERENCES objects(id),
+ created TEXT NOT NULL, term TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS forecasts(
  id TEXT PRIMARY KEY, asset TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id),
  version TEXT NOT NULL REFERENCES frozen_inputs(version), payload TEXT NOT NULL, checksum TEXT NOT NULL

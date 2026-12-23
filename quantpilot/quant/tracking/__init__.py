@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import uuid
+import zlib
 from contextlib import closing
 from datetime import datetime
 
@@ -37,13 +38,50 @@ def register(con, run, version, view, created):
                                    "unit","length","basis","calendar","target","due","train","bands")}
         row.update({k:m[k] for k in ("method","model","version","center","prediction","direction",
                                       "assumption","calibration","status")})
+        row.update(train=m.get("train",view["train"]),trainEnd=m.get("trainEnd",view["origin"]),
+                   impact=m.get("impact",{}),regime=view.get("regime","未知"),
+                   assetType=view.get("assetType","未知"),recipe=view.get("recipe"))
         row.update(id=ident, created=created, dataVersion=version, run=run,
                    invalidation="資料修訂、拆股、口徑變更或日曆異動時需重新核對",
                    low=row["bands"][0]["low"] if row["bands"] else None,
                    high=row["bands"][-1]["high"] if row["bands"] else None)
+        if m.get("model") not in ("zero","mean","median"):
+            # Empirical scenario bands belong to the benchmarks, not fitted models.
+            row.update(low=None,high=None)
         insert(con, "forecasts", (ident,view["key"],run,version), row)
         count += 1
     return count
+
+
+def archive(con, run, version, view, created):
+    checksum = catalog.archive(con,catalog.encode(view).encode())
+    term = str(view["length"])+(" 月" if view["unit"]=="months" else " 交易日")
+    con.execute("INSERT INTO forecast_studies VALUES (?,?,?,?,?,?)",
+                (run,view["key"],version,checksum,created,term))
+    con.execute("UPDATE runs SET result=? WHERE id=?",(checksum,run))
+
+
+def studies(root, key, run=None):
+    db = catalog.path(root)
+    if db.is_file():
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as con:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='forecast_studies'").fetchone():
+                if run is None:
+                    return [dict(run=r,term=t,created=d) for r,t,d in con.execute(
+                        "SELECT run_id,term,created FROM forecast_studies WHERE asset=? ORDER BY rowid DESC",(key,))]
+                row = con.execute("SELECT result,content_zlib,version FROM forecast_studies "
+                                  "JOIN objects ON objects.id=result WHERE asset=? AND run_id=?",(key,run)).fetchone()
+                if row:
+                    try:
+                        view = checked(zlib.decompress(row[1]),row[0])
+                    except zlib.error as exc:
+                        raise ValueError("比較試算內容損毀") from exc
+                    if view["key"]!=key or view["dataVersion"]!=row[2]:
+                        raise ValueError("比較試算版本不符")
+                    return dict(view,archived=run)
+    if run is not None:
+        raise ValueError("找不到比較試算")
+    return []
 
 
 def records(con, key, now):
@@ -83,6 +121,7 @@ def summarize(entries):
     for entry in entries:
         f = entry["original"]
         key = tuple(f[k] for k in ("method","version","basis","unit","length","calendar"))
+        key += (f.get("assetType","未知"),f.get("regime","未知"))
         group = groups.setdefault(key, dict(samples=[], excluded=0, pending=0))
         if entry["state"] == "已結算":
             group["samples"].append(dict(f, **entry["history"][-1]))
@@ -91,7 +130,7 @@ def summarize(entries):
         else:
             group["pending"] += 1
     return [dict(method=k[0], version=k[1], basis=k[2], unit=k[3], length=k[4], calendar=k[5],
-                 stats=metrics(v["samples"]), excluded=v["excluded"], pending=v["pending"])
+                 assetType=k[6],regime=k[7],stats=metrics(v["samples"]), excluded=v["excluded"], pending=v["pending"])
             for k,v in groups.items()]
 
 

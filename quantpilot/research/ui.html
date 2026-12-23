@@ -101,6 +101,7 @@
               <label><input type="checkbox" name="strategy" value="mood"> ⑫ 市場情緒</label>
               <label><input type="checkbox" name="strategy" value="qualityTrend"> ⑬ 基本面＋技術面</label>
               <label><input type="checkbox" name="strategy" value="sectorMood"> ⑭ 產業趨勢＋市場情緒</label>
+              <label><input type="checkbox" name="strategy" value="factorAI"> ⑮ AI 多因子綜合</label>
             </div>
             <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。股息再投入須有入帳日，入帳後下單。技術策略須有起日前的暖機資料。基準採 100% 配置。</p>
             <div class="row">
@@ -116,15 +117,21 @@
             </section>
             <details id="bt-signals">
               <summary>基本面、估值、產業與情緒參數</summary>
-              <p class="muted">⑨～⑭ 需有版本及當時可用時間。可至<a href="#events">事件研究</a>補充後選最新快照。估值退出分位為 100 減進場分位。情緒需每日 5 筆可信分類及前 20 日基線。</p>
+              <p class="muted">⑨～⑮ 需有版本及當時可用時間。可至<a href="#events">事件研究</a>補充後選最新快照。估值退出分位為 100 減進場分位。情緒需每日 5 筆可信分類及前 20 日基線。</p>
               <div class="bt-grid">
                 <label>營收與獲利最低年增 %<input id="bt-growthFloor" type="number" value="5" min="0" max="100" step="1" required></label>
                 <label>PE、PB 進場分位<input id="bt-cheap" type="number" value="25" min="5" max="45" step="1" required></label>
-                <label>⑪～⑭ 持有日數<input id="bt-duration" type="number" value="20" min="1" max="250" step="1" required></label>
+                <label>⑪～⑮ 持有日數<input id="bt-duration" type="number" value="20" min="1" max="250" step="1" required></label>
                 <label>情緒絕對門檻<input id="bt-moodFloor" type="number" value="20" min="0" max="80" step="1" required></label>
                 <label>熱度最低增幅 %<input id="bt-heatFloor" type="number" value="50" min="0" max="200" step="1" required></label>
               </div>
             </details>
+            <section id="bt-factor" class="bt-validation" hidden>
+              <h3>⑮ AI 多因子綜合 · factor-v1</h3>
+              <p>Ridge 35%、20 日動能 15%、成長 15%、估值 10%、產業 15%、情緒 10%。核心價格因子與至少 65% 權重須可用。缺項不重新配重。</p>
+              <div class="bt-grid"><label>進出場門檻 ± 分<input type="number" id="bt-factorFloor" min="1" max="100" value="20" required></label></div>
+              <p class="muted">分數達正門檻進場，達負門檻退出。持有日數、各因子門檻見上方參數。每次至少 100 筆已到期的 5 日訓練樣本。分折驗證建議訓練 130 日以上，標籤期限至少按 5 日隔離。</p>
+            </section>
             <details id="bt-parameters">
               <summary>技術參數、停利停損與成本壓力</summary>
               <p class="muted">MACD 沿用上方短、長均線天數。停利停損填 0 關閉，採平均成本，雙觸預設先停損。基準不套用停利停損。</p>
@@ -219,12 +226,18 @@
             <optgroup label="交易日"><option value="sessions-5">5 個交易日</option><option value="sessions-20">20 個交易日</option><option value="sessions-60">60 個交易日</option><option value="sessions-120">120 個交易日</option><option value="sessions-250">250 個交易日</option></optgroup>
             <optgroup label="既有月期"><option value="months-1">1 個月（21 交易日）</option><option value="months-3">3 個月（63 交易日）</option><option value="months-6">6 個月（126 交易日）</option><option value="months-12">12 個月（252 交易日）</option><option value="months-36">36 個月（756 交易日）</option></optgroup>
           </select></label>
+          <label>延伸模型（交易日）<select id="ft-extra"><option value="none">僅核心模型</option><option value="forest">加測 Random Forest</option><option value="xgb">加測 XGBoost</option><option value="lstm">加測 LSTM</option></select></label>
           <label>報酬口徑<select id="ft-basis"><option value="adjusted">還原報酬 · 含息等值</option><option value="close">價格報酬 · 收盤價</option></select></label>
         </div>
         <div class="row">
           <button id="ft-preview" class="secondary">重新試算</button>
+          <button id="ft-archive" class="secondary" disabled>封存比較試算</button>
           <button id="ft-issue" disabled>建立正式預測</button>
           <button id="ft-settle" class="secondary" disabled>核對本標的到期紀錄</button>
+        </div>
+        <div class="row ft-saved">
+          <select id="ft-history" aria-label="已封存比較試算"></select>
+          <button id="ft-open" class="secondary" disabled>查看封存</button>
         </div>
         <p id="ft-info" class="muted"></p>
         <p id="ft-status" role="status"></p>
