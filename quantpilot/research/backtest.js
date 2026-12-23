@@ -178,7 +178,7 @@ function btPlot(report,r,mode,lo,hi,focus,width=940){
     if(txt!=null)n.textContent=txt;svg.append(n);return n;
   };
   const label=(x,y,t,anchor="start")=>node("text",{x,y,fill:"currentColor","text-anchor":anchor,"font-size":12},t);
-  const rows=report.bars, e=r.equity, base=report.benchmark.equity;
+  const rows=report.bars, e=r.equity, base=report.benchmark?.equity;
   const visible=rows.slice(lo,hi+1), lines=[], values=[];
   const add=(color,fn)=>{const v=visible.map((_,j)=>fn(lo+j));lines.push({v,color});values.push(...v.filter(Number.isFinite));};
   if(mode===0){
@@ -217,6 +217,7 @@ function btPlot(report,r,mode,lo,hi,focus,width=940){
   for(const {v,color} of lines){
     const d=v.map((a,j)=>Number.isFinite(a)?((j&&Number.isFinite(v[j-1])?"L":"M")+x(j+lo)+" "+y(a)):"").join("");
     if(d)node("path",{d,fill:"none",stroke:color,"stroke-width":2,"stroke-linejoin":"round"});
+    if(lo===hi&&Number.isFinite(v[0]))node("circle",{cx:x(lo),cy:y(v[0]),r:3,fill:color});
   }
   if(mode<=1){
     const dates=new Map(visible.map((b,j)=>[b.date,j+lo]));

@@ -31,6 +31,39 @@ def monitor(points, baseline):
                 "未滿 30 筆，無法判定" if len(windows)<REPEATS else "未觸發持續惡化")
 
 
+def rankings(comparison):
+    """Rank only post-calibration results on identical non-overlapping origins."""
+    n = len(comparison["testOrigins"])
+    minimum = comparison["minimum"]
+    boards = {}
+    for metric, descending in (("mae", False), ("rmse", False), ("direction", True)):
+        rows = []
+        for candidate in comparison["rows"]:
+            stats = candidate["test"]
+            score = stats.get(metric)
+            reason = ""
+            if not candidate["available"]:
+                reason = "模型無可用重播"
+            elif n < minimum:
+                reason = f"共同獨立測試僅 {n} 筆，需 {minimum} 筆"
+            elif stats["n"] != n or score is None:
+                reason = "共同樣本或指標不完整"
+            rows.append(dict(model=candidate["model"], method=candidate["method"],
+                             version=candidate["version"], n=stats["n"], rank=None,
+                             score=score, reason=reason))
+        eligible = [r for r in rows if not r["reason"]]
+        eligible.sort(key=lambda r: r["score"], reverse=descending)
+        for i, row in enumerate(eligible):
+            if len(eligible) < 2:
+                row["reason"] = "可比較模型不足兩種"
+            elif i and row["score"] == eligible[i-1]["score"]:
+                row["rank"] = eligible[i-1]["rank"]
+            else:
+                row["rank"] = i + 1
+        boards[metric] = sorted(rows, key=lambda r: r["rank"] or len(rows) + 1)
+    return boards
+
+
 def compare(models, regimes):
     grid = {m["model"]:{p["origin"]:p for p in m["points"]} for m in models}
     active = [k for k,v in grid.items() if v]

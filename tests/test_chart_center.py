@@ -1,0 +1,70 @@
+"""Check the browser's chart datasets against real local API shapes, using synthetic prices."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from quantpilot.research import events, tracking, workspace
+from tests import test_event_studies as fixtures
+
+
+@unittest.skipUnless(shutil.which("node"), "前端資料契約測試需要 Node.js")
+class ChartCenterTests(unittest.TestCase):
+    setUp = fixtures.ResearchTests.setUp
+    fixture = fixtures.ResearchTests.fixture
+    save = fixtures.ResearchTests.save
+    replay = fixtures.ResearchTests.replay
+
+    def test_all_views_and_gaps(self):
+        self.save()
+        report = self.replay(dict(self.cfg, strategies=["hold", "ma"], mode="split",
+                                  train=35, window=10, reserve=10))
+        with patch.object(tracking, "clock", return_value=datetime(2026, 12, 23, tzinfo=timezone.utc)):
+            forecast = tracking.exchange(self.root, dict(self.req, op="preview", unit="sessions",
+                                                          length=5, basis="adjusted"))
+        payload = dict(report=report, forecast=forecast, events=events.exchange(self.root, self.req),
+                       risk=workspace.quant_view(json.loads(self.path.read_text())))
+        check = r"""
+const fs=require("fs"),assert=require("assert").strict,vm=require("vm");
+for(const name of ["validation","backtest","quant","chartdata"])
+  vm.runInThisContext(fs.readFileSync(name+".js","utf8"),{filename:name+".js"});
+global.num=String;
+global.formatStamp=String;
+const {report,forecast,events,risk}=JSON.parse(fs.readFileSync(0,"utf8"));
+const item={key:report.config.key,stamp:events.stamp};
+const pick=(key,title,pairs,initial)=>initial??pairs[0][0];
+const runs=[{key:item.key,run:report.run,created:report.created}];
+function read(path,params){
+  if(path==="/api/backtest")return params.op==="list"?runs:report;
+  if(path==="/api/tracking")return forecast;
+  if(path==="/api/events")return events;
+  if(path.startsWith("/api/quant/"))return risk;
+  throw Error(path);
+}
+(async()=>{
+  for(let i=1;i<=19;i++){
+    const d=await chartData.get(i,item,pick,read);
+    assert(d.source&&d.asof&&d.scope&&d.title&&d.rows.length,d.title);
+    assert(d.rows.every(r=>r.length===d.headers.length),d.title);
+    if(i===7)assert.equal(d.rows[0][0],report.bars[1].date);
+    if(i===10)assert.equal(d.rows[d.marker][3],0);
+    if(i===18)assert.equal(d.rows[0][2],report.ranking.rows[0].rank);
+    if(i===19){
+      assert.equal(d.rows[0][2],1);
+      assert.equal(d.rows[0][3],forecast.view.comparison.testOrigins.length);
+    }
+  }
+  report.experiment=null;
+  await assert.rejects(chartData.get(16,item,pick,read),/切分驗證/);
+  events.trace.forEach(r=>r.cycle=null);
+  await assert.rejects(chartData.get(9,item,pick,read),/連續三季/);
+  runs.length=0;
+  await assert.rejects(chartData.get(18,item,pick,read),/還沒有保存的回測/);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result = subprocess.run(["node", "-e", check], cwd=Path(workspace.__file__).parent,
+                                input=json.dumps(payload).encode(), capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))

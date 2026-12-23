@@ -41,7 +41,7 @@ const validationUI=(()=>{
         const v=rows[i-1][j+1];
         if(v==null)return;
         cell.style.backgroundColor="rgba("+(v<0?"214,77,64":"21,164,139")+","+(0.06+.34*Math.abs(v)/max)+")";
-        cell.title=rows[i-1][0]+" · "+headers[j+1]+" · "+v.toFixed(4)+"%";
+        cell.title=rows[i-1][0]+" · "+headers[j+1]+" · "+v.toFixed(4)+(headers[j+1].includes("百分點")?" 百分點":"%");
       });
     });
     return table;
@@ -157,5 +157,5 @@ const validationUI=(()=>{
     });
     action.id="bt-release";root.append(action,msg);return root;
   }
-  return {read,restore,update,render,holdout};
+  return {read,restore,update,render,holdout,heat,bars,params};
 })();

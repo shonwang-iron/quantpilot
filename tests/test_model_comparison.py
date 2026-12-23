@@ -38,6 +38,21 @@ class ModelTests(unittest.TestCase):
             self.assertTrue(early(a))
             self.assertEqual(early(a),early(b))
 
+    def test_rankings_require_common_test_and_preserve_ties(self):
+        def candidate(name, error, direction, n=40):
+            return dict(model=name, method=name, version="v1", available=n,
+                        test=dict(n=n, mae=error, rmse=error, direction=direction))
+
+        common = dict(minimum=40, testOrigins=list(range(40)), rows=[
+            candidate("a", 1, 50), candidate("b", 1, 60), candidate("c", 2, 70),
+            candidate("missing", None, None, 0), candidate("short", 0, 100, 39)])
+        boards = walk.rankings(common)
+        self.assertEqual([r["rank"] for r in boards["mae"]], [1, 1, 3, None, None])
+        self.assertEqual(boards["direction"][0]["model"], "c")
+        self.assertTrue(all(r["reason"] for r in boards["rmse"][-2:]))
+        common["testOrigins"].pop()
+        self.assertTrue(all(r["rank"] is None for r in walk.rankings(common)["mae"]))
+
     def test_known_line_and_arima_differences(self):
         data=[((v,v,v,1.),3*v+2) for v in range(100)]
         self.assertAlmostEqual(features.estimate("linear",tuple(data),(4,4,4,1.))[0],14)
@@ -123,7 +138,10 @@ class StudyTests(unittest.TestCase):
         self.assertFalse(saved["entries"])
         self.assertEqual(len(saved["studies"]),1)
         self.snapshot(145)
-        restored=self.call("open",run=saved["run"])["view"]
+        reopened=self.call("open",run=saved["run"])
+        self.assertEqual(reopened["rankings"],saved["rankings"])
+        self.assertNotIn("rankings",reopened["view"])
+        restored=reopened["view"]
         self.assertEqual(restored["fingerprint"],preview["fingerprint"])
         self.assertEqual(restored["origin"],self.rows[139]["date"])
         with self.assertRaises(ValueError):
@@ -163,6 +181,7 @@ class StudyTests(unittest.TestCase):
         self.snapshot(145)
         doc=self.call("preview",unit="months",length=1)
         self.assertEqual(len(doc["view"]["models"]),3)
+        self.assertNotIn("rankings",doc)
         with self.assertRaises(ValueError):
             self.call("preview",extra="arbitrary")
 
