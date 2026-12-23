@@ -259,7 +259,7 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #backtest .bt-validation{padding:14px 16px;margin:15px 0;border:1px solid var(--line);border-radius:10px;background:rgba(24,154,142,.045);min-width:0}
 #backtest .bt-validation h3{margin:0}
 #backtest .bt-strategies label{flex:1 1 22%;min-width:150px}
-#backtest .bt-bin{display:grid;grid-template-columns: minmax(110px,155px) minmax(30px,1fr) 58px;align-items:center;gap:8px}
+:is(#backtest,#dashboard) .bt-bin{display:grid;grid-template-columns: minmax(110px,155px) minmax(30px,1fr) 58px;align-items:center;gap:8px}
 #backtest .validation-results details{padding:10px 0;border-bottom:1px solid var(--line)}
 #backtest .validation-results h3{margin:18px 0 6px}
 #bt-parameters,#bt-rules{border-block:1px solid var(--line);padding:13px 0}
@@ -319,7 +319,8 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #tracking .ft-track span{display:block;position:absolute;height:100%;border-radius:4px;min-width:2px}
 @media(max-width:850px){#tracking .ft-charts{grid-template-columns:1fr}}
 @media(max-width:650px){#tracking .ft-stats{grid-template-columns:1fr;gap:7px}#tracking .ft-stats button{grid-template-columns:1fr auto;align-items:center;padding:10px 14px}#tracking .ft-stats small{grid-column:1/-1}#tracking .card{padding:13px}}
-.bar nav{gap:10px}
+.bar nav{gap:10px;min-width:0;overflow:auto}
+@media(min-width:1300px){.wrap.bar{max-width:1360px}}
 @media(min-width:1200px){.wrap.bar{gap:14px}.bar nav a{font-size:.93rem}}
 #events .row{flex-wrap:wrap}
 #events .card,#events p{min-width:0;overflow-wrap:anywhere}
@@ -365,7 +366,7 @@ html:has(#guide[open]){overflow:hidden}
 .guide-tip strong{color:var(--ink)}
 .guide-actions{margin-top:auto;justify-content:space-between;flex-wrap:wrap}
 #guide-next{font-weight:500}
-@media(min-width:1091px) and (max-width:1199px){
+@media(min-width:1091px) and (max-width:1299px){
   .wrap.bar{flex-wrap:wrap;gap:0 16px;padding-top:10px}
   .bar nav{order:3;flex-basis:100%}
   .bar nav a{line-height:46px}
@@ -443,3 +444,31 @@ html:has(#guide[open]){overflow:hidden}
 .completion .model-table{margin-bottom:12px}
 .review-events>a{display:block;padding:7px 0;overflow-wrap:anywhere}
 @media(max-width:540px){.chart-brief dl{grid-template-columns:1fr;gap:4px}.chart-brief dd{margin-bottom:6px}}
+/* Phase 31.2 · the compact selector replaces the rail on narrow screens. */
+#dashboard{display:grid;grid-template-columns:210px minmax(0,1fr);gap:18px;align-items:start}
+#dashboard[hidden],#dashboard .db-mobile{display:none}
+#dashboard .card{margin:0}
+#db-list{display:grid;gap:2px;padding:10px}
+#db-list strong{color:var(--muted);font-size:.84rem;margin:9px 8px 2px}
+#db-list button{text-align:left;color:var(--ink);font-weight:500;padding:6px 8px}
+#db-list button[aria-pressed=true]{color:var(--accent);font-weight:700;box-shadow:inset 3px 0 var(--accent)}
+#dashboard label{display:grid;gap:4px;color:var(--muted);font-size:.86rem;min-width:0;max-width:100%}
+#dashboard select{min-width:0;max-width:100%;color:var(--ink);font-size:.94rem}
+#dashboard .row{align-items:flex-end}
+#db-options{display:contents}
+#db-link{font-size:.9rem;color:var(--accent);margin:0 0 10px auto}
+#db-result{border-top:1px solid var(--line);margin-top:16px;padding-top:14px;overflow-wrap:anywhere}
+#db-result h2{margin:16px 0 6px}
+#db-result button{font-size:.9rem;padding:8px 11px}
+#db-result .db-scope{font-weight:600;color:var(--accent);margin:6px 0}
+#db-result .db-frame{overflow:auto}
+#db-result .db-frame svg{display:block;width:100%;min-width:550px;fill:currentColor;cursor:crosshair}
+#db-result .db-frame .model-table{max-height:510px}
+#db-result .db-frame td:first-child{position:sticky;left:0;background:var(--tint)}
+#db-result input[type=range]{width:100%;padding:0;accent-color:var(--accent);cursor:pointer}
+#db-result .db-value{padding:11px 14px;border-radius:8px;background:var(--soft);font-variant-numeric:tabular-nums;line-height:1.7}
+#db-result .db-source{font-size:.82rem;color:var(--muted)}
+#db-result details{margin-bottom:16px}
+#db-result summary{color:var(--accent);cursor:pointer}
+@media(max-width:840px){#dashboard{display:block}#db-list{display:none}#dashboard .db-mobile{display:grid}#db-result .db-frame svg{min-width:460px}}
+@media(max-width:540px){#dashboard .db-settings label{width:100%}#dashboard .db-tools label{flex:1 0 42%}#db-link{margin:0}}

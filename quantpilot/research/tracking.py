@@ -183,5 +183,8 @@ def exchange(root, data):
                         outcome = resolve(obj,entry["original"],now)
                         changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
             result["changed"] = changed
+    # Computed for display only. Keep archived studies and fingerprints unchanged.
+    if comparison := result.get("view", {}).get("comparison"):
+        result["rankings"] = walk.rankings(comparison)
     entries = tracking.ledger(root,key,now)
     return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries), asof=now.isoformat())

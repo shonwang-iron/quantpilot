@@ -210,6 +210,11 @@ async function portfolioView(root,item,d){
   else qNote(root,"目前只有單一標的。可先建立其他標的的研究，再更新本次研究後比較。");
   root.append(fields,equal,apply,view);edit();await calculate();
 }
+function riskScale(rows){
+  const scales=[60,null,rows[2]?.label.startsWith("PB")?10:60,100,100,100,10,100];
+  return rows.map((r,i)=>!Number.isFinite(r.value)?null:
+    Math.min(100,i===1?10000/Math.max(100,r.value):Math.abs(r.value)*100/scales[i]));
+}
 function riskIndicators(root,rows,key){
   if(!rows?.length)return;
   qTitle(root,"八大風險指標 · "+key);
@@ -229,9 +234,8 @@ function riskIndicators(root,rows,key){
   const radar=element("details");
   radar.append(element("summary","八大風險雷達 · 比例尺與缺口"));
   qNote(radar,"顯示各指標相對於參考刻度的幅度，非機率或綜合分數。滿刻度依序為波動 60%、成交額倒數（每日 100 萬當地幣以下滿刻度）、PE 60 或 PB 10、負債 100%、持股 100%、利率絕對變動 100 基點、匯率絕對變動 10%、政策占比 100%。缺值留空。");
-  const scales=[60,null,rows[2].label.startsWith("PB")?10:60,100,100,100,10,100];
-  const axes=Object.fromEntries(rows.map((r,i)=>[r.kind,{score:!Number.isFinite(r.value)?null:
-    Math.min(100,i===1?10000/Math.max(100,r.value):Math.abs(r.value)*100/scales[i])}]));
+  const scores=riskScale(rows);
+  const axes=Object.fromEntries(rows.map((r,i)=>[r.kind,{score:scores[i]}]));
   ratingRadar(radar,axes,Object.fromEntries(rows.map(r=>[r.kind,r.kind])),
     "八大風險雷達 · 各軸相對刻度 0～100，缺值留空");
   root.append(radar);

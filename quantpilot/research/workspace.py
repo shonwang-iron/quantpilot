@@ -116,6 +116,7 @@ def series(folder, months, basis, peer="", sector=""):
     asset = base["asset"]
     index = asset["type"] == "指數"
     result = market.price_window(base["rows"], months, basis, base["source"], index)
+    result["source"] = base["source"].get("source") or "研究快照日線"
     if index or basis == "adjusted":
         result["technical"] = technicals.window(base["line"], result["rows"])
     selected = []
