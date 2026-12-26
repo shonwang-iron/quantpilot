@@ -517,3 +517,32 @@ html:has(#guide[open]){overflow:hidden}
 #paper .model-table td:last-child{min-width:100px}
 #paper #pt-status{min-height:1.5em}
 @media(max-width:580px){#paper #pt-controls label,#paper #pt-key{display:block;width:100%}}
+
+/* Desktop local data health review. Each status is named in addition to its colour. */
+#dh-types{gap:18px;margin:14px 0}
+#dh-types label{display:flex;align-items:center;gap:5px;cursor:pointer}
+#dh-types input{accent-color:var(--accent)}
+#dh-status,.dh-stats small{color:var(--muted)}
+.dh-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:18px 0}
+.dh-stats>div{display:grid;align-content:start;background:var(--tint);border:1px solid var(--line);border-radius:10px;padding:15px}
+.dh-stats strong{font-size:1.3rem;font-variant-numeric:tabular-nums;margin:3px 0;color:var(--accent)}
+.dh-category{border-top:1px solid var(--line);padding:13px 0;min-width:0}
+.dh-category summary{font-weight:700;cursor:pointer}
+.dh-category .scroll{max-height:370px;overflow:auto;margin:12px 0}
+.dh-category th{position:sticky;top:0;background:var(--tint)}
+.dh-category td:last-child{white-space:normal;min-width:200px}
+.dh-legend{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.dh-legend span{border-left:5px solid var(--mark);padding-left:7px}
+.dh-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px}
+.dh-grid button.secondary{display:grid;text-align:center;padding:7px 1px;font-size:.84rem;line-height:1.6;border:1px solid transparent;border-top:4px solid var(--mark);background:color-mix(in srgb,var(--mark) 12%,var(--card));color:var(--ink)}
+.dh-grid button[aria-pressed=true],.dh-grid button:hover{outline:2px solid var(--mark);outline-offset:0}
+.dh-category [data-state]{--mark:#8792a5}
+.dh-category [data-state="完整"]{--mark:#159384}
+.dh-category [data-state="缺漏"]{--mark:#e66a3b}
+.dh-category [data-state="修訂"]{--mark:#4086cb}
+.dh-category [data-state="衝突"]{--mark:#d1395c}
+.dh-category [data-state="過期"]{--mark:#d9a023}
+.dh-category [data-state="未核實"]{--mark:#966ec4}
+.dh-category [data-state="未取樣"]{--mark:#7085a6}
+.dh-category [data-state="停牌"]{--mark:#b47547}
+.dh-category [data-state="已查無事件"]{--mark:#53acbd}

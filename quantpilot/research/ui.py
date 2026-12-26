@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, backtests, completion, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from . import paper
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
@@ -382,6 +382,11 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
+            if path == "/api/data-health":
+                try:
+                    return self.json(200, data_health.exchange(self.server.root, data))
+                except (KeyError, AttributeError, IndexError, ArithmeticError) as exc:
+                    raise ValueError("無法核對資料，請檢查快照內容與策略設定") from exc
             if path in ("/api/lab", "/api/history/preview"):
                 if path == "/api/lab" and data.get("task") != "environment":
                     lab.options(data)
