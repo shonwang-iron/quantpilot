@@ -22,7 +22,7 @@ function calendarReviewPanel(review, confirmButton){
 
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0;
-const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", decision:"決策摘要", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", paper:"模擬交易", lab:"研究工具"};
+const pages = {overview:"研究總覽", watch:"自選與批次", data:"資料管理中心", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", decision:"決策摘要", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", paper:"模擬交易", lab:"研究工具"};
 // One context per browser history entry. Do not store editor content in URLs.
 const route = () => location.hash.slice(1).split("?")[0];
 const pageKey = () => Object.hasOwn(pages,route()) ? route() : "overview";
@@ -67,7 +67,7 @@ const researchContext = (()=>{
     if(explicit&&(!wanted.key||(wanted.basis&&!["close","adjusted"].includes(wanted.basis))))
       message="研究連結的標的或價格口徑無效。";
     else if(!item&&wanted.key)message="找不到指定的標的或快照，請重新選擇。";
-    else if(!target.latest&&["overview","tracking","paper","events"].includes(page))
+    else if(!target.latest&&["overview","tracking","paper","events","data"].includes(page))
       message="此頁需使用最新快照。請確認後再切換版本。";
     else if(["backtest","dashboard","tracking","paper","events"].includes(page)&&
             !["股票","ETF"].includes(latestItems().find(i=>i.key===target.key)?.latest.type))
@@ -75,7 +75,7 @@ const researchContext = (()=>{
     if(message){
       notice.hidden=false;
       const picker=element("select");picker.setAttribute("aria-label","切換至可用的最新快照");
-      setOptions(picker,[["","選擇最新研究"],...latestItems().filter(i=>page==="overview"||["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)])]);
+      setOptions(picker,[["","選擇最新研究"],...latestItems().filter(i=>["overview","data"].includes(page)||["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)])]);
       picker.onchange=()=>{if(picker.value)location.hash=href(page,{key:picker.value});};
       notice.append(element("p",(wanted.key||"")+" · "+message),picker);
       return false;
@@ -128,6 +128,7 @@ function navigate(scroll=true) {
     drawCompare();
   }
   if(page==="watch") drawWatch();
+  if(page==="data") dataHealth.load();
   if(page==="decision") decisionPage.load();
   if(page==="dashboard") dashboardPage();
   if(page==="backtest") btPage();

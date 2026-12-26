@@ -69,6 +69,35 @@ try {
       assert.equal(await ev("fetch(q('#reports a').href).then(r=>r.text()).then(t=>t.includes('舊版合成報告'))"),true);
       await ev("location.hash='overview'");
       await until("!q('#overview').hidden");
+      if(width>=1200){
+        await ev("location.hash='data?key=TW-2330'");
+        await until("!q('#data').hidden&&q('#dh-key').value==='TW-2330'");
+        await ev("q('#dh-period').value='custom';q('#dh-period').dispatchEvent(new Event('input',{bubbles:true}));q('#dh-start').value='2025-01-01';q('#dh-end').value='2026-12-18';q('#dh-run').click()");
+        await until("q('#dh-results').innerText.includes('連續樣本差 168 日')");
+        assert.match(await ev("q('#dh-results').innerText"),/待查 1 日/);
+        await ev("q('.dh-grid [data-state=缺漏]').click()");
+        assert.match(await ev("q('#dh-results').innerText"),/2025-08-01/);
+        await layout();
+        await ev("q('#dh-scope').value='batch';q('#dh-scope').onchange();q('#dh-symbols').value='0050 2330 0050 NONE';q('#dh-all').click();q('#dh-run').click()");
+        await until("q('#dh-status').innerText.includes('完成 2 檔')");
+        assert.equal(await ev("document.querySelectorAll('#dh-results article').length"),2);
+        assert.match(await ev("q('#dh-results').innerText"),/NONE/);
+        await layout();
+        await ev("request('/api/watchlist',{action:'add',symbol:'0050'}).then(rows=>{watches=rows})");
+        await ev("q('#dh-scope').value='watch';q('#dh-scope').onchange();q('#dh-run').click()");
+        await until("q('#dh-status').innerText.includes('完成 1 檔')");
+        assert.match(await ev("q('#dh-results').innerText"),/TW-0050/);
+        await ev("q('#dh-scope').value='one';q('#dh-scope').onchange();q('#dh-all').click();q('#dh-types input').click();location.hash='overview'");
+        await until("!q('#overview').hidden");
+        await ev("location.hash='backtest?key=TW-2330'");
+        await until("q('#bt-asset').value==='TW-2330'&&!q('#bt-check').disabled");
+        await ev("q('#bt-health').click()");
+        await until("!q('#data').hidden&&q('#dh-period').value==='strategy'");
+        await ev("q('#dh-run').click()");
+        await until("q('#dh-results').textContent.includes('帶入策略')");
+        await ev("location.hash='overview'");
+        await until("!q('#overview').hidden");
+      }
       views.push({width,theme});
     }
   }

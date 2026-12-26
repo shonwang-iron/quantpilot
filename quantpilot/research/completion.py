@@ -139,7 +139,7 @@ def local_bytes(path, limit):
     return path.read_bytes() if path.exists() else b""
 
 
-def exchange(root, request, *, packet_only=False):
+def exchange(root, request, *, packet_only=False, include_report_date=False):
     key, stamp, op = (request.get(k) for k in ("key", "stamp", "op"))
     if not all(isinstance(v, str) for v in (key, stamp)) or op not in ("inspect", "preview", "save", "freeze"):
         raise ValueError("請指定最新研究與操作")
@@ -187,6 +187,8 @@ def exchange(root, request, *, packet_only=False):
         if issues := quality.price_issues(packet):
             packet["qualityIssues"] = issues
         if packet_only:
+            if include_report_date:
+                packet["reportDate"] = quality.day(report.get("date"))
             return packet
         return dict(result, frozen=frozen.remember(root, packet))
     candidate, encoded = parse(request.get("content"), key, asset, cutoff, fund)

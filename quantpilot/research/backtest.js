@@ -225,6 +225,10 @@ const btPage=(()=>{
       if(item)researchContext.select(item,{version,run:""});
       describe(version);
     };
+    el("health").onclick=()=>attempt(()=>{
+      if(!desc||el("version").value)throw Error("資料健檢採最新研究，請先切換至最新快照。");
+      dataHealth.fromStrategy(conditions());
+    });
     el("check").onclick=()=>attempt(async()=>{
       if(!el("form").reportValidity())return;
       const config=conditions();lock(true);status("核對資料中…");

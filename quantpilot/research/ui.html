@@ -13,7 +13,7 @@
     <button type="button" id="version" aria-haspopup="dialog" aria-controls="guide" disabled
       title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     <nav id="nav" aria-label="主導覽">
-      <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#archive">研究報告</a>
+      <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#data">資料管理中心</a><a href="#archive">研究報告</a>
       <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#decision">決策摘要</a><a href="#dashboard">圖表中心</a><a href="#backtest">策略回測</a><a href="#events">事件研究</a><a href="#tracking">預測追蹤</a><a href="#paper">模擬交易</a><a href="#lab">研究工具</a>
       <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
@@ -188,6 +188,7 @@
           </fieldset>
           <p id="bt-cost" class="muted"></p>
           <div class="row bt-actions"><button type="button" id="bt-check" class="secondary">檢查資料</button>
+            <button type="button" class="secondary" id="bt-health">依此策略健檢</button>
             <button type="submit" id="bt-run">開始回測</button>
             <button type="button" id="bt-repeat" class="secondary" hidden>原設定重算</button>
             <button type="button" id="bt-cancel" class="secondary" hidden>取消回測</button>
@@ -235,6 +236,35 @@
         </details>
       </section>
       <div id="ev-results"></div>
+    </div>
+    <div id="data" class="view" hidden>
+      <form id="dh-form" class="card">
+        <div class="row heading"><h2>資料健檢與補足規劃</h2><strong class="quality-state">本機唯讀 · 不連網</strong></div>
+        <div class="lab-grid">
+          <label>範圍<select id="dh-scope"><option value="one">單一標的</option><option value="watch">全部自選清單</option><option value="batch">批次代號</option></select></label>
+          <label id="dh-single">最新研究<select id="dh-key"></select></label>
+          <label id="dh-many" hidden>代號（空格或逗號分隔）<input id="dh-symbols" placeholder="2330, 0050, AAPL"></label>
+          <label>健檢區間<select id="dh-period">
+            <option value="7d">近 7 天</option><option value="30d">近 30 天</option><option value="90d">近 90 天</option>
+            <option value="1y">近 1 年</option><option value="3y" selected>近 3 年</option><option value="5y">近 5 年</option>
+            <option value="custom">自訂起訖日</option><option value="strategy">依目前策略需求</option>
+          </select></label>
+          <label>規劃目標<select id="dh-mode"><option value="gaps">只找缺口</option><option value="stale">更新過期資料</option><option value="revisions">核對修訂</option></select></label>
+        </div>
+        <div class="row" id="dh-dates" hidden><label>起日 <input type="date" id="dh-start"></label><label>迄日 <input type="date" id="dh-end"></label></div>
+        <div class="row" id="dh-types" role="group" aria-label="資料類型">
+          <label><input type="checkbox" value="prices" checked> 日線</label>
+          <label><input type="checkbox" value="actions"> 公司行動</label>
+          <label><input type="checkbox" value="facts"> 財報</label>
+          <label><input type="checkbox" value="etf"> ETF 持股</label>
+          <label><input type="checkbox" value="industry"> 產業</label>
+          <label><input type="checkbox" value="news"> 新聞</label>
+          <button type="button" id="dh-all" class="secondary">全選</button>
+        </div>
+        <p id="dh-hint" class="muted"></p>
+        <div class="row"><button id="dh-run" type="submit">開始健檢</button><span id="dh-status" role="status"></span></div>
+      </form>
+      <div id="dh-results"></div>
     </div>
     <div id="paper" class="view" hidden>
       <fieldset id="pt-controls" class="row card" aria-label="模擬交易操作">
@@ -575,6 +605,9 @@
         file = "decision.js";
         await load(file, "__SRI_DECISION__");
         if (typeof decisionPage !== "object") throw new Error();
+        file = "datahealth.js";
+        await load(file, "__SRI_DATAHEALTH__");
+        if (typeof dataHealth !== "object") throw new Error();
         file = "paper.js";
         await load(file, "__SRI_PAPER__");
         if (typeof paperPage !== "function") throw new Error();
