@@ -18,7 +18,7 @@ ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
 VERSION = RELEASES[0]["version"]
 PORT = 8765
-FILES = {"datahealth.js": "text/javascript", "paper.js": "text/javascript", "decision.js": "text/javascript", "chartdata.js": "text/javascript", "chartcenter.js": "text/javascript", "hybrid.js": "text/javascript", "events.js": "text/javascript", "tracking.js": "text/javascript", "validation.js": "text/javascript", "backtest.js": "text/javascript", "completion.js": "text/javascript", "chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
+FILES = {"transfer.js":"text/javascript", "datahealth.js": "text/javascript", "paper.js": "text/javascript", "decision.js": "text/javascript", "chartdata.js": "text/javascript", "chartcenter.js": "text/javascript", "hybrid.js": "text/javascript", "events.js": "text/javascript", "tracking.js": "text/javascript", "validation.js": "text/javascript", "backtest.js": "text/javascript", "completion.js": "text/javascript", "chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
          "reviewboard.js": "text/javascript", "analytics.js": "text/javascript", "scenario.js": "text/javascript",
@@ -57,7 +57,7 @@ def build_id(files, assets=None):
 
 
 class Bundle:
-    def __init__(self, token):
+    def __init__(self, token, environment="original"):
         self.files = {}
         build = build_id(signature(), self.files)
         self.info = dict(app=APP, version=VERSION, commit=git_revision(),
@@ -65,11 +65,11 @@ class Bundle:
         self.disk = build
         self.lock = threading.Lock()
         page = self.files["ui.html"].decode()
-        page = page.replace("__CSRF_TOKEN__", token)
+        page = page.replace("__CSRF_TOKEN__", token).replace("__QP_ENVIRONMENT__",environment)
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
         page = page.replace("__QP_RELEASES__", escape(json.dumps(RELEASES, ensure_ascii=False)))
-        for name in ("chartbrief", "desk", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "datahealth", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
+        for name in ("chartbrief", "desk", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "datahealth", "transfer", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         self.files["ui.html"] = page.encode()

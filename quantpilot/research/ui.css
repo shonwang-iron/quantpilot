@@ -546,3 +546,16 @@ html:has(#guide[open]){overflow:hidden}
 .dh-category [data-state="未取樣"]{--mark:#7085a6}
 .dh-category [data-state="停牌"]{--mark:#b47547}
 .dh-category [data-state="已查無事件"]{--mark:#53acbd}
+#tr-controls{border:0;margin:0;padding:0;min-width:0}
+#tr-card p{overflow-wrap:anywhere}
+#tr-card summary{font-weight:700;cursor:pointer}
+#tr-card summary span{font-size:.92rem;font-weight:400}
+#tr-preview .scroll{max-height:275px;overflow:auto}
+.tr-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.tr-columns>div{display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;background:var(--tint);padding:18px;border-radius:12px;min-width:0}
+.tr-columns :is(p,h3){margin:0}
+.tr-columns button{justify-self:start}
+.tr-columns input[type=file]{max-width:100%;padding:4px;background:transparent}
+.tr-switch,#tr-preview:not(:empty){margin-top:16px;border-top:1px solid var(--line);padding-top:16px}
+#tr-card input[type=checkbox]{accent-color:var(--accent)}
+#tr-message:empty{display:none}

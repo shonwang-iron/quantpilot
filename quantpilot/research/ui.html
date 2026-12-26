@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="quantpilot-environment" content="__QP_ENVIRONMENT__">
   <meta name="quantpilot-token" content="__CSRF_TOKEN__">
   <title>QuantPilot 研究中心</title>
   <link rel="stylesheet" href="/ui.css?v=__QP_BUILD__">
@@ -37,6 +38,7 @@
     <div class="row heading title"><h1 id="title">研究總覽</h1>
       <div class="row"><button id="refresh" class="secondary">重新整理</button><button id="new-study">＋ 新增研究</button></div>
     </div>
+    <p id="active-environment" class="quality-warn" hidden></p>
     <p class="muted" id="context-label" hidden></p>
     <div id="context-notice" class="card quality-warn" role="status" hidden></div>
     <p id="error" role="alert" class="error" hidden></p>
@@ -264,6 +266,38 @@
         <p id="dh-hint" class="muted"></p>
         <div class="row"><button id="dh-run" type="submit">開始健檢</button><span id="dh-status" role="status"></span></div>
       </form>
+      <details class="card" id="tr-card">
+        <summary>備份與跨機轉移　<span class="muted">完整 ZIP、試還原、切換環境及區間交換檔</span></summary>
+        <p class="muted" id="tr-root"></p>
+        <fieldset id="tr-controls" aria-label="備份與跨機轉移">
+          <div class="tr-columns">
+            <div>
+              <h3>完整備份</h3>
+              <p>包含研究報告、自選、論點、AI 紀錄與研究資料庫。ZIP 未加密，請妥善保管。</p>
+              <label><input type="checkbox" id="tr-include"> 另行納入本瀏覽器的草稿、偏好與策略範本</label>
+              <button type="button" id="tr-export">匯出完整備份 ZIP</button>
+            </div>
+            <div>
+              <h3>匯入備份</h3>
+              <p>只開啟可信來源的 ZIP。先預覽，再於空目錄試還原，原環境會保留。</p>
+              <input id="tr-file" type="file" accept=".zip,application/zip" aria-label="選擇備份 ZIP">
+              <div class="row"><button type="button" id="tr-verify" class="secondary">重新預覽</button>
+                <button type="button" id="tr-trial" disabled>試還原</button></div>
+            </div>
+          </div>
+          <div id="tr-preview"></div>
+          <div class="row tr-switch">
+            <label>選擇環境 <select id="tr-target"></select></label>
+            <label id="tr-apply-label" hidden><input type="checkbox" id="tr-apply"> 套用備份的瀏覽器項目，保留同名項目</label>
+            <button type="button" id="tr-switch" disabled>確認切換環境</button>
+          </div>
+          <div class="row tr-switch">
+            <button type="button" id="tr-exchange" class="secondary">匯出區間交換檔 JSON</button>
+            <span class="muted">使用上方的單一標的、期間與類型。不可用於完整復原。</span>
+          </div>
+        </fieldset>
+        <p id="tr-message" role="status"></p>
+      </details>
       <div id="dh-results"></div>
     </div>
     <div id="paper" class="view" hidden>
@@ -605,6 +639,9 @@
         file = "decision.js";
         await load(file, "__SRI_DECISION__");
         if (typeof decisionPage !== "object") throw new Error();
+        file = "transfer.js";
+        await load(file, "__SRI_TRANSFER__");
+        if (typeof transferDesk !== "object") throw new Error();
         file = "datahealth.js";
         await load(file, "__SRI_DATAHEALTH__");
         if (typeof dataHealth !== "object") throw new Error();

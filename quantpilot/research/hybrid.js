@@ -89,13 +89,13 @@ const hybridUI=(()=>{
           if(!input.checkValidity()){input.reportValidity();return;}
         }
         const values=Object.fromEntries(params.map(k=>[k,field(k).value]));
-        localStorage.setItem(storage,JSON.stringify({hybrids:read(),values}));
+        localStorage.setItem(storageKey(storage),JSON.stringify({hybrids:read(),values}));
         note.textContent="已覆寫本瀏覽器的混合策略範本，未保存標的或資金。";
       }catch(e){note.textContent=e.message;}
     };
     field("mix-load").onclick=()=>{
       try{
-        const draft=JSON.parse(localStorage.getItem(storage));
+        const draft=JSON.parse(localStorage.getItem(storageKey(storage)));
         if(!draft)throw Error("此瀏覽器尚未儲存範本");
         for(const k of Object.keys(specs))selected(k).checked=!selected(k).disabled&&!!draft.hybrids[k];
         for(const k of params)field(k).value=draft.values[k];

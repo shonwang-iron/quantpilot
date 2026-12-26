@@ -168,6 +168,38 @@ try {
   await until("!q('#context-notice').hidden && q('#dashboard').hidden");
   await ev("location.hash='decision?key=TW-2330&stamp=missing'");
   await until("q('#context-notice').innerText.includes('找不到指定')");
+  // Desktop-only, disposable profile. Capture the downloaded file without touching user Downloads.
+  await call("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
+  await ev("location.hash='data?key=TW-2330'");
+  await until("!q('#data').hidden&&q('#tr-root').textContent.includes('原環境')&&!q('#tr-controls').disabled");
+  await ev("q('#tr-card summary').click()");
+  await ev(`window.confirm=()=>true;
+    const normal=HTMLAnchorElement.prototype.click,create=URL.createObjectURL;
+    URL.createObjectURL=function(blob){window.savedFile=blob;return create.call(this,blob);};
+    HTMLAnchorElement.prototype.click=function(){if(!this.download)normal.call(this);};
+    q('#tr-exchange').click()`);
+  await until("window.savedFile?.type==='application/json'");
+  assert.equal(await ev("savedFile.text().then(s=>JSON.parse(s).restorable)"),false);
+  await ev("q('#tr-include').click();q('#tr-export').click()");
+  await until("window.savedFile?.type==='application/zip'");
+  await ev(`const dt=new DataTransfer();
+    dt.items.add(new File([savedFile],'test.zip',{type:'application/zip'}));
+    q('#tr-file').files=dt.files;q('#tr-file').onchange();true`);
+  await until("!q('#tr-trial').disabled&&!q('#tr-controls').disabled");
+  await layout();
+  await ev("q('#tr-trial').click()");
+  await until("!q('#tr-switch').disabled&&!q('#tr-controls').disabled&&q('#tr-target').value!=='original'");
+  assert.match(await ev("q('#tr-message').textContent"),/試還原成功/);
+  await ev("q('#tr-apply').click();q('#tr-switch').click()");
+  await until("typeof transferDesk!=='undefined'&&document.querySelector('#tr-root')?.textContent.includes('已還原環境')");
+  await ev("window.q=s=>document.querySelector(s);window.confirm=()=>true;true");
+  assert.ok(await ev("request('/api/backtest',{op:'list'}).then(rows=>rows.length>0)"));
+  assert.equal(await ev("reportItems.length"),4);
+  assert.ok(await ev("localStorage.getItem(storageKey('qp:theme'))"));
+  assert.ok(await ev("!q('#active-environment').hidden&&q('#tr-card').open"));
+  await ev("q('#tr-target').value='original';q('#tr-target').onchange();q('#tr-switch').click()");
+  await until("document.querySelector('#tr-root')?.textContent.includes('原環境')");
+  await layout();
   assert.deepEqual(errs,[]);
   console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys}));
 } catch(e) {

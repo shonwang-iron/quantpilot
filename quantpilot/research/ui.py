@@ -6,6 +6,10 @@ import json
 import os
 import re
 import secrets
+import shutil
+import tempfile
+import zipfile
+import zlib
 import socket
 import sqlite3
 import subprocess
@@ -19,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import paper
+from . import paper, portable, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -253,7 +257,8 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, root):
         super().__init__(address, Handler)
-        self.root = root.resolve()
+        self.environments = transfer.Environments(root)
+        self.root = self.environments.root
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
@@ -261,7 +266,7 @@ class Server(ThreadingHTTPServer):
         self.lab_lock = threading.Lock()
         self.restart_requested = False
         try:
-            self.bundle = Bundle(self.token)
+            self.bundle = Bundle(self.token, self.environments.active)
         except Exception:
             self.server_close()
             raise
@@ -283,7 +288,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        if content_type.startswith("text/html"):
+        if content_type.startswith("text/html") and self.path.startswith("/report/"):
+            # Portable reports may contain inline scripts. Keep them outside the control panel origin.
+            self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-modals allow-popups; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'")
+        elif content_type.startswith("text/html"):
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
         try:
             self.end_headers()
@@ -361,21 +369,92 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {"error": str(exc)})
         self.json(404, {"error": "找不到頁面"})
 
+    def transfer(self, data):
+        server = self.server
+        env = server.environments
+        op = data.get("op")
+        if op=="status":
+            return self.json(200, env.status())
+        if server.jobs.status()["phase"]=="running" or server.lab_lock.locked() or server.backtests.running():
+            return self.json(409, {"error":"請等待研究、回測與研究工具結束"})
+        if op=="exchange":
+            return self.json(200, transfer.exchange(server.root, data))
+        if data.get("confirm") is not True:
+            raise ValueError("請確認本機備份或環境切換")
+        if op=="switch":
+            # Rotate the token before allowing any more writes from another tab.
+            token = secrets.token_urlsafe(32)
+            if not isinstance(data.get("id"),str):
+                raise ValueError("請選擇環境")
+            root = env.resolve(data["id"])
+            bundle = Bundle(token, data["id"])
+            jobs, tests = Jobs(root), backtests.Jobs(root)
+            result = env.activate(data)
+            server.token, server.root, server.bundle = token, root, bundle
+            server.jobs, server.backtests = jobs, tests
+            return self.json(200, result)
+        if op!="export":
+            raise ValueError("不支援的備份操作")
+        if "browser" in data and data.get("includeBrowser") is not True:
+            raise ValueError("請另行確認納入瀏覽器資料")
+        with tempfile.TemporaryFile() as stream:
+            portable.export(server.root, stream, data.get("browser"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", "attachment; filename=QuantPilot.zip")
+            self.send_header("Content-Length", str(stream.tell()))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            stream.seek(0)
+            try:
+                shutil.copyfileobj(stream,self.wfile,1024*1024)
+            except ConnectionError:
+                self.close_connection = True
+
+    def upload(self, length, token, path):
+        trial = None
+        if path=="/api/transfer/trial":
+            trial = self.headers.get("X-Backup-Signature","")
+            if not trial or self.headers.get("X-Confirm-Trial")!="yes":
+                raise ValueError("請先預覽並確認試還原")
+        if self.headers.get_content_type()!="application/zip" or not 0<length<=portable.MAX_UPLOAD:
+            raise ValueError("請選擇 2 GiB 以內的完整 ZIP 備份")
+        portable.space(Path(tempfile.gettempdir()),length)
+        with tempfile.TemporaryFile() as stream:
+            remaining = length
+            while remaining:
+                chunk = self.rfile.read(min(remaining,1024*1024))
+                if not chunk:
+                    raise ValueError("備份上傳中斷")
+                stream.write(chunk)
+                remaining -= len(chunk)
+            with self.server.operation_lock:
+                if self.server.restart_requested or token!=self.server.token:
+                    raise ValueError("環境已切換，請重新載入")
+                result = self.server.environments.receive(stream,trial)
+                return self.json(200,result)
+
     def do_POST(self):
         token = self.headers.get("X-Quantpilot-Token", "")
         origin = self.headers.get("Origin")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             path = urlsplit(self.path).path
-            limit = {"/api/manual/save": 400000, "/api/manual/preview": 16384,
+            permitted = (self.allowed_host() and token.isascii() and hmac.compare_digest(token,self.server.token)
+                         and (not origin or origin=="http://"+self.headers.get("Host","")))
+            if path in ("/api/transfer/preview","/api/transfer/trial"):
+                if not permitted:
+                    return self.json(403, {"error":"請求驗證失敗"})
+                self.connection.settimeout(60)
+                return self.upload(length,token,path)
+            limit = {"/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
                      "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
             # Unread request bytes can reset the connection on Windows before a 403 arrives.
             self.connection.settimeout(10)
             body = self.rfile.read(length)
-            if (not self.allowed_host() or not token.isascii() or not hmac.compare_digest(token, self.server.token)
-                    or (origin and origin != "http://" + self.headers.get("Host", ""))):
+            if not permitted or token!=self.server.token:
                 return self.json(403, {"error": "請求驗證失敗，請重新整理頁面"})
             if not length or self.headers.get_content_type() != "application/json":
                 raise ValueError("請求格式無效")
@@ -391,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/lab" and data.get("task") != "environment":
                     lab.options(data)
                 with self.server.operation_lock:
-                    if self.server.restart_requested or not self.server.lab_lock.acquire(blocking=False):
+                    if token!=self.server.token or self.server.restart_requested or not self.server.lab_lock.acquire(blocking=False):
                         return self.json(409, {"error": "研究工具忙碌中，請稍後再試"})
                 try:
                     if path == "/api/history/preview":
@@ -400,8 +479,10 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     self.server.lab_lock.release()
             with self.server.operation_lock:
-                if self.server.restart_requested:
-                    return self.json(409, {"error": "服務正在重新啟動"})
+                if token!=self.server.token or self.server.restart_requested:
+                    return self.json(409, {"error": "服務或環境已變更，請重新載入"})
+                if path=="/api/transfer":
+                    return self.transfer(data)
                 if path == "/api/events":
                     try:
                         return self.json(200, events.exchange(self.server.root, data))
@@ -509,6 +590,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self.json(404, {"error": "找不到操作"})
             return self.json(200, {"ok": True})
+        except (zipfile.BadZipFile, zlib.error, sqlite3.Error, EOFError, KeyError, AttributeError, IndexError) as exc:
+            if not path.startswith("/api/transfer"):
+                raise
+            self.json(400, {"error":"無法讀取備份或研究內容，請核對 ZIP、清單和資料庫完整性"})
         except (ValueError, TypeError, OSError, OverflowError, RecursionError) as exc:
             return self.json(400, {"error": str(exc)})
 
@@ -581,7 +666,7 @@ def main():
     finally:
         server.server_close()
     if server.restart_requested:
-        return RESTART if args.worker else restart_workers(server.root)
+        return RESTART if args.worker else restart_workers(server.environments.home)
     return 0
 
 
