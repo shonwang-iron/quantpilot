@@ -154,11 +154,8 @@ def execution(root, settings):
     ident = uuid.uuid4().hex
     try:
         with closing(sqlite3.connect(db, timeout=10)) as con:
-            con.execute("PRAGMA foreign_keys=ON")
-            if con.execute("PRAGMA user_version").fetchone()[0] > 4:
-                raise ValueError("研究目錄版本較新，請先更新程式")
-            con.executescript(SCHEMA)
-            con.execute("PRAGMA user_version=4")
+            from .recovery import upgrade
+            upgrade(con, db)
             with con:
                 con.execute("INSERT INTO runs(id, started, status, settings) VALUES (?, ?, 'running', ?)",
                             (ident, now(), encode(dict(settings, python=platform.python_version()))))
@@ -224,7 +221,7 @@ def record(run, key, stamp, data, series, refs, cache, calendar, horizon, schedu
                        (calendar, region)).fetchone():
         con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
                         ((calendar, region, *row) for row in schedule))
-    parent = con.execute("SELECT id, dataset FROM runs WHERE asset=? AND status='success' "
+    parent = con.execute("SELECT id, dataset FROM runs WHERE asset=? AND status='success' AND dataset IS NOT NULL "
                          "ORDER BY finished DESC LIMIT 1", (key,)).fetchone()
     inherited = {}
     if parent:

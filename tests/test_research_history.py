@@ -115,6 +115,9 @@ class IntegrityTests(unittest.TestCase):
             original = old.read_bytes()
             stamp = old.parent.name
             db = catalog.path(root)
+            # A manual operation has no research dataset and cannot become the next report's parent.
+            from quantpilot.quant.tracking import journal
+            journal.commit(root, key, "paper", None, lambda con, rows: dict(note="測試"))
             files = {p: p.stat().st_mtime_ns for p in root.parent.rglob("*") if p.is_file()}
             p = history.inspect(root, dict(key=key, stamp=stamp, date=TARGET))
             self.assertTrue(p["ready"], p)

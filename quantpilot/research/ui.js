@@ -331,6 +331,32 @@ $("research-form").addEventListener("submit", event => {
 $("update").addEventListener("click", () => action("/api/run", {query:"更新研究", ai:$("ai").checked, scoreMonths:Number($("score-months").value)||null}));
 $("cancel").addEventListener("click", () => action("/api/cancel", {}));
 $("refresh").addEventListener("click", () => loadReports().catch(error => showError(error.message)));
+function initMaintenance(){
+  const box=$("release-health"),refresh=$("release-refresh"),backup=$("release-backup");
+  const build=$("release-build"),catalog=$("release-catalog");
+  async function inspect(save=false){
+    if(refresh.disabled)return;
+    if(save&&!confirm("建立完整的本機研究資料庫備份？包含模擬紀錄與研究資料，不包含獨立報告檔案。"))return;
+    backup.disabled=refresh.disabled=true;
+    catalog.textContent=save?"正在備份並核對完整性…":"正在檢查…";
+    try{
+      const info=await request("/api/version");
+      build.textContent="v"+info.version+" · Git "+info.commit+" · 啟動 "+info.build+" · 磁碟 "+(info.diskBuild||"無法讀取")+
+        (info.changed?" · 請於閒置時重新啟動服務":" · 建置一致");
+      build.className=info.changed?"quality-warn":"";
+      const db=await request("/api/catalog",save?{op:"backup",confirm:true}:{op:"status"});
+      catalog.textContent=(db.current==null?"尚未建立資料庫":"資料庫 v"+db.current)+
+        (db.pending?" · 首次寫入前將自動備份並升級至 v"+db.target:"")+
+        (db.saved?" · 已完成備份與校驗 "+db.saved:db.latest?" · 最近備份 "+db.latest:" · 尚無備份");
+      backup.disabled=db.current==null;
+    }catch(e){catalog.textContent=e.message;}
+    finally{refresh.disabled=false;}
+  }
+  box.ontoggle=()=>{if(box.open)inspect();};
+  refresh.onclick=()=>inspect();
+  backup.onclick=()=>inspect(true);
+}
+initMaintenance();
 initDesk();
 qpService.loaded();
 updateStatus().then(loadReports).catch(error => showError(error.message));

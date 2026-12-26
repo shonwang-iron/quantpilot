@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from . import paper
+from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
 from .ui_bundle import Bundle, FILES, PORT, existing_service
@@ -304,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 return self.json(200, dict(self.server.jobs.status(), service=self.server.bundle.status()))
             if path == "/api/version":
-                return self.json(200, self.server.bundle.status())
+                return self.json(200, self.server.bundle.status(refresh=True))
             if path == "/api/reports":
                 return self.json(200, reports(self.server.root))
             if path == "/api/watchlist":
@@ -429,6 +430,18 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(200, self.server.backtests.dispatch(data))
                     except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
                         raise ValueError("請核對回測資料及設定，" + str(exc)) from exc
+                if path == "/api/catalog":
+                    try:
+                        if data.get("op") == "status":
+                            return self.json(200, recovery.status(self.server.root))
+                        if data.get("op") != "backup" or data.get("confirm") is not True:
+                            raise ValueError("請明確確認建立本機備份")
+                        if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked() or self.server.backtests.running():
+                            return self.json(409, {"error": "請等待研究與回測完成後再備份"})
+                        file = recovery.snapshot(catalog_path(self.server.root))
+                        return self.json(200, dict(recovery.status(self.server.root), saved=file.name))
+                    except sqlite3.Error as exc:
+                        raise ValueError("研究目錄無法讀取或校驗失敗") from exc
                 if path == "/api/restart":
                     if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked() or self.server.backtests.running():
                         return self.json(409, {"error": "請等研究完成後再重新啟動服務"})

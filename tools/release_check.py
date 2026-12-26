@@ -1,0 +1,175 @@
+"""Run from the repository root with python -m tools.release_check [offline|browser|live]."""
+import argparse
+from datetime import date
+import json
+from importlib import metadata
+import os
+from pathlib import Path
+import platform
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+
+from quantpilot.quant import catalog
+from quantpilot.quant.catalog import recovery
+from quantpilot.research import providers, ui_bundle
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def restrict_network(event, args):
+    if event in ("socket.connect", "socket.getaddrinfo"):
+        address = args[1] if event == "socket.connect" else args[0]
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "::1", "localhost", None):
+            raise PermissionError("離線驗收禁止外部連線")
+
+
+def offline():
+    # Isolate test imports, process-wide audit hooks and mock environments from release identity checks.
+    with tempfile.TemporaryDirectory() as temp:
+        summary = Path(temp) / "suite.json"
+        subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "tools.offline_suite", str(summary)],
+                       check=True, cwd=ROOT)
+        return json.loads(summary.read_text(encoding="utf8"))
+
+
+def run_suite():
+    sys.addaudithook(restrict_network)
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    differences = []
+    for requirement in (ROOT / "requirements-acceptance.txt").read_text(encoding="utf8").splitlines():
+        if not requirement or requirement.startswith("#"):
+            continue
+        package, expected = requirement.split("==")
+        try:
+            installed = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            installed = None
+        if installed != expected:
+            differences.append(dict(package=package, expected=expected, installed=installed))
+    files = sorted(ui_bundle.ASSETS.glob("*.js"))
+    for file in files:
+        subprocess.run(["node", "--check", str(file)], check=True, timeout=20)
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
+    result = unittest.TextTestRunner().run(suite)
+    return dict(ok=result.wasSuccessful() and result.testsRun > 0 and not result.skipped,
+                tests=result.testsRun, scripts=len(files), dependencyDifferences=differences, skipped=[test.id() for test, _ in result.skipped],
+                failures=[test.id() for test, _ in result.failures + result.errors])
+
+
+def live():
+    """Only probe public, unauthenticated sources. Never store responses or request headers."""
+    client = providers.Client()
+    checks = []
+    for market, symbol, kind in [("TW","2330","股票"), ("TW","0050","ETF"), ("US","AAPL","股票"), ("US","^GSPC","指數")]:
+        asset = dict(market=market, symbol=symbol, name=symbol, type=kind)
+        item = dict(symbol=symbol, source="TWSE" if market=="TW" else "Yahoo Finance")
+        try:
+            if market == "TW":
+                quote, _ = providers.tw_latest(asset, client)
+                day, price = quote["date"], quote["price"]
+            else:
+                rows, _ = providers.yahoo_prices(asset, client)
+                day, price = rows[-1]["date"], rows[-1]["close"]
+            age = (date.today() - date.fromisoformat(day)).days
+            item.update(date=day, ok=bool(price and price > 0 and 0 <= age <= 7))
+            if not item["ok"]:
+                item["error"] = "價格或日期過期，請核對休市與來源"
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
+            item.update(ok=False, error=type(exc).__name__, status=getattr(exc, "code", None))
+        checks.append(item)
+    return dict(ok=all(item["ok"] for item in checks), providers=checks)
+
+
+def browser(executable):
+    from quantpilot.research.ui import Server
+    from tests.test_research_history import TW, US, document
+    assets = [TW, US, dict(TW, symbol="0050", type="ETF"), dict(US, symbol="SPX", type="指數")]
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        root = Path(folder).resolve() / "research_output"
+        for asset in assets:
+            key = asset["market"] + "-" + asset["symbol"]
+            dest = root / key / "20261218T210000000000Z"
+            dest.mkdir(parents=True)
+            legacy = document(asset)
+            (dest / "report.json").write_text(json.dumps(legacy), encoding="utf8")
+            (dest / "dashboard.html").write_text("<main>舊版合成報告</main>", encoding="utf8")
+        with catalog.execution(root, dict(task="fixture")):
+            pass
+        with Server(("127.0.0.1", 0), root) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                return browser_check(executable, profile, server.server_port)
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+def browser_check(executable, profile, port):
+    args = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank"]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        active = Path(profile) / "DevToolsActivePort"
+        for _ in range(150):
+            if active.is_file() and active.stat().st_size:
+                break
+            time.sleep(.1)
+        debug = int(active.read_text().splitlines()[0])
+        result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port)],
+                                check=True, stdout=subprocess.PIPE, timeout=120)
+        return json.loads(result.stdout)
+    finally:
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="QuantPilot 發布驗收")
+    parser.add_argument("mode", choices=("offline","browser","live"), default="offline", nargs="?")
+    parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    for key in list(os.environ):
+        if key.endswith(("_API_KEY","_TOKEN","_SECRET")) or key in ("SEC_USER_AGENT", "QUANTPILOT_SENTIMENT_MODEL"):
+            del os.environ[key]
+    report = dict(mode=args.mode, started=catalog.now(), version=ui_bundle.VERSION,
+                  commit=ui_bundle.git_revision(), build=ui_bundle.build_id(ui_bundle.signature()),
+                  schema=recovery.VERSION, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
+    try:
+        if args.mode != "live":
+            report["node"] = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
+        result = browser(args.browser) if args.mode=="browser" else live() if args.mode=="live" else offline()
+        report.update(result)
+        report["endBuild"] = ui_bundle.build_id(ui_bundle.signature())
+        report["endCommit"] = ui_bundle.git_revision()
+        if report["build"] != report["endBuild"] or report["commit"] != report["endCommit"]:
+            report.update(ok=False, error="驗收期間程式版本已變動，請重跑")
+    except Exception as exc:
+        report.update(ok=False, error=type(exc).__name__)
+        print(exc, file=sys.stderr)
+    report["finished"] = catalog.now()
+    folder = ROOT / "quant_output" / "acceptance"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = report["started"][:19].replace(":", "") + "-" + args.mode + "-" + uuid.uuid4().hex[:8]
+    file = folder / (name + ".json")
+    data = json.dumps(report, ensure_ascii=False, indent=2)
+    file.write_text(data, encoding="utf8")
+    print(data, file)
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

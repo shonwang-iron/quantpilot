@@ -9,7 +9,7 @@ import uuid
 import zlib
 
 from ..quant import catalog, validation
-from ..quant.catalog import frozen
+from ..quant.catalog import frozen, recovery
 from ..quant.execution import simulate, rules
 from ..quant.strategies import LABELS, Strategy, drawdowns, hybrid, factors
 from . import comparison, completion, event_inputs, experiments, holdout, market, quality, sessions, signals
@@ -23,6 +23,8 @@ def connection(root, *, write=False):
     path = catalog.path(root)
     if not path.is_file():
         raise ValueError("尚未儲存回測資料")
+    if write:
+        recovery.migrate(root)
     return closing(sqlite3.connect(path.as_uri()+("?mode=rw" if write else "?mode=ro"), uri=True))
 
 

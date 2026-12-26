@@ -50,6 +50,8 @@ def reveal(root,run):
     cfg = report["config"]
     window = experiment["plan"]["final"]
     key, start, end = cfg["key"],window["start"],window["end"]
+    from ..quant.catalog import recovery
+    recovery.migrate(root)
     with closing(sqlite3.connect(catalog.path(root),timeout=10)) as con:
         con.execute("PRAGMA foreign_keys=ON")
         con.execute("BEGIN IMMEDIATE")

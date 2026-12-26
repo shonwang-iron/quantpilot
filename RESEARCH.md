@@ -3,6 +3,55 @@
 以 Python 3.10 以上執行，核心功能只使用標準函式庫。研究結果為本機 HTML、Markdown 和 JSON。
 既有新聞、回測與聊天功能維持原有介面。
 
+## 發布檢查與研究資料庫復原（Phase 32.2）
+
+### 核對服務與資料庫
+
+開啟 [研究中心](http://127.0.0.1:8765/) 的「版本紀錄 → 建置與資料庫維護」。這裡可查看啟動版本、Git 提交、啟動建置、磁碟建置、資料庫版本與最近備份。「重新檢查」只讀取狀態。Git 提交後的星號表示程式目錄有未提交修改。
+
+即使版號相同，變更 Python 原始碼或 UI 資產也會改變建置識別碼。服務偵測到異動後保留目前頁面的資產與提示。等研究、回測及其他操作結束後再按「重新啟動服務」，重載後核對建置。發現版本不一致時不會自動重啟。
+
+**資料庫備份**　按「建立資料庫備份」並確認，或在專案根目錄執行下列指令。使用自訂研究輸出目錄時，將 `--root 目錄` 放在子命令前。
+
+```powershell
+python -m quantpilot.quant.catalog status
+python -m quantpilot.quant.catalog backup
+```
+
+備份寫入 `quant_output/backups`，包含 SQLite 檔與同名 JSON 清單。請一起另存到安全位置，避免在 Git 或 PR 中上傳。資料庫包含凍結資料、回測、正式預測及模擬紀錄。**另行保存整個 `research_output`** 才能復原報告、HTML、研究草稿和正式論點檔案。
+
+### 還原演練
+
+只選用自己信任的備份。以下範例在專案下建立獨立復原目錄，既有目錄若有資料庫或交易檔會拒絕還原。SHA-256 用於檢查檔案一致性，不能證明來源身分。
+
+```powershell
+$backup = Get-ChildItem .\quant_output\backups\catalog-*.sqlite3 |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (!$backup) { throw "找不到備份" }
+python -m quantpilot.quant.catalog verify $backup.FullName
+if ($LASTEXITCODE) { throw "校驗失敗" }
+python -m quantpilot.quant.catalog restore $backup.FullName --to .\recovered
+if ($LASTEXITCODE) { throw "還原失敗" }
+python -m quantpilot.quant.catalog --root .\recovered status
+python -m quantpilot.quant.catalog --root .\recovered migrate
+```
+
+還原檔保留原結構版本，路徑為 `recovered/quant_output/catalog.sqlite3`。要在獨立環境使用時，將對應報告副本放在 `recovered/research_output`。可在服務停止後指定 `python -m quantpilot.research.ui --output .\recovered\research_output`，再檢查報告、回測與預測。不要在服務運作時直接替換資料庫。
+
+**升級到 v5**　新資料庫直接初始化。既有舊版會在首次寫入前使用 SQLite 備份 API 保留已提交的資料（含 WAL），檢查備份與外鍵後才在同一寫入鎖下升級。也可於閒置時手動執行 `python -m quantpilot.quant.catalog migrate`。若空間不足、檔案系統不支援硬連結、備份失敗或既有欄位衝突，升級將停止，請先保留原檔並核對錯誤。新版資料庫不會自動降版。
+
+### 每次發布驗收
+
+在專案根目錄使用測試環境。完整回歸的 Windows Python 3.14.9 套件版本見 `requirements-acceptance.txt`。事先準備相依套件、Node.js 24 與 Edge 或 Chromium。離線驗收不需要 API 金鑰，使用合成資料與暫存工作區。
+
+| 指令 | 驗收項目 |
+| --- | --- |
+| `python -m tools.release_check offline` | 執行 JS 語法檢查與全部 unittest，阻擋測試 Python 程序對外連線，列出套件差異。未執行、失敗或跳過測試均不得通過 |
+| `python -m tools.release_check browser` | 隔離瀏覽器設定檔，驗證台股、美股、ETF、指數、舊版 JSON 與 HTML、備份按鈕及桌面與手機寬度的深淺色模式。其他 Chromium 可加 `--browser 執行檔路徑` |
+| `python -m tools.release_check live` | 選用，僅連線 TWSE 及 Yahoo Finance 的公開行情，檢查日期與正價格。資料日超過 7 個日曆日應另核對假期與上游狀態 |
+
+三項各自以結束碼 0 表示通過，JSON 保存在 `quant_output/acceptance`，記錄 UTC 起訖時間、服務版號、提交、建置和執行環境。發布前應在同一提交與建置通過 offline 和 browser，對照服務的 /api/version，檢查套件差異與工作區狀態。live 結果單獨列示，連線失敗時需揭露來源限制。執行過程若更動版本請重跑。以上皆為手動指令，不啟用排程或交易。
+
 ## 手動模擬交易與模型重新驗證（Phase 32.1）
 
 1. 執行 `python -m quantpilot.research.ui`，開啟 [模擬交易](http://127.0.0.1:8765/#paper)。在最近一次收盤後、下一交易日開盤前更新股票或 ETF 研究。若有行情品質問題請先核對。瀏覽頁面不會建立模擬帳戶。
