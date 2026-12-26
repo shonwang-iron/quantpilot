@@ -1,5 +1,25 @@
 "use strict";
 // The deferred scripts share one page and the UI's request/element helpers.
+function calendarReviewPanel(review, confirmButton){
+  const box=element("section",undefined,"card");
+  const describe=day=>day?[day[0],day[1],day[2]&&day[2]+"–"+day[3]].filter(Boolean).join(" · "):"未涵蓋";
+  box.append(element("h3","交易日曆核對 · "+review.before+" → "+review.after));
+  if(review.start)box.append(element("p","核對期間 "+review.start+" 至 "+review.end+"（交易所當地時間）"));
+  if(review.oldTarget||review.newTarget){
+    const line=review.affectedOrders?"委託指定日":"預測到期日";
+    box.append(element("p",line+"　"+(review.oldTarget||"未涵蓋")+" → "+(review.newTarget||"未涵蓋")));
+    if(review.affectedOrders)box.append(element("p","交割日　"+(review.oldDue||"未涵蓋")+" → "+(review.newDue||"未涵蓋")));
+  }
+  if(review.changes.length)box.append(modelTable(["異動日期","原日曆","新日曆"],
+    review.changes.map(r=>[r.date,describe(r.before),describe(r.after)])));
+  if(review.affectedOrders?.length)box.append(modelTable(["受影響委託","訊號日","原指定日","原交割日"],
+    review.affectedOrders.map(r=>[r.id,r.signal,r.target,r.due||"—"])));
+  if(!review.compatible)box.append(element("p",review.reason+"。保留原始紀錄，暫停接續。","quality-warn"));
+  else if(review.approved)box.append(element("p","已確認接續，保留原到期日。"));
+  else box.append(element("p","核對期間的交易日與開收盤時間一致。確認後仍須手動核對行情。"),confirmButton);
+  return box;
+}
+
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0;
 const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", decision:"決策摘要", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", paper:"模擬交易", lab:"研究工具"};

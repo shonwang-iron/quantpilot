@@ -22,7 +22,7 @@ def insert(con, table, fields, payload):
     con.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in values)})", values)
 
 
-def register(con, run, version, view, created):
+def register(con, run, version, view, created, calendar_digest=None):
     # Date, calendar, basis, horizon and algorithm define one forward observation.
     # Revisions to the same snapshot must never create another scored prediction.
     count = 0
@@ -41,7 +41,7 @@ def register(con, run, version, view, created):
         row.update(train=m.get("train",view["train"]),trainEnd=m.get("trainEnd",view["origin"]),
                    impact=m.get("impact",{}),regime=view.get("regime","未知"),
                    assetType=view.get("assetType","未知"),recipe=view.get("recipe"))
-        row.update(id=ident, created=created, dataVersion=version, run=run,
+        row.update(id=ident, created=created, dataVersion=version, run=run, calendarDigest=calendar_digest,
                    invalidation="資料修訂、拆股、口徑變更或日曆異動時需重新核對",
                    low=row["bands"][0]["low"] if row["bands"] else None,
                    high=row["bands"][-1]["high"] if row["bands"] else None)
@@ -152,10 +152,13 @@ def append(con, run, version, entry, outcome, created, reason=""):
     return True
 
 
-def review(con, run, entry, reason, created):
+def review(con, run, entry, reason, created, calendar=None):
     fid = entry["original"]["id"]
-    rid = catalog.digest([fid,reason])
+    rid = catalog.digest([fid,reason,calendar["signature"]] if calendar else [fid,reason])
     if con.execute("SELECT 1 FROM forecast_reviews WHERE id=?", (rid,)).fetchone():
         return False
-    insert(con,"forecast_reviews",(rid,fid,run),dict(id=rid, forecast=fid, run=run, reason=reason, created=created))
+    payload = dict(id=rid, forecast=fid, run=run, reason=reason, created=created)
+    if calendar:
+        payload["calendarReview"] = calendar
+    insert(con,"forecast_reviews",(rid,fid,run),payload)
     return True

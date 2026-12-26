@@ -36,17 +36,17 @@ def day(value):
     return d
 
 
-def clock(stamp, region, close):
-    when = sessions.boundary(stamp, region, close)
+def clock(stamp, region, close, calendar=sessions):
+    when = calendar.boundary(stamp, region, close)
     return dict(local=when.isoformat(), utc=when.astimezone(timezone.utc).isoformat())
 
 
-def series(bars, region):
+def series(bars, region, calendar=sessions):
     previous = None
     for row in bars:
         stamp = row["date"]
-        if (not sessions.verified(day(stamp).isoformat(), region)
-                or previous and not sessions.continuous(previous, row, region)):
+        if (not calendar.verified(day(stamp).isoformat(), region)
+                or previous and not calendar.continuous(previous, row, region)):
             raise ValueError("需採已核對的連續交易日，停牌請明列當日紀錄")
         if row.get("adjusted_only") or row.get("basis", "raw") != "raw":
             raise ValueError("成交與市值只接受未還原價格")

@@ -242,11 +242,17 @@ const trackingPage=(()=>{
       for(const entry of entries){
         if(filter.value && entry.state!==filter.value)continue;
         const r=entry.original,last=entry.history.at(-1);
+        const review=entry.calendarReview;
         const item=detail(r.origin+" → "+r.target+"　"+r.method+" · "+u(r)+" · "+basis(r.basis)+"　"+entry.state+
+          (review&&!review.approved?" · 日曆待核對":"")+
           "　"+pct(r.center)+(last?.actual!=null?" → "+pct(last.actual):""));
         item.className="ft-history";
         item.append(p("建立 "+r.created+" · 到期 "+r.due+" · 基價 "+num(r.price)+" → "+basis(r.basis)+" "+num(r.prediction)+" "+r.currency),
           p(r.assumption+"。"+r.invalidation+"。"+(last?.reason||"")));
+        if(review)item.append(calendarReviewPanel(review,button("確認接續日曆",()=>{
+          if(window.confirm("確認此筆預測接續 "+review.after+"？原到期日不變，結算須另行確認。"))
+            perform("calendar",{id:r.id,signature:review.signature});
+        })));
         if(entry.history.length)item.append(modelTable(["登記時間","狀態","到期收盤","實際報酬","誤差（百分點）","原因"],
           entry.history.map(h=>[h.created,h.state,num(h.close),pct(h.actual),num(h.error),h.correction||h.reason])));
         for(const n of entry.reviews)item.append(p(n.created+" · "+n.reason));
@@ -258,7 +264,7 @@ const trackingPage=(()=>{
           perform(op,{id:r.id,reason:reason.value.trim(),previous:last?.id});
         }
         action.append(reason,button("追加註記",()=>submit("review")));
-        if(entry.state==="已結算")action.append(button("用新版行情更正",()=>submit("correct")));
+        if(entry.state==="已結算"&&(!review||review.approved))action.append(button("用新版行情更正",()=>submit("correct")));
         item.append(action,detail("原始預測、結算與註記",element("pre",JSON.stringify(entry,null,2))));
         list.append(item);
       }
@@ -294,11 +300,28 @@ const trackingPage=(()=>{
     el("settle").disabled=flag||!doc?.entries.some(r=>!["待到期","已結算"].includes(r.state));
     for(const control of el("ledger").querySelectorAll("button"))control.disabled=flag;
   }
+  function showTerms(calendar){
+    const term=el("term"),hint=el("calendar");
+    for(const option of term.options){
+      option.dataset.label??=option.textContent;
+      const item=calendar?.targets[option.value];
+      option.textContent=option.dataset.label+(item&&!item.target?" · 僅重播（日曆未涵蓋）":"");
+      option.title=item?.target?"到期 "+item.target:"";
+    }
+    hint.textContent="";
+    if(!calendar)return;
+    const date=calendar.targets[term.value]?.target;
+    hint.className=date?"muted":"ft-warn";
+    hint.textContent=calendar.market+" · "+calendar.calendar+" 核對至 "+calendar.through+" 年底 · 基期 "+calendar.origin+
+      (date?" · 預計到期 "+date:" · 所選期限超出日曆，僅可歷史重播，無法建立正式預測。");
+  }
+
   async function perform(op,extra={}){
     if(busy)return;
     const key=el("key").value,stamp=latestItems().find(r=>r.key===key)?.stamp;
     const status=el("status");
     if(op==="preview"||op==="open"){
+      showTerms(null);
       doc=view=null;el("info").textContent="";el("study").replaceChildren();el("ledger").replaceChildren();
     }
     lock(true);status.className="muted";status.textContent="正在核對本機資料…";
@@ -306,6 +329,10 @@ const trackingPage=(()=>{
       if(!stamp)throw Error("請先新增股票或 ETF 研究。");
       const [unit,length]=el("term").value.split("-");
       const params={key,stamp,unit,length:Number(length),basis:el("basis").value,extra:unit==="sessions"?el("extra").value:"none"};
+      if(op==="preview"){
+        try{showTerms(await request("/api/tracking",{op:"terms",key,stamp,basis:params.basis}));}
+        catch(e){el("calendar").textContent="暫無期限提示 · "+e.message;}
+      }
       const response=await request("/api/tracking",{...params,op,confirm:op!=="preview",fingerprint:view?.fingerprint,...extra});
       if(pageKey()==="tracking"&&researchContext.value.key===key&&response.view?.stamp===stamp){
         researchContext.select(researchContext.current(),{basis:response.view.basis,study:response.view.archived||""});

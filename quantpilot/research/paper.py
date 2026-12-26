@@ -1,12 +1,14 @@
 """Local-only paper trading. No broker, credentials, scheduling or live data adapters."""
+from contextlib import closing
 from datetime import datetime
+import sqlite3
 import re
 import uuid
 
 from ..quant import catalog
 from ..quant import tracking as forecasts
 from ..quant.execution import rules
-from ..quant.tracking import journal, paper
+from ..quant.tracking import calendars, journal, paper
 from . import backtests, market, quality, sessions, tracking
 
 LANE = "paper"
@@ -124,9 +126,25 @@ def order(account, quote, request, entries):
                 order=dict(signal=quote["bar"]["date"], side=side, qty=qty, reason=reason(request)))
 
 
+def account_state(con, rows):
+    if not rows:
+        return None, None, None
+    anchor = next(r for r in reversed(rows) if r["op"] in ("start", "calendar"))
+    region = rows[0]["asset"]["market"]
+    old = calendars.load(con, region, anchor["calendar"], anchor.get("calendarDigest"))
+    account = paper.replay(rows, old)
+    review = None
+    current = calendars.current(region)
+    if old.version != current.version:
+        review = calendars.for_account(account, old, current)
+    elif old.digest != current.digest:
+        review = calendars.unavailable(old.version, "同版日曆內容不符，請先核對本機備份")
+    return account, old, review
+
+
 def event_for(root, request, rows, now, con):
     op, key = request["op"], request["key"]
-    account = paper.replay(rows)
+    account, calendar, review = account_state(con, rows)
     if rows and now < datetime.fromisoformat(rows[-1]["created"]):
         raise ValueError("時間早於前次操作")
     event = dict(op=op, created=now.isoformat())
@@ -134,13 +152,23 @@ def event_for(root, request, rows, now, con):
         raise ValueError("已有模擬帳戶，禁止重設")
     if op!="start" and not account:
         raise ValueError("請先明確開始本機模擬")
-    if op=="note":
+    if op=="calendar":
+        if not review or not review["compatible"]:
+            raise ValueError(review["reason"] if review else "目前沒有可接續的日曆異動")
+        if request.get("signature") != review["signature"]:
+            raise ValueError("日曆核對內容已變更，請重新載入")
+        calendar = calendars.current(account["asset"]["market"])
+        calendars.remember(con, calendar)
+        event.update(calendar=calendar.version, calendarDigest=calendar.digest, review=review)
+    elif review and op!="note":
+        raise ValueError(review["reason"] or "交易日曆版本已變更，請先確認接續")
+    elif op=="note":
         event.update(note=reason(request))
     elif op=="cancel":
         pending = account["pending"]
         if not pending or pending["orderId"]!=request.get("orderId"):
             raise ValueError("找不到待成交委託")
-        if now >= sessions.boundary(pending["target"], account["asset"]["market"], False):
+        if now >= calendar.boundary(pending["target"], account["asset"]["market"], False):
             raise ValueError("已過開盤時間，不可撤銷")
         event.update(note=reason(request), orderId=pending["orderId"])
     else:
@@ -153,12 +181,22 @@ def event_for(root, request, rows, now, con):
             raise ValueError("帳戶標的、幣別或交易日曆版本不符")
         event.update(quote)
         if op=="start":
+            calendar = calendars.current(quote["asset"]["market"])
+            calendars.remember(con, calendar)
+            event["calendarDigest"] = calendar.digest
             event.update(settings=paper.settings(request.get("config"),quote["asset"],quote["bar"]["date"]))
         elif op=="order":
+            lag = account["settings"]["rules"][0]["settlement"]
+            if quote["target"] and not calendar.target(quote["target"], lag):
+                raise ValueError("交割日超出已核對的交易日曆，無法送單")
             event.update(order(account,quote,request,list(forecasts.records(con,key,now).values())))
         elif op=="advance":
             event.update(update(account,quote,bars,ref,request,now))
-    projected = paper.project([*rows, event])
+    if account and not review and not rows[0].get("calendarDigest"):
+        calendars.remember(con, calendar)
+    projected = paper.project([*rows, event], calendar)
+    if op=="calendar" and paper.fingerprint(projected) != paper.fingerprint(account):
+        raise ValueError("新舊日曆重播結果不符，不可接續")
     if op in ("order", "cancel"):
         target = event["target"] if op == "order" else account["pending"]["target"]
         if tracking.clock() >= sessions.boundary(target, account["asset"]["market"], False):
@@ -170,7 +208,15 @@ def event_for(root, request, rows, now, con):
 def view(root, key, stamp):
     now = tracking.clock()
     rows = journal.load(root,key,LANE)
-    account = paper.replay(rows)
+    account = review = None
+    if rows:
+        with closing(sqlite3.connect(catalog.path(root).as_uri()+"?mode=ro", uri=True)) as con:
+            try:
+                account, calendar, review = account_state(con, rows)
+            except ValueError as exc:
+                # Preserve access to the original journal even if replay is unavailable.
+                anchor = next(r for r in reversed(rows) if r["op"] in ("start","calendar"))
+                review = calendars.unavailable(anchor["calendar"], exc)
     quote, warning = None, ""
     try:
         quote,_,_ = inputs(root,key,stamp,now)
@@ -179,8 +225,10 @@ def view(root, key, stamp):
     entries = forecasts.ledger(root,key,now)
     if account:
         pending = account["pending"]
-        account["cancelable"] = bool(pending and now < sessions.boundary(pending["target"],account["asset"]["market"],False))
-        if pending and now >= sessions.boundary(pending["target"],account["asset"]["market"]):
+        account["cancelable"] = bool(not review and pending and now < calendar.boundary(pending["target"],account["asset"]["market"],False))
+        if pending and review:
+            account["orders"][-1].update(state="日曆待核對", reason=review["reason"] or "請確認接續新版日曆")
+        elif pending and now >= calendar.boundary(pending["target"],account["asset"]["market"]):
             account["orders"][-1]["state"] = "到期待核對" if quote and quote["bar"]["date"]>=pending["target"] else "逾期缺價"
         linked = {e["original"]["id"]:e for e in entries}
         for item in account["orders"]:
@@ -188,7 +236,10 @@ def view(root, key, stamp):
             if f and f["id"] in linked:
                 entry = linked[f["id"]]
                 item["outcome"] = dict(state=entry["state"], latest=entry["history"][-1] if entry["history"] else None)
-    return dict(key=key, quote=quote, warning=warning, head=journal.head(rows), account=account,
+    if account and quote and not review and not quote["blocked"]:
+        if not calendar.target(quote["target"], account["settings"]["rules"][0]["settlement"]):
+            quote["blocked"] = "交割日超出已核對的交易日曆，無法送單"
+    return dict(key=key, quote=quote, warning=warning, calendarReview=review, head=journal.head(rows), account=account,
                 events=rows, forecasts=eligible(entries,quote), asof=now.isoformat())
 
 
@@ -196,7 +247,7 @@ def exchange(root, data):
     key, op = data.get("key"), data.get("op")
     if not isinstance(key,str) or not re.fullmatch(r"(TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}",key) or ".." in key:
         raise ValueError("請選擇股票或 ETF")
-    if op not in ("view","start","order","advance","cancel","note"):
+    if op not in ("view","start","order","advance","cancel","note","calendar"):
         raise ValueError("無效的模擬操作")
     if op!="view":
         if data.get("confirm") is not True or "head" not in data:

@@ -25,7 +25,7 @@ def settings(config, asset, origin):
     return dict(initial=initial, rules=[rule], decimals=2, research_only=True, price_basis="raw")
 
 
-def project(events):
+def project(events, calendar):
     """Only resolved orders enter simulate(). Its end-of-backtest expiry is not a paper fill."""
     if not events:
         return None
@@ -49,7 +49,7 @@ def project(events):
                 orders.append(pending["order"])
                 history[-1].update(index=len(orders), resolved=event["created"])
                 pending = None
-    result = execution.simulate(start["asset"], bars, orders, actions, start["settings"])
+    result = execution.simulate(start["asset"], bars, orders, actions, start["settings"], calendar=calendar)
     fills = {f["order"]: f for f in result["fills"]}
     matches = {m["id"]: m for m in result["orders"]}
     for entry in history:
@@ -63,11 +63,11 @@ def project(events):
                      match=match, fill=fills.get(i))
     return dict(summary=result["summary"], daily=result["equity"], flows=result["cashflows"],
                 orders=history, pending=pending, last=bars[-1], settings=start["settings"],
-                asset=start["asset"], calendar=start["calendar"])
+                asset=start["asset"], calendar=calendar.version)
 
 
-def replay(rows):
-    account = project(rows)
+def replay(rows, calendar):
+    account = project(rows, calendar)
     if account and rows[-1]["result"] != fingerprint(account):
         raise ValueError("模擬重播結果與原帳本不符，請核對執行版本")
     return account

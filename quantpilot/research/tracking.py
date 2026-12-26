@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from ..quant import catalog, models, tracking
 from ..quant.catalog import frozen
 from ..quant.models import walk
-from ..quant.tracking import journal, monitor
+from ..quant.tracking import calendars, journal, monitor
 from .ui_bundle import git_revision
 from . import backtests, market, quality, sessions
 
@@ -17,7 +17,7 @@ def captured(obj):
     return datetime.strptime(obj["stamp"], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
 
 
-def history(obj, basis, now, start=None, end=None):
+def history(obj, basis, now, start=None, end=None, *, calendar=sessions):
     region = obj["asset"]["market"]
     by_day, bad = {}, set()
     limit = min(obj["cutoff"], end or obj["cutoff"])
@@ -26,7 +26,7 @@ def history(obj, basis, now, start=None, end=None):
         stamp = quality.day(r.get("date"))
         if not stamp or stamp > limit or (start and stamp < start):
             continue
-        close = sessions.boundary(stamp,region)
+        close = calendar.boundary(stamp,region)
         if not close or close > supplied:
             continue
         if (not quality.positive(r.get("close")) or not quality.positive(r.get(basis))
@@ -45,6 +45,47 @@ def window(origin, region, now):
     if not sessions.boundary(origin,region) <= now < sessions.boundary(following,region,False):
         return "請在最近收盤後、下一交易日開盤前使用最新日線建立正式預測"
     return ""
+
+
+def terms(origin, region):
+    """Availability for every menu option, independent of model fitting."""
+    targets = {}
+    for unit, values in (("sessions", models.DAYS), ("months", models.HORIZONS)):
+        for length in values:
+            days = models.horizon(unit, length)
+            targets[f"{unit}-{length}"] = dict(days=days, target=models.target(origin, region, days))
+    return dict(origin=origin, market=region, calendar=sessions.VERSION,
+                through=max(sessions.CALENDARS[region]), targets=targets)
+
+
+def check_calendars(con, entries, region):
+    """Attach a read-only comparison. Approval is tied to one forecast and two schedules."""
+    previous, current = {}, None
+    for entry in entries:
+        f = entry["original"]
+        if current is None:
+            current = calendars.current(region)
+        token = (f["calendar"], f.get("calendarDigest"))
+        try:
+            if token not in previous:
+                previous[token] = calendars.load(con, region, *token)
+            old = previous[token]
+            if old.version == current.version:
+                if old.digest != current.digest:
+                    raise ValueError("同版日曆內容不符，請先核對本機備份")
+                continue
+            review = calendars.compare(old, current, f["origin"], f["target"],
+                                       signal=f["origin"], days=f["days"], target=f["target"])
+            due = old.boundary(f["target"], region)
+            if not due or due != datetime.fromisoformat(f["due"]):
+                review.update(reason="原始到期時間與封存日曆不符", compatible=False)
+            review["signature"] = catalog.digest([f["id"], review["signature"]])
+            review["approved"] = review["compatible"] and any(
+                r.get("calendarReview", {}).get("signature") == review["signature"] for r in entry["reviews"])
+        except ValueError as exc:
+            review = calendars.unavailable(f["calendar"], exc)
+        entry["calendarReview"] = review
+    return previous
 
 
 def preview(obj, data, now):
@@ -90,15 +131,15 @@ def preview(obj, data, now):
                 url=ref.get("url"), stamp=obj["stamp"], fingerprint=signature)
 
 
-def resolve(obj, f, now):
+def resolve(obj, f, now, *, calendar=sessions):
     region = obj["asset"]["market"]
     def failed(reason, state="排除"):
         return dict(state=state, reason=reason)
-    if f["calendar"]!=sessions.VERSION or f["currency"]!=obj["asset"]["currency"]:
+    if f["calendar"]!=calendar.VERSION or f["currency"]!=obj["asset"]["currency"]:
         return failed("交易日曆版本或幣別已改變")
     if reason := quality.price_block(obj, f["basis"], f["origin"], f["target"]):
         return failed(reason)
-    rows,bad = history(obj,f["basis"],now,f["origin"],f["target"])
+    rows,bad = history(obj,f["basis"],now,f["origin"],f["target"],calendar=calendar)
     if bad:
         return failed("區間內行情矛盾、無效或缺還原價格")
     if not rows or rows[-1]["date"]!=f["target"]:
@@ -133,7 +174,7 @@ def revalidate(root, data):
         entries = list(tracking.records(con,key,now).values())
         if not entries or monitor.assessment(entries)["signature"] != data["signature"]:
             raise ValueError("正式預測紀錄已改變，請重新載入")
-        failures, verified = [], []
+        failures, verified, saved = [], [], {}
         for entry in entries:
             if entry["state"] != "已結算":
                 continue
@@ -147,11 +188,15 @@ def revalidate(root, data):
                     raise ValueError("原始或結算快照時點不符")
                 if reason := quality.price_block(origin, f["basis"]):
                     raise ValueError(reason)
-                bars, bad = history(origin,f["basis"],datetime.fromisoformat(f["created"]))
+                token = (f["calendar"], f.get("calendarDigest"))
+                if token not in saved:
+                    saved[token] = calendars.load(con, origin["asset"]["market"], *token)
+                calendar = saved[token]
+                bars, bad = history(origin,f["basis"],datetime.fromisoformat(f["created"]),calendar=calendar)
                 if (not bars or bars[-1]["date"] != f["origin"] or bars[-1]["close"] != f["price"]
                         or f["origin"] in bad):
                     raise ValueError("基期收盤不符")
-                outcome = resolve(final,f,datetime.fromisoformat(settled["created"]))
+                outcome = resolve(final,f,datetime.fromisoformat(settled["created"]),calendar=calendar)
                 if outcome["state"] != "已結算" or any(settled.get(k)!=v for k,v in outcome.items()):
                     raise ValueError(outcome.get("reason") or "到期報酬或誤差不符")
                 verified.append([f["id"],settled["id"]])
@@ -166,7 +211,7 @@ def revalidate(root, data):
 
 def exchange(root, data):
     op, key = data.get("op"), data.get("key")
-    if op not in ("preview","issue","settle","correct","review","list","archive","open","revalidate") or not isinstance(key,str):
+    if op not in ("preview","issue","settle","correct","review","list","archive","open","revalidate","calendar","terms") or not isinstance(key,str):
         raise ValueError("請選擇標的及操作")
     now = clock()
     result = {}
@@ -177,8 +222,16 @@ def exchange(root, data):
         if not isinstance(data.get("run"),str):
             raise ValueError("請選擇比較試算")
         result["view"] = tracking.studies(root,key,data["run"])
-    elif op not in ("review","list"):
+    elif op not in ("review","list","calendar"):
         obj = backtests.packet(root,dict(key=key,stamp=data.get("stamp")))
+        if op=="terms":
+            basis = data.get("basis", "close")
+            if basis not in ("adjusted", "close"):
+                raise ValueError("價格口徑無效")
+            bars,_ = history(obj,basis,now)
+            if not bars:
+                raise ValueError("沒有已核對的收盤日，無法推算到期日")
+            return terms(bars[-1]["date"], obj["asset"]["market"])
         if op in ("preview","issue","archive"):
             result["view"] = preview(obj,data,now)
     if op not in ("preview","list","open"):
@@ -193,7 +246,7 @@ def exchange(root, data):
                 raise ValueError("預覽版本已變更，請重新載入")
             if op=="issue" and view["blocked"]:
                 raise ValueError(view["blocked"])
-        if op!="review":
+        if op not in ("review","calendar"):
             if captured(obj)>now:
                 raise ValueError("快照時間晚於系統時間")
             version = frozen.remember(root,obj)
@@ -210,30 +263,46 @@ def exchange(root, data):
                 block = window(view["origin"],obj["asset"]["market"],now)
                 if block:
                     raise ValueError(block)
-                changed = tracking.register(con,run,version,view,created)
+                calendar = calendars.current(obj["asset"]["market"])
+                calendars.remember(con, calendar)
+                changed = tracking.register(con,run,version,view,created,calendar.digest)
             else:
                 entries = tracking.records(con,key,now)
+                clocks = check_calendars(con, entries.values(), key[:2])
                 # Recheck frozen issuance data too, including legacy forecasts.
                 origin_blocks = {}
-                def settle(original):
+                def settle(entry):
+                    original = entry["original"]
+                    review = entry.get("calendarReview")
+                    if review and not review.get("approved"):
+                        return dict(state="排除", reason=review["reason"] or "日曆版本異動，請先確認接續")
                     identity = original["dataVersion"], original["basis"]
                     if identity not in origin_blocks:
                         origin_blocks[identity] = quality.price_block(frozen.read(con, identity[0]), identity[1])
                     if origin_blocks[identity]:
                         return dict(state="排除", reason="原始預測"+origin_blocks[identity])
-                    return resolve(obj, original, now)
+                    token = original["calendar"], original.get("calendarDigest")
+                    return resolve(obj, original, now, calendar=clocks[token])
 
                 if op=="settle":
                     changed = 0
                     for entry in entries.values():
                         if entry["state"] not in ("已結算","待到期"):
-                            outcome = settle(entry["original"])
+                            outcome = settle(entry)
                             changed += tracking.append(con,run,version,entry,outcome,created)
                 else:
                     entry = entries.get(data.get("id"))
                     if not entry:
                         raise ValueError("找不到原始預測")
-                    if op=="review":
+                    if op=="calendar":
+                        review = entry.get("calendarReview")
+                        if not review or not review["compatible"] or review.get("approved"):
+                            raise ValueError("無可確認的日曆接續，請核對差異")
+                        if data.get("signature") != review["signature"]:
+                            raise ValueError("日曆核對內容已變更，請重新載入")
+                        changed = int(tracking.review(con,run,entry,
+                            "確認接續日曆 "+review["before"]+" → "+review["after"]+"，到期日不變",created,review))
+                    elif op=="review":
                         changed = int(tracking.review(con,run,entry,reason.strip(),created))
                     else:
                         if entry["state"]!="已結算":
@@ -241,7 +310,7 @@ def exchange(root, data):
                         prior = entry["history"][-1]
                         if data.get("previous")!=prior["id"] or obj["stamp"]<=prior["stamp"]:
                             raise ValueError("更正需使用較新快照並核對上次結算")
-                        outcome = settle(entry["original"])
+                        outcome = settle(entry)
                         if outcome["state"] != "已結算":
                             raise ValueError("更正未採用，"+outcome["reason"])
                         changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
@@ -250,5 +319,8 @@ def exchange(root, data):
     if comparison := result.get("view", {}).get("comparison"):
         result["rankings"] = walk.rankings(comparison)
     entries = tracking.ledger(root,key,now)
+    if entries:
+        with backtests.connection(root) as con:
+            check_calendars(con, entries, key[:2])
     return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries),
                 monitor=monitor.assessment(entries), validations=journal.load(root,key,"revalidate"), asof=now.isoformat())
