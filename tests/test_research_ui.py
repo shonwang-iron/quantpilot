@@ -142,8 +142,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 24)
-        for path in ("/datahealth.js", "/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
+        self.assertEqual(page.count("sha256-"), 25)
+        for path in ("/transfer.js", "/datahealth.js", "/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
                      "/reviewboard.js", "/analytics.js", "/scenario.js", "/quant.js", "/guide.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
@@ -177,6 +177,19 @@ class UITests(unittest.TestCase):
             self.assertEqual(result["diskBuild"], "new-build")
         with patch.object(ui_bundle, "build_id", side_effect=OSError()):
             self.assertIsNone(json.loads(self.request("GET", "/api/version")[1])["diskBuild"])
+
+    def test_portable_backup_requires_explicit_confirmation_and_idle_service(self):
+        path = "/api/transfer"
+        payload = dict(op="export",confirm=True)
+        self.assertEqual(self.request("POST",path,payload)[0],403)
+        self.assertEqual(self.post(path,dict(op="export"))[0],400)
+        self.assertEqual(self.post(path,dict(payload,browser={"qp:theme":"dark"}))[0],400)
+        self.assertEqual(self.post(path,dict(op="switch",id="../bad",confirm=True))[0],400)
+        with patch.object(self.server.backtests,"running",return_value=True):
+            self.assertEqual(self.post(path,payload)[0],409)
+        status,body = self.post(path,dict(op="status"))
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["active"],"original")
 
     def test_backup_read_only_status_confirmation_and_busy_guard(self):
         from quantpilot.quant import catalog

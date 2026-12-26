@@ -105,8 +105,8 @@ async function loadReports() {
 }
 let target = null, digest = "", manualBusy = false;
 let presets = {}, draftWritten = false;
-const draftKey = item => "qp:draft:v1:" + item.url;
-const preferences = modes => "qp:modes:v1:" + (modes.etf ? "etf" : "stock");
+const draftKey = item => storageKey("qp:draft:v1:" + item.url);
+const preferences = modes => storageKey("qp:modes:v1:" + (modes.etf ? "etf" : "stock"));
 function readLocal(key) {
   try { return JSON.parse(localStorage.getItem(key)); }
   catch { return null; }
@@ -360,6 +360,10 @@ function initMaintenance(){
   backup.onclick=()=>inspect(true);
 }
 initMaintenance();
+if(environmentId!=="original"){
+  $("active-environment").hidden=false;
+  $("active-environment").textContent="目前使用還原環境 "+environmentId.slice(0,8)+"。新增紀錄保存在此環境，可至資料管理中心切回原環境。";
+}
 initDesk();
 qpService.loaded();
 updateStatus().then(loadReports).catch(error => showError(error.message));

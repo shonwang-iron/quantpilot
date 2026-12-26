@@ -41,7 +41,7 @@ const researchContext = (()=>{
     active={...(same?active:{}),key:item.key,stamp:item.stamp,...patch};
     $("instrument").value=item.key;
     const url=location.hash.includes("?")?href(pageKey()):location.href;
-    history.replaceState({research:active},"",url);
+    history.replaceState({research:active,showTransfer:pageKey()==="data"&&history.state?.showTransfer},"",url);
     const label=$("context-label");
     label.hidden=!["dashboard","backtest","tracking","paper","decision","events"].includes(pageKey());
     label.textContent=[item.key,formatStamp(item.stamp),item.latest?"最新快照":"歷史快照",
@@ -735,11 +735,11 @@ async function drawCompare(){
 }
 function initDesk(){
   initGuide();
-  try{document.documentElement.dataset.theme=localStorage.getItem("qp:theme")||"light";}catch{}
+  try{document.documentElement.dataset.theme=localStorage.getItem(storageKey("qp:theme"))||"light";}catch{}
   $("theme").onclick=()=>{
     const root=document.documentElement;
     root.dataset.theme=root.dataset.theme==="dark"?"light":"dark";
-    try{localStorage.setItem("qp:theme",root.dataset.theme);}catch{}
+    try{localStorage.setItem(storageKey("qp:theme"),root.dataset.theme);}catch{}
   };
   $("new-study").onclick=()=>{$("launch").hidden=false;$("query").focus();};
   $("hide-study").onclick=()=>{$("launch").hidden=true;};

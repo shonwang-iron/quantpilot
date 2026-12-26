@@ -161,6 +161,7 @@ const dataHealth=(()=>{
     status.textContent="健檢完成 "+count+" 檔"+(errors?" · 無法核對 "+errors+" 檔":"");
   }
   function load(){
+    transferDesk.load();
     setOptions(el("key"),latestItems().map(i=>[i.key,symbolName(i)]),researchContext.value.key);
     if(incoming){
       el("scope").value="one";el("period").value="strategy";el("mode").value="gaps";
@@ -181,5 +182,5 @@ const dataHealth=(()=>{
     };
     reset();
   }
-  return {load,fromStrategy};
+  return {load,fromStrategy,activeConfig};
 })();
