@@ -15,7 +15,7 @@ const trackingPage=(()=>{
     node.append(element("summary",title),...children);return node;
   }
   const palette=["var(--accent)","var(--risk)","var(--base)"];
-  let currentInstrument=null;
+  let refreshPending=false;
   let view=null, doc=null, selection="median", initialized=false, busy=false, forward=false, limit=60;
   function chart(title,scope,series,names,source,asof,fan=false){
     const box=card(title);
@@ -113,8 +113,7 @@ const trackingPage=(()=>{
     grid.append(box);
     if(fan.reason){
       const empty=card("蒙地卡羅扇形圖");
-      const link=element("a","到研究總覽檢查行情缺口");link.href="#overview";
-      link.onclick=()=>{$("instrument").value=v.key;};
+      const link=element("a","到研究總覽檢查行情缺口");link.href=researchContext.href("overview",{key:v.key,stamp:v.stamp});
       empty.append(p(fan.reason),link);grid.append(empty);
     }else grid.append(chart("蒙地卡羅扇形圖",fan.start+" 至 "+fan.end+" · "+num(fan.paths)+" 條路徑 · 每塊 "+fan.block+
       " 日 · 種子 "+fan.seed+"。深色 P25～75，淺色 P5～95，實線中位數。",fan.points.map(r=>({label:"第 "+r.day+" 日",values:r.values})),
@@ -299,7 +298,7 @@ const trackingPage=(()=>{
     if(busy)return;
     const key=el("key").value,stamp=latestItems().find(r=>r.key===key)?.stamp;
     const status=el("status");
-    if(op==="preview"){
+    if(op==="preview"||op==="open"){
       doc=view=null;el("info").textContent="";el("study").replaceChildren();el("ledger").replaceChildren();
     }
     lock(true);status.className="muted";status.textContent="正在核對本機資料…";
@@ -308,13 +307,16 @@ const trackingPage=(()=>{
       const [unit,length]=el("term").value.split("-");
       const params={key,stamp,unit,length:Number(length),basis:el("basis").value,extra:unit==="sessions"?el("extra").value:"none"};
       const response=await request("/api/tracking",{...params,op,confirm:op!=="preview",fingerprint:view?.fingerprint,...extra});
+      if(pageKey()==="tracking"&&researchContext.value.key===key&&response.view?.stamp===stamp){
+        researchContext.select(researchContext.current(),{basis:response.view.basis,study:response.view.archived||""});
+      }
       doc=response;
       setOptions(el("history"),response.studies?.length?response.studies.map(s=>[s.run,s.term+" · "+new Date(s.created).toLocaleString("zh-TW")+" · "+s.run.slice(0,8)]):[["","尚未封存"]],response.run||extra.run);
       if(response.view){
         view=response.view;
         if(view.archived){el("term").value=view.unit+"-"+view.length;el("basis").value=view.basis;el("extra").value=view.recipe?.extra||"none";}
         study();
-        el("info").textContent=view.archived?"正在查看封存試算 "+view.archived+"。請重新試算後再建立正式預測。":(view.blocked?view.blocked+"。":"")+"只在確認後登記可用模型。更新研究後手動核對到期結果，重複核對不重複計分。";
+        el("info").textContent=view.archived?"正在查看封存試算 "+view.archived+" · 原快照 "+view.stamp+"。請用最新快照重新試算後再建立正式預測。":(view.blocked?view.blocked+"。":"")+"只在確認後登記可用模型。更新研究後手動核對到期結果，重複核對不重複計分。";
       }else if(view)doc.view=view;
       ledger();
       if(op!=="preview")tab(!["open","archive"].includes(op));
@@ -324,12 +326,18 @@ const trackingPage=(()=>{
       if(op==="preview"&&key){
         try{doc=await request("/api/tracking",{op:"list",key});ledger();tab(true);}catch{doc=null;}
       }
-    }finally{lock(false);}
+    }finally{
+      lock(false);
+      if(refreshPending){refreshPending=false;if(pageKey()==="tracking")trackingPage();}
+    }
   }
   return async ()=>{
-    if(busy)return;
+    if(busy){refreshPending=true;return;}
     if(!initialized){
-      for(const k of ["key","term","basis","extra"])el(k).onchange=()=>{tab(false);perform("preview");};
+      for(const k of ["key","term","basis","extra"])el(k).onchange=()=>{
+        researchContext.choose(el("key").value,{basis:el("basis").value,study:""});
+        tab(false);perform("preview");
+      };
       el("preview").onclick=()=>{tab(false);perform("preview");};
       el("archive").onclick=()=>perform("archive");
       el("open").onclick=()=>perform("open",{run:el("history").value});
@@ -350,11 +358,10 @@ const trackingPage=(()=>{
       };
       initialized=true;
     }
-    const instrument=$("instrument").value;
-    const selected=currentInstrument!==instrument?instrument:el("key").value;
-    currentInstrument=instrument;
+    const {key:selected,basis:priceBasis,study:studyRun}=researchContext.value;
+    el("basis").value=priceBasis==="close"?"close":"adjusted";
     el("history").onchange=()=>lock(busy);
     setOptions(el("key"),latestItems().filter(r=>["股票","ETF"].includes(r.latest.type)).map(r=>[r.key,symbolName(r)]),selected);
-    tab(forward);await perform("preview");
+    tab(forward);await perform(studyRun?"open":"preview",studyRun?{run:studyRun}:{});
   };
 })();

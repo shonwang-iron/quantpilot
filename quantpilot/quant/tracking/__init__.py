@@ -67,8 +67,10 @@ def studies(root, key, run=None):
         with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as con:
             if con.execute("SELECT 1 FROM sqlite_master WHERE name='forecast_studies'").fetchone():
                 if run is None:
-                    return [dict(run=r,term=t,created=d) for r,t,d in con.execute(
-                        "SELECT run_id,term,created FROM forecast_studies WHERE asset=? ORDER BY rowid DESC",(key,))]
+                    return [dict(run=r,term=t,created=d,stamp=s) for r,t,d,s in con.execute(
+                        "SELECT a.run_id,a.term,a.created,f.stamp FROM forecast_studies a "
+                        "JOIN frozen_inputs f ON f.version=a.version AND f.asset=a.asset "
+                        "WHERE a.asset=? ORDER BY a.rowid DESC",(key,))]
                 row = con.execute("SELECT result,content_zlib,version FROM forecast_studies "
                                   "JOIN objects ON objects.id=result WHERE asset=? AND run_id=?",(key,run)).fetchone()
                 if row:

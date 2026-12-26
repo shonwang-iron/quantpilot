@@ -184,6 +184,8 @@ def exchange(root, request, *, packet_only=False):
                       checks=result["rows"], warning=warning)
         if report.get("quality", {}).get("blocks"):
             packet["qualityBlocks"] = report["quality"]["blocks"]
+        if issues := quality.price_issues(packet):
+            packet["qualityIssues"] = issues
         if packet_only:
             return packet
         return dict(result, frozen=frozen.remember(root, packet))

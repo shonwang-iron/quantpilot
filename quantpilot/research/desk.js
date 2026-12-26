@@ -3,7 +3,69 @@
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0;
 const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", decision:"決策摘要", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", paper:"模擬交易", lab:"研究工具"};
-const pageKey = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+// One context per browser history entry. Do not store editor content in URLs.
+const route = () => location.hash.slice(1).split("?")[0];
+const pageKey = () => Object.hasOwn(pages,route()) ? route() : "overview";
+const researchContext = (()=>{
+  let active={};
+  const fields=["key","stamp","run","version","basis","study"];
+  const current=()=>reportItems.find(i=>i.key===active.key&&i.stamp===active.stamp);
+  function href(page,ctx=active){
+    const query=new URLSearchParams();
+    for(const k of fields)if(ctx[k])query.set(k,ctx[k]);
+    return "#"+page+(query.size?"?"+query:"");
+  }
+  function select(item,patch={}){
+    if(!item)return;
+    const same=item.key===active.key&&item.stamp===active.stamp;
+    active={...(same?active:{}),key:item.key,stamp:item.stamp,...patch};
+    $("instrument").value=item.key;
+    const url=location.hash.includes("?")?href(pageKey()):location.href;
+    history.replaceState({research:active},"",url);
+    const label=$("context-label");
+    label.hidden=!["dashboard","backtest","tracking","paper","decision","events"].includes(pageKey());
+    label.textContent=[item.key,formatStamp(item.stamp),item.latest?"最新快照":"歷史快照",
+      active.run?"回測 "+active.run.slice(0,10):"",active.version?"凍結 "+active.version.slice(0,10):"",
+      active.basis?(active.basis==="close"?"預測採收盤價":"預測採還原報酬"):""].filter(Boolean).join(" · ");
+  }
+  function choose(key,patch){
+    select(latestItems().find(i=>i.key===key),patch);
+  }
+  function sync(page){
+    const params=new URLSearchParams(location.hash.split("?")[1]);
+    const explicit=params.has("key");
+    const previous=history.state?.research||active;
+    const wanted=explicit?Object.fromEntries(fields.filter(k=>params.has(k)).map(k=>[k,params.get(k)])):previous;
+    const latest=latestItems().find(i=>i.key===wanted.key);
+    const item=wanted.stamp?archived(wanted.key).find(i=>i.stamp===wanted.stamp):latest;
+    const notice=$("context-notice");
+    notice.replaceChildren();notice.hidden=true;
+    $("context-label").hidden=true;
+    if(!reportItems.length){active={};return true;}
+    const target=item||latestItems()[0];
+    let message="";
+    if(explicit&&(!wanted.key||(wanted.basis&&!["close","adjusted"].includes(wanted.basis))))
+      message="研究連結的標的或價格口徑無效。";
+    else if(!item&&wanted.key)message="找不到指定的標的或快照，請重新選擇。";
+    else if(!target.latest&&["overview","tracking","paper","events"].includes(page))
+      message="此頁需使用最新快照。請確認後再切換版本。";
+    else if(["backtest","dashboard","tracking","paper","events"].includes(page)&&
+            !["股票","ETF"].includes(latestItems().find(i=>i.key===target.key)?.latest.type))
+      message="此功能只支援股票與 ETF，請另選標的。";
+    if(message){
+      notice.hidden=false;
+      const picker=element("select");picker.setAttribute("aria-label","切換至可用的最新快照");
+      setOptions(picker,[["","選擇最新研究"],...latestItems().filter(i=>page==="overview"||["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)])]);
+      picker.onchange=()=>{if(picker.value)location.hash=href(page,{key:picker.value});};
+      notice.append(element("p",(wanted.key||"")+" · "+message),picker);
+      return false;
+    }
+    active={};
+    select(target,wanted);
+    return true;
+  }
+  return {select,choose,sync,current,href,get value(){return active;}};
+})();
 const codeOf = item => item.key.slice(3);
 const num = value => Number.isFinite(value) ? value.toLocaleString("zh-TW",{maximumFractionDigits:2}) : "—";
 const latestItems = () => reportItems.filter(v=>v.latest);
@@ -31,14 +93,20 @@ function setOptions(select, pairs, value) {
 }
 function navigate(scroll=true) {
   const page=pageKey();
+  const allowed=researchContext.sync(page);
   $("title").textContent=pages[page];
   document.querySelectorAll("#nav a").forEach(a=>a.setAttribute("aria-current",a.hash==="#"+page?"page":"false"));
-  document.querySelectorAll(".view").forEach(v=>v.hidden=v.id!==(page==="assistant"?"archive":page));
+  document.querySelectorAll(".view").forEach(v=>v.hidden=!allowed||v.id!==(page==="assistant"?"archive":page));
   $("archive-title").textContent=page==="assistant"?"選擇要交給 AI 分析的報告":"所有報告";
-  $("manual").hidden=page!=="assistant" || !target;
+  $("manual").hidden=page!=="assistant" || !target || target.url!==researchContext.current()?.url;
   $("pending-section").hidden=!["overview","assistant"].includes(page)||!$("pending").childElementCount;
+  if(!allowed)return;
   const ready=page==="overview"?drawOverview():null;
-  if(page==="compare") drawCompare();
+  if(page==="compare"){
+    const key=researchContext.value.key;
+    if($("compare-key").value!==key){$("compare-key").value=key;compareOptions();}
+    drawCompare();
+  }
   if(page==="watch") drawWatch();
   if(page==="decision") decisionPage.load();
   if(page==="dashboard") dashboardPage();
@@ -128,10 +196,7 @@ function renderDesk() {
   const pairs=latestItems().map(i=>[i.key,symbolName(i)]);
   const old=$("instrument").value;
   setOptions($("instrument"),pairs,old);
-  const counts=new Map();
-  for(const item of reportItems)counts.set(item.key,(counts.get(item.key)||0)+1);
-  const available=pairs.filter(([key])=>counts.get(key)>1);
-  setOptions($("compare-key"),available,$("compare-key").value);
+  setOptions($("compare-key"),pairs,$("compare-key").value);
   compareOptions(true);
   if(!pairs.length)$("launch").hidden=false;
   navigate(false);
@@ -657,8 +722,8 @@ function initDesk(){
   };
   $("new-study").onclick=()=>{$("launch").hidden=false;$("query").focus();};
   $("hide-study").onclick=()=>{$("launch").hidden=true;};
-  $("instrument").onchange=drawOverview;
-  $("compare-key").onchange=()=>{compareOptions();drawCompare();};
+  $("instrument").onchange=()=>{researchContext.choose($("instrument").value);return drawOverview();};
+  $("compare-key").onchange=()=>{researchContext.choose($("compare-key").value);compareOptions();drawCompare();};
   $("older").onchange=$("newer").onchange=drawCompare;
   for(const id of ["search","market","filter"])$(id).oninput=()=>{reportLimit=20;drawArchive();};
   $("more").onclick=()=>{reportLimit+=20;drawArchive();};

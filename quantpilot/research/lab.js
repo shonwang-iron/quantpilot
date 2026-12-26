@@ -92,23 +92,32 @@ async function labRun(){
     if($("lab-news").value.trim())data.news=$("lab-news").value;
   }
   labReset();labBusy(true);status.className="";status.textContent="本機分析中，首次載入模型可能需要一些時間…";
-  try{labResults(await request("/api/lab",data));status.textContent="分析完成";}
+  try{
+    const response=await request("/api/lab",data);
+    if(source!==$("lab-source").value)return;
+    labResults(response);status.textContent="分析完成";
+  }
   catch(e){status.textContent=e.message;status.className="lab-warn";}
   finally{labBusy(false);}
 }
+const labDrafts=new Map();
 function drawLab(){
   const source=$("lab-source"), previous=source.value;
-  const selectedItem=latestItems().find(r=>r.key===$("instrument").value);
-  const initial=previous||(selectedItem?selectedItem.key+"/"+selectedItem.stamp:"");
+  const selectedItem=researchContext.current();
+  const initial=selectedItem?selectedItem.key+"/"+selectedItem.stamp:"demo";
   setOptions(source,[...reportItems.map(r=>[r.key+"/"+r.stamp,symbolName(r)+" · "+formatStamp(r.stamp)]),["demo","合成示範（無投資意義）"]],initial);
   if(source.dataset.ready){
-    if(source.value!==previous){$("lab-news").value="";labReset();}
+    if(source.value!==previous){$("lab-news").value=labDrafts.get(source.value)||"";labReset();}
     return;
   }
   source.dataset.ready="true";
   setOptions($("lab-engine"),Object.entries(labEngines),"rules");
   setOptions($("lab-task"),Object.entries(labTasks),"sentiment");
-  source.onchange=()=>{$("lab-news").value="";labReset();};
+  source.onchange=()=>{
+    researchContext.select(reportItems.find(r=>r.key+"/"+r.stamp===source.value));
+    $("lab-news").value=labDrafts.get(source.value)||"";labReset();
+  };
+  $("lab-news").addEventListener("input",()=>labDrafts.set(source.value,$("lab-news").value));
   for(const id of ["engine","task","cost","news"])$("lab-"+id).oninput=labReset;
   $("lab-cost").required=true;
   $("lab-start").onclick=labRun;$("lab-check").onclick=labCheck;

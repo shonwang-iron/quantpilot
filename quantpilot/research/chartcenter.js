@@ -214,12 +214,12 @@ const dashboardPage=(()=>{
   const state={},cache=new Map();
   let id=1,sequence=0;
   async function load(){
-    const token=++sequence,item=latestItems().find(t=>t.key===field("key").value);
+    const token=++sequence,item=researchContext.current();
     const controls=field("options"),result=field("result");
     const category=chartData.categories[id];
     controls.replaceChildren();
     function destination(page){
-      field("link").href="#"+page;
+      field("link").href=researchContext.href(page);
       field("link").textContent="前往"+pages[page]+" ↗";
     }
     destination(item?category:"overview");
@@ -231,7 +231,11 @@ const dashboardPage=(()=>{
       control.id="db-"+key;
       setOptions(control,options,state[key]??fallback);
       state[key]=control.value;
-      control.onchange=()=>{state[key]=control.value;if(key==="kind"||key==="window")delete state.event;load();};
+      control.onchange=()=>{
+        state[key]=control.value;
+        if(key==="run")researchContext.select(item,{run:control.value,version:""});
+        if(key==="basis"||key==="study")researchContext.select(item,{[key]:control.value});
+        if(key==="kind"||key==="window")delete state.event;load();};
       label.append(control);controls.append(label);
       return control.value;
     }
@@ -247,8 +251,13 @@ const dashboardPage=(()=>{
     }
     try{
       if(!item)throw Error("請先新增股票或 ETF 研究。");
-      const data=await chartData.get(id,item,pick,read);
-      if(token===sequence){if(id===1&&!data.run)destination("overview");present(data);}
+      const data=await chartData.get(id,item,pick,read,researchContext.value);
+      if(token!==sequence||pageKey()!=="dashboard"||researchContext.current()!==item)return;
+      if(category==="backtest"){
+        researchContext.select(item,{run:data.run||"",version:data.run?data.version:""});
+        destination(data.run?"backtest":"overview");
+      }
+      present(data);
     }catch(e){
       if(token!==sequence)return;
       if(id===1&&!state.run)destination("overview");
@@ -259,12 +268,16 @@ const dashboardPage=(()=>{
   return function(){
     const items=latestItems().filter(r=>["股票","ETF"].includes(r.latest.type));
     const key=field("key"),list=field("list"),mobile=field("chart");
-    setOptions(key,items.map(i=>[i.key,symbolName(i)]),key.value||$("instrument").value);
+    const context=researchContext.value;
+    setOptions(key,items.map(i=>[i.key,symbolName(i)]),context.key);
+    Object.assign(state,{run:context.run||undefined,study:context.study||"",basis:context.basis||"adjusted"});
+    delete state.event;
     key.onchange=()=>{
-      for(const k of ["run","study","event"])delete state[k];
+      researchContext.choose(key.value);
+      for(const k of Object.keys(state))delete state[k];
       cache.clear();load();
     };
-    field("link").onclick=()=>{if(key.value)$("instrument").value=key.value;};
+
     const options=chartData.titles.slice(1).map((_,i)=>[String(i+1),label(i+1)]);
     setOptions(mobile,options,String(id));
     mobile.onchange=()=>{id=+mobile.value;load();};

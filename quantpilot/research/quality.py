@@ -90,6 +90,90 @@ def clean(rows, today):
     return [by_day[k] for k in sorted(by_day)], sorted(problems)
 
 
+# Keep the legacy block strings readable in archived snapshots. A raw-close
+# disagreement also invalidates adjusted forecasts (they use a raw anchor).
+CONFLICT = "同日未還原收盤價相差超過 0.5%"
+UNADJUSTED = "日線缺少還原價，無法排除除息或分割影響"
+JUMP = "相鄰還原價變動超過 50%，需核對"
+
+
+def price_issues(obj):
+    """Locate quality blocks on the original input, including pre-quality packets."""
+    data, cutoff = obj["data"], obj["cutoff"]
+    blocks = set(obj.get("qualityBlocks") or [])
+    issues = []
+
+    def add(reason, stamp=None, basis="both", previous=None):
+        issues.append(dict(reason=reason, date=stamp, basis=basis, previous=previous))
+
+    quote = data.get("quote") or {}
+    official = day(quote.get("date"))
+    if not blocks and not official:
+        return []
+    rows = {}
+    for row in data.get("prices", []):
+        stamp = day(row.get("date"))
+        if not stamp or stamp > cutoff:
+            continue
+        if stamp == official and positive(quote.get("price")) and positive(row.get("close")):
+            if abs(row["close"]/quote["price"]-1) > .005:
+                add(CONFLICT, stamp)
+        if not blocks:
+            continue
+        if "日線日期或價格無效" in blocks:
+            if not positive(row.get("close")):
+                add("日線日期或價格無效", stamp)
+            elif not positive(row.get("adjusted")):
+                add("日線日期或價格無效", stamp, "adjusted")
+        if "同日有矛盾日線" in blocks and stamp in rows:
+            for k in ("close", "adjusted"):
+                if rows[stamp].get(k) != row.get(k):
+                    add("同日有矛盾日線", stamp, "both" if k == "close" else k)
+                    break
+        if UNADJUSTED in blocks and row.get("unadjusted"):
+            add(UNADJUSTED, stamp, "adjusted")
+        rows[stamp] = row
+    if JUMP in blocks:
+        dates = sorted(d for d, row in rows.items() if positive(row.get("adjusted")))
+        for a, b in zip(dates, dates[1:]):
+            if abs(rows[b]["adjusted"]/rows[a]["adjusted"]-1) > .5:
+                add(JUMP, b, "adjusted", a)
+    if "近期日線缺漏，暫停計算" in blocks:
+        for gap in (data.get("alignment") or {}).get("gaps") or []:
+            if day(gap):
+                add("近期日線缺漏，暫停計算", day(gap))
+    # A source-wide disclaimer covers every day even when some rows have flags.
+    if UNADJUSTED in blocks and any(s.get("kind") == "價格" and "未還原" in s.get("title", "")
+                                     for s in data.get("sources", [])):
+        add(UNADJUSTED, basis="adjusted")
+    for reason in sorted(blocks - {i["reason"] for i in issues}):
+        if reason in (UNADJUSTED, JUMP):
+            add(reason, basis="adjusted")
+        elif reason == CONFLICT or reason.startswith(("官方收盤日", "行情逾", "日線末日")):
+            add(reason, official if reason == CONFLICT and official else cutoff)
+        else:
+            add(reason)  # Unknown legacy blocks must not silently pass.
+    return issues
+
+
+def price_block(obj, basis, start=None, end=None):
+    issues = obj.get("qualityIssues")
+    if issues is None:
+        issues = price_issues(obj)
+    reasons = []
+    for issue in issues:
+        if issue["basis"] not in ("both", basis):
+            continue
+        stamp = issue["date"]
+        if stamp and ((start and (issue["previous"] or stamp) < start) or (end and stamp > end)):
+            continue
+        reasons.append((stamp+" " if stamp else "") + issue["reason"])
+    if not reasons:
+        return ""
+    label = "還原報酬" if basis == "adjusted" else "未還原收盤"
+    return label + "行情需核對，" + "、".join(dict.fromkeys(reasons))
+
+
 def assess(asset, data, errors=(), today=None):
     today = today or date.today()
     rows, blocks = clean(data.get("prices", []), today.isoformat())
@@ -110,7 +194,7 @@ def assess(asset, data, errors=(), today=None):
         if not rows or rows[-1]["date"] != official:
             blocks.append("官方收盤日缺少對應日線")
         elif abs(rows[-1]["close"] / price - 1) > .005:
-            blocks.append("同日未還原收盤價相差超過 0.5%")
+            blocks.append(CONFLICT)
         elif end != official:
             reason += "，截去較新的未核對日線"
     else:
@@ -147,9 +231,9 @@ def assess(asset, data, errors=(), today=None):
         blocks.append("缺少可用日線")
     if any(r.get("unadjusted") for r in rows) or any(
             "未還原" in s.get("title", "") for s in data.get("sources", []) if s.get("kind") == "價格"):
-        blocks.append("日線缺少還原價，無法排除除息或分割影響")
+        blocks.append(UNADJUSTED)
     if any(abs(b["adjusted"]/a["adjusted"] - 1) > .5 for a, b in zip(rows, rows[1:])):
-        blocks.append("相鄰還原價變動超過 50%，需核對")
+        blocks.append(JUMP)
     if bench_errors or any(r.get("unadjusted") for r in bench):
         warnings.append("大盤日線異常，略過相對報酬")
         bench = []

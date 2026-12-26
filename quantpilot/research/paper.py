@@ -18,8 +18,8 @@ def inputs(root, key, stamp, now):
     if not isinstance(stamp, str):
         raise ValueError("請先建立研究快照")
     obj = backtests.packet(root, dict(key=key, stamp=stamp))
-    if obj.get("qualityBlocks"):
-        raise ValueError("研究行情需先核對，" + "、".join(map(str, obj["qualityBlocks"])))
+    if reason := quality.price_block(obj, "close"):
+        raise ValueError(reason)
     if tracking.captured(obj) > now:
         raise ValueError("快照晚於目前時間，請核對時鐘")
     region = obj["asset"]["market"]

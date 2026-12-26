@@ -36,7 +36,7 @@ global.formatStamp=String;
 const {report,forecast,events,risk}=JSON.parse(fs.readFileSync(0,"utf8"));
 const item={key:report.config.key,stamp:events.stamp};
 const pick=(key,title,pairs,initial)=>initial??pairs[0][0];
-const runs=[{key:item.key,run:report.run,created:report.created}];
+const runs=[{key:item.key,stamp:item.stamp,run:report.run,created:report.created}];
 function read(path,params){
   if(path==="/api/backtest")return params.op==="list"?runs:report;
   if(path==="/api/tracking")return forecast;
@@ -61,6 +61,9 @@ function read(path,params){
   await assert.rejects(chartData.get(16,item,pick,read),/切分驗證/);
   events.trace.forEach(r=>r.cycle=null);
   await assert.rejects(chartData.get(9,item,pick,read),/連續三季/);
+  await assert.rejects(chartData.get(2,item,pick,read,{run:"wrong"}),/不屬於目前標的/);
+  runs[0].stamp="old";
+  await assert.rejects(chartData.get(2,item,pick,read),/還沒有保存的回測/);
   runs.length=0;
   await assert.rejects(chartData.get(18,item,pick,read),/還沒有保存的回測/);
 })().catch(e=>{console.error(e);process.exitCode=1;});

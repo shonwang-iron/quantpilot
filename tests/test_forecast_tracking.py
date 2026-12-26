@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quantpilot.quant import catalog, models
-from quantpilot.research import analysis, evaluation, sessions, tracking
+from quantpilot.research import analysis, evaluation, quality, sessions, tracking
 
 
 def prices(n=150, region="TW"):
@@ -123,6 +123,77 @@ class ForwardTests(unittest.TestCase):
     def issue(self):
         v = self.call("preview")["view"]
         return self.call("issue",fingerprint=v["fingerprint"])
+
+    def conflict(self):
+        path = self.root/self.payload["key"]/self.payload["stamp"]/"report.json"
+        doc = json.loads(path.read_text())
+        data = doc["research"]["data"]
+        data["quote"] = dict(date=doc["date"], price=150)
+        doc["quality"] = quality.assess(doc["asset"], data, today=date.fromisoformat(doc["date"]))[2]
+        path.write_text(json.dumps(doc))
+
+    def test_quality_blocks_both_bases_without_registering(self):
+        self.conflict()
+        for basis in ("close", "adjusted"):
+            self.payload["basis"] = basis
+            view = self.call("preview")["view"]
+            self.assertIn("0.5%", view["blocked"])
+            self.assertIn(view["origin"], view["blocked"])
+            with self.assertRaisesRegex(ValueError, "0.5%"):
+                self.issue()
+        self.assertFalse(self.call("list")["entries"])
+
+    def test_exclusion_retry_and_reject_conflicted_correction(self):
+        self.issue()
+        self.snapshot(125)
+        self.conflict()
+        blocked = self.call("settle")
+        self.assertTrue(all(e["state"] == "排除" for e in blocked["entries"]))
+        self.assertTrue(all(g["stats"]["n"] == 0 for g in blocked["groups"]))
+        self.assertEqual(self.call("settle")["changed"], 0)
+        self.snapshot(125, minutes=6)
+        entry = self.call("settle")["entries"][0]
+        self.assertIn("0.5%", entry["history"][0]["reason"])
+        self.assertEqual(entry["state"], "已結算")
+        self.snapshot(125, minutes=7)
+        self.conflict()
+        with self.assertRaisesRegex(ValueError, "0.5%"):
+            self.call("correct", id=entry["original"]["id"], previous=entry["history"][-1]["id"], reason="更正")
+        self.assertEqual(self.call("list")["entries"][0], entry)
+
+    def test_adjusted_only_and_legacy_origin_revalidation(self):
+        obj = tracking.backtests.packet(self.root, self.payload)
+        obj["qualityBlocks"] = [quality.UNADJUSTED]
+        self.assertIn("缺少還原價", tracking.preview(obj, self.payload, self.now)["blocked"])
+        self.assertFalse(tracking.preview(obj, dict(self.payload, basis="close"), self.now)["blocked"])
+        # Simulate a pre-fix issuance that did not consult snapshot quality blocks.
+        self.conflict()
+        with patch.object(quality, "price_block", return_value=""):
+            self.issue()
+            self.snapshot(125)
+            legacy = self.call("settle")
+        self.assertTrue(all(e["state"] == "已結算" for e in legacy["entries"]))
+        result = self.call("revalidate", prior=None, signature=legacy["monitor"]["signature"])
+        validation = result["validations"][-1]
+        self.assertEqual(len(validation["failures"]), 3)
+        self.assertTrue(all("0.5%" in row["reason"] for row in validation["failures"]))
+        self.assertFalse(validation["verified"])
+        self.assertEqual(result["entries"], legacy["entries"])
+
+    def test_old_issue_with_conflict_cannot_receive_new_score(self):
+        self.conflict()
+        with patch.object(quality, "price_block", return_value=""):
+            self.issue()
+        self.snapshot(125)
+        outcome = self.call("settle")
+        self.assertTrue(all(e["state"] == "排除" for e in outcome["entries"]))
+        self.assertTrue(all("原始預測" in e["history"][0]["reason"] for e in outcome["entries"]))
+
+    def test_later_conflict_does_not_block_earlier_maturity(self):
+        self.issue()
+        self.snapshot(126)
+        self.conflict()
+        self.assertTrue(all(e["state"] == "已結算" for e in self.call("settle")["entries"]))
 
     def test_preview_read_only_identity_and_repeated_issue(self):
         self.assertFalse(self.call("preview")["entries"])
