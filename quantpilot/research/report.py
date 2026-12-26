@@ -389,7 +389,7 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
               e["sentiment"] + "／" + str(e["impact"]) + " · " + e["method"], (str(e.get("confidence") or
               ("官方來源" if e.get("official") else "待核實")) + "／" +
               e.get("horizon", "待評估")),
-              e.get("priced_in", "未知"), e.get("level", "L1"),
+              digest.pricing(e), e.get("level", "L1"),
               " ".join(x["url"] for x in e["reports"] if x.get("url"))) for e in recent[:100]]))
         add(4, para("已確認限官方原文且方向明確。未判讀不歸為中立。S 官方公告、A 政府統計、B 媒體或法人觀點、C 社群、D 傳聞。來源分級不代表事件已證實。", "研究方法"))
     else:
@@ -487,7 +487,7 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
     if sector["impacts"]:
         add(7, table(("趨勢", "方向", "程度", "時間", "可能性", "價格反映", "論點影響", "來源"),
             [(r["name"], r["direction"], fmt(r["impact"]), r["timing"], r["likelihood"],
-              r["priced_in"], r["thesis_effect"], citation(r)) for r in sector["impacts"]]))
+              digest.pricing(r), r["thesis_effect"], citation(r)) for r in sector["impacts"]]))
     if sector["nodes"]:
         add(8, table(("角色", "企業／環節", "關係", "來源"),
                     [(r["role"], r["name"], r["relation"], citation(r)) for r in sector["nodes"]]))

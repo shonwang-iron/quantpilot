@@ -8,8 +8,8 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
+from . import thesis as thesis_review
 from . import ai, feeds, industry, quality, refresh, research_inputs, schema
 from .providers import Client, collect, resolve
 from .render import write_report
@@ -37,35 +37,28 @@ def asset_key(asset):
     return key
 
 
-def pending_thesis(state, asset, research, supplement, l3):
+def pending_thesis(state, asset, research, supplement, l3, stamp=None):
     if not research or not research.get("thesis"):
         return
     claims = [c for section in research.get("sections", []) if section["section"] == 16
               for c in section["claims"]]
-    if not claims:
+    if not claims or (stamp and not thesis_review.cited(research)):
         return
     thesis = research["thesis"]
     if thesis == state.get("formal_thesis") and not l3:
         state.pop("pending", None)
         return
-    reviewed = set()
-    for review in (supplement or {}).get("reviews", []):
-        def domain(url):
-            host = (urlsplit(url).hostname or "").lower().split(".")
-            return ".".join(host[-3:] if len(host) >= 3 and host[-2:] in
-                            (["gov", "tw"], ["com", "tw"], ["co", "uk"]) else host[-2:])
-        hosts = {domain(u) for u in review["urls"] if domain(u)}
-        if len(hosts) >= 2 and review.get("findings"):
-            reviewed.add(review["title"].strip().casefold())
-    complete = all(t.strip().casefold() in reviewed for t in l3)
+    complete = all(row["complete"] for row in thesis_review.checks(l3, (supplement or {}).get("reviews", [])))
     token = hashlib.sha256((asset_key(asset) + thesis + json.dumps(l3, ensure_ascii=False) +
                             datetime.now(timezone.utc).isoformat()).encode("utf-8")).hexdigest()[:12]
     state["pending"] = {"id": token, "thesis": thesis, "review_required": bool(l3),
                         "review_complete": complete, "events": l3, "reviews": (supplement or {}).get("reviews", []),
                         "status": ("補充研究不足，暫停確認" if l3 and not complete else "待使用者確認")}
+    if stamp:
+        state["pending"]["stamp"] = stamp
 
 
-def approve(root, query, token, *, quiet=False):
+def approve(root, query, token, *, quiet=False, stamp=None, fingerprint=None, note="", return_draft=False):
     key = None
     if query:
         upper = query.strip().upper().replace(".TW", "")
@@ -79,22 +72,26 @@ def approve(root, query, token, *, quiet=False):
         raise ValueError("找不到研究狀態，請指定股票代號")
     path = root / key / "state.json"
     state = read_json(path, {})
-    pending = state.get("pending") or {}
-    if pending.get("id") != token:
+    if not isinstance(note, str) or len(note) > 1000 or (return_draft and not note.strip()):
+        raise ValueError("退回請填寫原因，審核紀錄限 1000 字")
+    proposal = state.get("pending") or {}
+    if not token or proposal.get("id") != token:
         raise ValueError("確認代碼不存在或已過期")
-    if pending.get("review_required") and not pending.get("review_complete"):
-        raise ValueError("L3 補充研究尚未完成，無法修改正式論點")
-    if set(state.get("open_l3", [])) - set(pending.get("events", [])):
-        raise ValueError("有尚未完成補充研究的 L3 事件，無法修改正式論點")
-    previous = state.get("formal_thesis")
-    state["formal_thesis"] = pending["thesis"]
-    state.setdefault("approvals", []).append({"id": token, "at": datetime.now(timezone.utc).isoformat(),
-                                             "previous": previous})
+    thesis_review.verify(path.parent, state, token, stamp, fingerprint, returning=return_draft)
+    record = dict(id=token, at=datetime.now(timezone.utc).isoformat(), previous=state.get("formal_thesis"),
+                  stamp=proposal.get("stamp"), fingerprint=proposal.get("fingerprint"),
+                  thesis=proposal["thesis"], events=proposal.get("events", []), note=note.strip(),
+                  action="退回" if return_draft else "確認")
+    if not return_draft:
+        state["formal_thesis"] = proposal["thesis"]
+        state.setdefault("approvals", []).append(record)
+        state.pop("open_l3", None)
+    else:
+        state.setdefault("returns", []).append(record)
     state.pop("pending", None)
-    state.pop("open_l3", None)
     save_json(path, state)
     if not quiet:
-        print("已確認本機正式投資論點。")
+        print("已退回草案。" if return_draft else "已確認本機正式投資論點。")
 
 
 def run(query, root, no_ai=False, retry=None, score_months=None):
@@ -153,13 +150,17 @@ def _run(query, root, no_ai, retry, score_months, execution):
     elif not no_ai:
         client.errors.append("未設定 OPENAI_API_KEY，產業與質化研究需設定後執行。")
     l3 = list(dict.fromkeys(state.get("open_l3", []) + [
-        e["title"] for e in (result or {}).get("events", []) if e.get("level") == "L3"]))
+        e["title"] for e in [*data.get("events", []), *(result or {}).get("events", [])]
+        if e.get("level") == "L3" and e.get("title")]))
     if l3:
         state["open_l3"] = l3
     if l3 and result:
         print("正在補充研究 L3 事件…", flush=True)
         supplement = client.attempt("L3 補充研究", lambda: ai.research(asset, data, review=l3))
-    pending_thesis(state, asset, result, supplement, l3)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    # An older proposal must never be authorised against a newer snapshot.
+    state.pop("pending", None)
+    pending_thesis(state, asset, result, supplement, l3, stamp)
     if supplement and result:
         result["sources"] += supplement.get("sources", [])
     local = root / key / "industry.json"
@@ -185,8 +186,7 @@ def _run(query, root, no_ai, retry, score_months, execution):
             "type": "text", "kind": "L3 補充研究",
             "text": "部分事件尚未取得兩個獨立來源，正式論點維持不變。"})
     report["research"] = {"data": data, "ai": result, "supplement": supplement,
-                          "formal_thesis": state.get("formal_thesis"), "pending": state.get("pending")}
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                          "formal_thesis": state.get("formal_thesis"), "pending": state.get("pending"), "open_l3": l3}
     folder = root / key / stamp
     refs = data.get("sources", [])
     benchmark = next((s for s in refs if s.get("series") == "benchmark"), {})
@@ -198,6 +198,9 @@ def _run(query, root, no_ai, retry, score_months, execution):
     if retry:
         refresh.snapshot_path(root, key, retry[1])
     write_report(report, folder)
+    state["latest_stamp"] = stamp
+    if state.get("pending"):
+        state["pending"]["fingerprint"] = hashlib.sha256((folder / "report.json").read_bytes()).hexdigest()
     state["latest"] = report["snapshot"]
     state["history"] = (state.get("history", []) + [report["snapshot"]])[-1000:]
     save_json(state_path, state)

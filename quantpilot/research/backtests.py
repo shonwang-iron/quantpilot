@@ -338,8 +338,10 @@ def saved(root, op, data):
         if op == "list":
             if not con.execute("SELECT 1 FROM sqlite_master WHERE name='web_backtests'").fetchone():
                 return []
-            return [dict(run=r, key=k, title=t, created=d) for r,k,t,d in con.execute(
-                "SELECT run_id,asset,title,created FROM web_backtests ORDER BY title IS NULL,created DESC")]
+            return [dict(run=r, key=k, title=t, created=d, stamp=s) for r,k,t,d,s in con.execute(
+                "SELECT w.run_id,w.asset,w.title,w.created,f.stamp FROM web_backtests w "
+                "JOIN frozen_inputs f ON f.version=w.version AND f.asset=w.asset "
+                "ORDER BY w.title IS NULL,w.created DESC")]
         run = data.get("run")
         if not isinstance(run, str) or not re.fullmatch("[a-f0-9]{32}", run):
             raise ValueError("回測識別碼無效")

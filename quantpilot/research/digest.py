@@ -1,6 +1,18 @@
 """Reader-facing decision table and evidence labels, derived exclusively from this snapshot."""
 
 from .quality import day
+from .industry import safe_url
+
+
+def pricing(row):
+    """A headline or an uncited model label alone cannot establish market expectations."""
+    value = row.get("priced_in")
+    if (value not in ("已反映", "完全反映", "可能已反映", "部分反映", "尚未反映", "未反映", "可能未反映")
+            or row.get("pricing_basis", "").strip() in ("", "未知", "未評估", "資料不足")
+            or not any(safe_url(u) for u in row.get("pricing_urls", []))
+            or status(row) == "未證實傳聞" or row.get("relevant") is False):
+        return "未知"
+    return value
 
 
 def status(event):
@@ -82,7 +94,7 @@ def decisions(asset, tech, model, fin, sector, mood, events, scenarios, ai, stat
     add("未來催化事件", listed(f"{r['date']} {r['name']}" for r in catalysts(ai, date)), "AI 引用待核實 · 第 13 節")
     for label, accepted in (("可能已反映", ("已反映", "完全反映", "可能已反映")),
                             ("可能尚未充分反映", ("部分反映", "尚未反映", "未反映", "可能未反映"))):
-        add(label, listed([e["title"] for e in events if e.get("priced_in") in accepted and e.get("url")][:3]),
+        add(label, listed([e["title"] for e in events if pricing(e) in accepted and e.get("url")][:3]),
             "價格反映推論 · 第 9 節")
     for key, name in (("Bull", "樂觀"), ("Base", "基準"), ("Bear", "悲觀")):
         add("12 月 · "+name, outlook(12, key), "情境假設 · 第 10 節")

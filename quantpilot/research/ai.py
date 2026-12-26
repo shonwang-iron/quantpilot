@@ -37,9 +37,9 @@ SCHEMA = obj(
         text=STR, classification={"type": "string", "enum": TYPES}, urls=STRS)))),
     events=arr(obj(title=STR, url=STR, source=STR, published=STR, event_date=STR,
                    kind=STR, summary=STR, sentiment={"type": "string", "enum": ["正向", "中性", "負向"]},
-                   impact={"type": "integer"}, horizon=STR, priced_in=STR, level=STR)),
+                   impact={"type": "integer"}, horizon=STR, priced_in=STR, pricing_basis=STR, pricing_urls=STRS, level=STR)),
     trends=arr(obj(name=STR, direction=STR, impact=NUM, timing=STR, likelihood=STR,
-                   priced_in=STR, thesis_effect=STR, urls=STRS)),
+                   priced_in=STR, pricing_basis=STR, pricing_urls=STRS, thesis_effect=STR, urls=STRS)),
     chain=arr(obj(name=STR, role=STR, relation=STR, urls=STRS)),
     industry_outlook=arr(obj(years={"type": "integer", "enum": [1, 3, 5]}, text=STR,
                              published=STR, urls=STRS)),
@@ -90,6 +90,10 @@ def validate(result, search_urls):
         result[key] = [dict(item, urls=urls(item)) for item in result[key] if urls(item)]
     result["events"] = [e for e in result["events"] if canonical_url(e["url"]) in allowed
                         and 1 <= e["impact"] <= 5 and valid_date(e["published"])]
+    for row in result["events"] + result["trends"]:
+        row["pricing_urls"] = [u for u in row.get("pricing_urls", []) if canonical_url(u) in allowed]
+        if not row["pricing_urls"] or not row.get("pricing_basis", "").strip():
+            row["priced_in"] = "未知"
     result["industry_outlook"] = [dict(item, urls=urls(item)) for item in result.get("industry_outlook", [])
                                   if urls(item) and item.get("years") in (1, 3, 5)]
     return result
@@ -120,7 +124,9 @@ TWSE、SEC、基金發行商、央行與政府原始資料，再找可信新聞�
 sections 按下列順序提供有來源的研究內容，含公司業務、3至5年比較、產業1/3/5年、
 護城河、總經、風險、投資論點成立與失效條件。ETF 改研究成分、權重、集中度、
 追蹤指數、費用、資金流及追蹤誤差。五大利多風險不足五項可少列。
-events 優先最近90天，impact 1至5，level 使用 L1/L2/L3，priced_in 為推論或未知。
+events 優先最近90天，impact 1至5，level 使用 L1/L2/L3，事件與產業的 priced_in 僅可填可能已反映、部分反映、可能未反映或未知。
+必須提供 pricing_basis 說明事前預期及公布後價格反應的對照與日期，pricing_urls 僅列具體支持對照的搜尋來源。
+僅有新聞、情緒或價格漲跌時填未知，依據及來源留空。不得推算反映百分比。
 trends 每項說明方向、程度、時間、可能性、股價反映及論點影響。
 chain 的 role 為 上游/本公司/下游/競爭者，relation 說明關係，避免捏造供應關係。
 industry_outlook 分別列出未來 1、3、5 年產業展望、驅動因素、反證及限制，需有可核對來源。
