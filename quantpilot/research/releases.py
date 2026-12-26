@@ -11,10 +11,14 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("1.27.0", "手動模擬交易與模型重新驗證",
+            ("手動登記模擬委託，核對後續交易日、持股、費稅及觀察日誌。", "paper"),
+            ("以正式結算監測模型誤差，依凍結行情重新驗證並保留歷次結果。", "tracking"),
+            phases=("32.1",)),
     release("1.26.0", "決策摘要與投資論點審核",
             ("依研究版本檢查短中長期觀點、情境、利多風險與 AI 引文。", "decision"),
             ("追溯回測訊號、委託與單筆模擬成交，核對 L3 補充研究後確認或退回論點。", "decision"),
-            phases=("31.3",)),
+            pr=32, merged="2026-12-26", phases=("31.3",)),
     release("1.25.0", "研究圖表中心與同條件排名",
             ("集中瀏覽 18 項圖表，切換紀錄和區間並下載 CSV、JSON 或離線 HTML。", "dashboard"),
             ("比較同一次回測策略與共同獨立測試的模型排名，檢查樣本數及未排名原因。", "dashboard"),
