@@ -94,12 +94,8 @@ async function loadReports() {
       const block = element("div", undefined, "entry"), detail = element("div");
       detail.append(element("strong", item.key + " · " + item.pending.status), element("p", item.pending.thesis || "", "pending-text"));
       if (item.pending.events.length) detail.append(element("small", "L3 事件：" + item.pending.events.join("、")));
-      const button = element("button", "確認論點", "approve");
-      button.disabled = item.pending.status !== "待使用者確認";
-      button.dataset.ready = String(!button.disabled);
-      button.addEventListener("click", () => {
-        if (confirm("確認已閱讀研究與補充資料，並將此論點設為本機正式論點？")) action("/api/approve", {key:item.key, id:item.pending.id});
-      });
+      const button = element("button", "查看證據與審核", "secondary");
+      button.addEventListener("click", () => decisionPage.open(item));
       block.append(detail, button); pending.append(block);
     }
   }

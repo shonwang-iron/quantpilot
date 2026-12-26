@@ -18,8 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, backtests, completion, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import analytics, backtests, completion, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from .cli import approve
+from .thesis import latest_stamp
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
 
@@ -315,11 +316,17 @@ class Handler(BaseHTTPRequestHandler):
                 name = "ui.html" if path == "/" else path[1:]
                 return self.send(200, bundle.files[name], FILES[name] + "; charset=utf-8")
             parts = path.split("/")
-            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series", "analytics", "quant", "portfolio"):
+            if len(parts) == 5 and parts[1] == "api" and parts[2] in ("snapshot", "series", "analytics", "quant", "portfolio", "decision"):
                 folder = safe_path(self.server.root, parts[3], parts[4])
                 if folder != self.server.root / parts[3] / parts[4]:
                     raise ValueError("報告路徑無效")
                 try:
+                    if parts[2] == "decision":
+                        state_path = folder.parent / "state.json"
+                        if state_path.is_symlink():
+                            raise ValueError("研究狀態路徑無效")
+                        latest = latest_stamp(folder.parent)
+                        return self.json(200, decision.view(folder, read_object(state_path), latest))
                     if parts[2] == "portfolio":
                         args = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=12)
                         if set(args) - {"peer", "weight"}:
@@ -398,6 +405,17 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(200, tracking.exchange(self.server.root, data))
                     except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
                         raise ValueError("請核對預測設定及資料，" + str(exc)) from exc
+                if path == "/api/decision/trace":
+                    key, stamp = data.get("key"), data.get("stamp")
+                    if not isinstance(key, str) or not isinstance(stamp, str):
+                        raise ValueError("請指定研究版本")
+                    folder = safe_path(self.server.root, key, stamp)
+                    if folder != self.server.root / key / stamp:
+                        raise ValueError("研究路徑無效")
+                    try:
+                        return self.json(200, decision.trace(folder, data))
+                    except (KeyError, AttributeError, IndexError, sqlite3.Error) as exc:
+                        raise ValueError("無法核對回測版本，請重選紀錄") from exc
                 if path == "/api/backtest":
                     try:
                         return self.json(200, self.server.backtests.dispatch(data))
@@ -443,15 +461,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.jobs.start(data.get("query"), data.get("ai", False), data.get("scoreMonths"))
                 elif path == "/api/cancel":
                     self.server.jobs.cancel()
-                elif path == "/api/approve":
+                elif path in ("/api/approve", "/api/thesis/return"):
                     if self.server.jobs.status()["phase"] == "running":
                         raise ValueError("請等研究完成後再確認論點")
                     key, ident = data.get("key", ""), data.get("id", "")
                     folder = safe_path(self.server.root, key)
+                    if folder != self.server.root / key or (folder / "state.json").is_symlink():
+                        raise ValueError("研究狀態路徑無效")
                     state = read_object(folder / "state.json")
                     if not isinstance(ident, str) or (state.get("pending") or {}).get("id") != ident or not ident:
                         raise ValueError("確認代碼不存在或已過期")
-                    approve(self.server.root, key, ident, quiet=True)
+                    pending = state["pending"]
+                    returning = path == "/api/thesis/return"
+                    stamp = data.get("stamp")
+                    if pending.get("stamp") or returning:
+                        if (not stamp or stamp != pending.get("stamp") or stamp != latest_stamp(folder)
+                                or data.get("confirm") is not True or not data.get("fingerprint")):
+                            raise ValueError("請重新核對最新研究版本並明確確認")
+                    approve(self.server.root, key, ident, quiet=True, stamp=stamp,
+                            fingerprint=data.get("fingerprint"), note=data.get("note", ""), return_draft=returning)
                 else:
                     return self.json(404, {"error": "找不到操作"})
             return self.json(200, {"ok": True})

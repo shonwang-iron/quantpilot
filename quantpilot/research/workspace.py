@@ -274,7 +274,7 @@ def _summary(path, modified):
                                         direction=e.get("sentiment") or "未評估", method=e.get("method"),
                                         category=digest.category(e), timing=sessions.event_time(e, asset["market"]),
                                         first=e.get("first_obtained") or e.get("obtained"), signalAt=availability.available(e, asset["market"]),
-                                        actual=e.get("event_date"), priced=e.get("priced_in"), kind=e.get("kind"),
+                                        actual=e.get("event_date"), priced=digest.pricing(e), kind=e.get("kind"),
                                         score=e.get("score")) for e in events]),
         "coverage": report.get("rating", {}).get("coverage"), "score": snap.get("score"),
         "count": count, "mood": window.get("index") if count >= 5 else None,

@@ -2,7 +2,7 @@
 // The deferred scripts share one page and the UI's request/element helpers.
 let watches = [], selected = new Set(), revision = null, failed = [], reportLimit = 20;
 let overviewVersion = 0, compareVersion = 0;
-const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", lab:"研究工具"};
+const pages = {overview:"研究總覽", watch:"自選與批次", archive:"研究報告", compare:"歷史比較", assistant:"AI 分析", decision:"決策摘要", dashboard:"圖表中心", backtest:"策略回測", events:"事件研究", tracking:"預測追蹤中心", lab:"研究工具"};
 const pageKey = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const codeOf = item => item.key.slice(3);
 const num = value => Number.isFinite(value) ? value.toLocaleString("zh-TW",{maximumFractionDigits:2}) : "—";
@@ -40,6 +40,7 @@ function navigate(scroll=true) {
   const ready=page==="overview"?drawOverview():null;
   if(page==="compare") drawCompare();
   if(page==="watch") drawWatch();
+  if(page==="decision") decisionPage.load();
   if(page==="dashboard") dashboardPage();
   if(page==="backtest") btPage();
   if(page==="events") eventPage();
@@ -117,7 +118,7 @@ function drawArchive() {
     const row=element("div",undefined,"entry"),info=element("div"),tools=element("div",undefined,"report-actions");
     info.append(element("strong",symbolName(item)),element("small",formatStamp(item.stamp)));
     tools.append(favorite(codeOf(item)), updateButton(codeOf(item)),
-      button(item.has_manual?"手動 AI 分析 · 已儲存":"手動 AI 分析",()=>openManual(item)),link(item));
+      button("決策摘要",()=>decisionPage.open(item)),button(item.has_manual?"手動 AI 分析 · 已儲存":"手動 AI 分析",()=>openManual(item)),link(item));
     row.append(info,tools);root.append(row);
   }
   setControls();
@@ -355,7 +356,7 @@ async function drawOverview() {
   const item=latestItems().find(v=>v.key===$("instrument").value);
   actions.replaceChildren(); $("instrument").hidden=!item;
   if(!item){root.replaceChildren(element("p","輸入股票或 ETF 代號，完成第一份研究後即可查看總覽。","card"));return;}
-  actions.append(favorite(codeOf(item)),updateButton(codeOf(item)),button("手動 AI 分析",()=>openManual(item)),link(item));
+  actions.append(favorite(codeOf(item)),updateButton(codeOf(item)),button("決策摘要",()=>decisionPage.open(item)),button("手動 AI 分析",()=>openManual(item)),link(item));
   root.replaceChildren(element("p","讀取 "+item.key+" 研究快照…","muted"));
   setControls();
   try {

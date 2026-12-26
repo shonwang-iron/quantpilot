@@ -11,10 +11,14 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("1.26.0", "決策摘要與投資論點審核",
+            ("依研究版本檢查短中長期觀點、情境、利多風險與 AI 引文。", "decision"),
+            ("追溯回測訊號、委託與單筆模擬成交，核對 L3 補充研究後確認或退回論點。", "decision"),
+            phases=("31.3",)),
     release("1.25.0", "研究圖表中心與同條件排名",
             ("集中瀏覽 18 項圖表，切換紀錄和區間並下載 CSV、JSON 或離線 HTML。", "dashboard"),
             ("比較同一次回測策略與共同獨立測試的模型排名，檢查樣本數及未排名原因。", "dashboard"),
-            phases=("31.2",)),
+            pr=31, merged="2026-12-23", phases=("31.2",)),
     release("1.24.0", "多模型預測與多因子回測",
             ("比較交易日模型、共同樣本與市場環境，核對誤差惡化提示及封存試算。", "tracking"),
             ("回測策略 ⑮ 並檢查逐日貢獻、訓練時點與降級原因。", "backtest"),

@@ -330,6 +330,8 @@ function btResults(doc,save,reopen){
   info.append(element("p",doc.notice+" · "+cfg.start+" 至 "+(doc.periodEnd||cfg.end)+" · "+unit,"bt-badge"),summary,
     element("p","總報酬採時間加權，排除外部入金。總成本包含已計入成交價的滑價。","muted"),
     element("p",doc.reference.name+" · "+(doc.reference.reason||"含息市場參考，未套用交易成本，未納入策略排名。")+" · "+doc.reference.code,"muted"),metadata,controls);
+  const origin=archived(cfg.key).find(r=>r.stamp===doc.sources[0].stamp);
+  if(origin)controls.append(button("決策摘要與交易追溯",()=>decisionPage.open(origin,doc.run)));
   info.append(validationUI.holdout(doc,reopen));
   const analysis=panel("策略明細"), tools=element("div",undefined,"row"), plots=element("div"), tables=element("div");
   const legends=["歷史開高低收（"+unit+"） · 橙線 MA"+cfg.fast+"、紫線 MA"+cfg.slow,
