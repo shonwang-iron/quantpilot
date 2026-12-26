@@ -106,17 +106,25 @@ CREATE TABLE IF NOT EXISTS forecast_reviews(
  run_id TEXT NOT NULL REFERENCES runs(id), payload TEXT NOT NULL, checksum TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS review_forecast ON forecast_reviews(forecast_id);
+CREATE TABLE IF NOT EXISTS forward_log(
+ id TEXT PRIMARY KEY, asset TEXT NOT NULL, lane TEXT NOT NULL, previous TEXT REFERENCES forward_log(id),
+ run_id TEXT NOT NULL UNIQUE REFERENCES runs(id), payload TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS forward_chain ON forward_log(asset,lane,ifnull(previous,''));
 CREATE INDEX IF NOT EXISTS runs_asset ON runs(asset, status, finished);
 """
 
 
 # Protect originals, revisions and notes from ordinary edits, including SQL REPLACE.
-for _table in ("forecasts", "settlements", "forecast_reviews"):
+for _table in ("forecasts", "settlements", "forecast_reviews", "forward_log"):
     for _action in ("UPDATE", "DELETE", "INSERT"):
         _when = (f" WHEN EXISTS (SELECT 1 FROM {_table} WHERE id=NEW.id)" if _action=="INSERT" else "")
         if _table=="settlements" and _action=="INSERT":
             _when += (" OR EXISTS (SELECT 1 FROM settlements WHERE forecast_id=NEW.forecast_id "
                       "AND ifnull(previous,'')=ifnull(NEW.previous,''))")
+        if _table=="forward_log" and _action=="INSERT":
+            _when += (" OR EXISTS (SELECT 1 FROM forward_log WHERE run_id=NEW.run_id OR "
+                      "(asset=NEW.asset AND lane=NEW.lane AND ifnull(previous,'')=ifnull(NEW.previous,'')))")
         SCHEMA += (f"CREATE TRIGGER IF NOT EXISTS protect_{_table}_{_action} BEFORE {_action} ON {_table}"
                    f"{_when} BEGIN SELECT RAISE(ABORT,'append only'); END;\n")
 

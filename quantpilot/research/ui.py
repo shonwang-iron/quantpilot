@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import paper
 from .cli import approve
 from .thesis import latest_stamp
 from .ui_bundle import Bundle, FILES, PORT, existing_service
@@ -400,6 +401,13 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(200, events.exchange(self.server.root, data))
                     except (KeyError, AttributeError, ArithmeticError, sqlite3.Error) as exc:
                         raise ValueError("請核對事件資料與控制序列，"+str(exc)) from exc
+                if path == "/api/paper":
+                    if data.get("op") != "view" and self.server.jobs.status()["phase"] == "running":
+                        raise ValueError("請等待研究更新完成，再核對最新快照")
+                    try:
+                        return self.json(200, paper.exchange(self.server.root, data))
+                    except (KeyError, AttributeError, IndexError, ArithmeticError, sqlite3.Error) as exc:
+                        raise ValueError("無法核對模擬帳本，請檢查快照與設定") from exc
                 if path == "/api/tracking":
                     try:
                         return self.json(200, tracking.exchange(self.server.root, data))

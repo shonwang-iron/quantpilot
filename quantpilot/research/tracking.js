@@ -186,12 +186,47 @@ const trackingPage=(()=>{
       modelTable(["基期","到期","訓練筆數","預測","實際","誤差（百分點）"],m.points.slice().reverse().map(r=>[r.origin,r.maturity,r.train,pct(r.center),pct(r.actual),num(r.error)]))));
     root.append(box,...(v.comparison?[compare(v,m,source)]:[]),zoom,pair(m.points.slice(-limit),source+" · "+m.method,"歷史重播"),hypothetical(v,source));
   }
+  function diagnostics(root){
+    const m=doc.monitor,prior=doc.validations.at(-1),box=card("正式預測 · 模型惡化監測");
+    const name=r=>[r.method,r.version,r.assetType,r.regime,u(r),basis(r.basis),r.calendar].join(" · ");
+    const format=rows=>modelTable(["模型與分組","有效筆數","模型 MAE","基準 MAE","狀態"],
+      rows.map(r=>[name(r),r.n,num(r.modelStats.mae),num(r.baseStats.mae),r.note]));
+    box.append(p("限同批正式預測與同版結算，按日期排除重疊期間。每 "+m.block+" 筆一窗，最近連續 "+m.repeats+
+      " 窗的報酬 MAE 超過歷史中位數基準 "+m.ratio+" 倍且各至少多 "+m.floor+" 個百分點才警示。"));
+    if(m.alerts)box.append(p(m.alerts+" 組持續落後。請核對資料修訂、模型版本與市場環境，重新驗證後再評估。","quality-warn"));
+    if(m.groups.length)box.append(format(m.groups));
+    for(const r of m.groups){
+      const gap=Object.entries(r.skipped).map(([k,v])=>k+" "+v+" 筆").join(" · ");
+      const d=detail(name(r)+" · "+r.note,p("基準版本 "+(r.benchmark||"未配對")+" · "+(gap||"沒有排除樣本")));
+      if(r.windows.length)d.append(modelTable(["起算","到期","模型 MAE","基準 MAE","落後達門檻"],
+        r.windows.map(w=>[w.start,w.end,num(w.mae),num(w.base),w.worse?"是":"否"])));
+      if(r.alert)d.open=true;
+      box.append(d);
+    }
+    const verify=button("重新驗證正式預測",()=>{
+      if(confirm("依原始凍結行情重算已結算的報酬、誤差及惡化提示，並另存驗證紀錄？不會重新訓練或修改原預測。"))
+        perform("revalidate",{prior:prior?.id??null,signature:m.signature});
+    });
+    verify.id="ft-revalidate";
+    box.append(verify,p("使用每筆最新結算或更正的凍結資料。待到期與無法判定的紀錄仍保留。重新驗證不代表模型已通過。"));
+    for(const log of [...doc.validations].reverse()){
+      const d=detail(new Date(log.created).toLocaleString("zh-TW")+" · 核對一致 "+log.verified.length+
+        "／"+log.total+" · 失敗 "+log.failures.length+" · 未結算或排除 "+(log.total-log.verified.length-log.failures.length),
+        p("執行 ID "+log.run+" · 程式版本 "+log.revision+" · "+log.calendar),format(log.assessment.groups));
+      for(const error of log.failures)d.append(p(error.id+" · "+error.reason,"quality-warn"));
+      if(log.id===doc.validationId)d.open=true;
+      box.append(d);
+    }
+    root.append(box);
+  }
   function ledger(){
     const root=el("ledger"),box=card("正式預測紀錄 · 全部期限");
     root.replaceChildren(box);
+    el("forward").textContent="正式追蹤"+(doc?.monitor?.alerts?" · "+doc.monitor.alerts+" 組警示":"");
     if(!doc?.entries.length){
       box.append(p("此標的尚無正式紀錄。建立後會保存當下可用模型與資料版本，歷史重播不列入正式績效。"));return;
     }
+    diagnostics(box);
     const entries=doc.entries;
     const counts={};
     for(const e of entries)counts[e.state]=(counts[e.state]||0)+1;
@@ -283,7 +318,7 @@ const trackingPage=(()=>{
       }else if(view)doc.view=view;
       ledger();
       if(op!=="preview")tab(!["open","archive"].includes(op));
-      status.textContent=op==="archive"?"已封存試算 "+response.run:op==="open"?"已載入封存試算":op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
+      status.textContent=op==="revalidate"?"已另存重新驗證結果 "+response.validationId.slice(0,12):op==="archive"?"已封存試算 "+response.run:op==="open"?"已載入封存試算":op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
     }catch(e){
       status.textContent=e.message;status.className="ft-warn";
       if(op==="preview"&&key){

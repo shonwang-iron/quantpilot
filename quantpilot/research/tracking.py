@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from ..quant import catalog, models, tracking
 from ..quant.catalog import frozen
 from ..quant.models import walk
+from ..quant.tracking import journal, monitor
 from .ui_bundle import git_revision
 from . import backtests, market, quality, sessions
 
@@ -116,12 +117,55 @@ def resolve(obj, f, now):
                 baseValue=rows[0][basis], endValue=rows[-1][basis], stamp=obj["stamp"])
 
 
+def revalidate(root, data):
+    """Recompute outcomes on the original frozen inputs. Never issue, fit or replace a model."""
+    key = data["key"]
+    if data.get("confirm") is not True or "prior" not in data or not data.get("signature"):
+        raise ValueError("請先核對並明確確認重新驗證")
+
+    def check(con, logs):
+        now = clock()
+        entries = list(tracking.records(con,key,now).values())
+        if not entries or monitor.assessment(entries)["signature"] != data["signature"]:
+            raise ValueError("正式預測紀錄已改變，請重新載入")
+        failures, verified = [], []
+        for entry in entries:
+            if entry["state"] != "已結算":
+                continue
+            f, settled = entry["original"], entry["history"][-1]
+            try:
+                origin = frozen.read(con, f["dataVersion"])
+                final = frozen.read(con, settled["dataVersion"])
+                if (origin["key"] != key or final["key"] != key or origin["stamp"] != f["stamp"]
+                        or final["stamp"] != settled["stamp"] or captured(origin) > datetime.fromisoformat(f["created"])
+                        or captured(final) > datetime.fromisoformat(settled["created"])):
+                    raise ValueError("原始或結算快照時點不符")
+                bars, bad = history(origin,f["basis"],datetime.fromisoformat(f["created"]))
+                if (not bars or bars[-1]["date"] != f["origin"] or bars[-1]["close"] != f["price"]
+                        or f["origin"] in bad):
+                    raise ValueError("基期收盤不符")
+                outcome = resolve(final,f,datetime.fromisoformat(settled["created"]))
+                if outcome["state"] != "已結算" or any(settled.get(k)!=v for k,v in outcome.items()):
+                    raise ValueError(outcome.get("reason") or "到期報酬或誤差不符")
+                verified.append([f["id"],settled["id"]])
+            except (ValueError, ArithmeticError, KeyError, TypeError) as exc:
+                failures.append(dict(id=f["id"], settlement=settled["id"], reason=str(exc)))
+                entry["state"] = "重驗失敗"
+        return dict(created=now.isoformat(), verified=verified, failures=failures, total=len(entries),
+                    signature=data["signature"], assessment=monitor.assessment(entries),
+                    revision=git_revision(), calendar=sessions.VERSION)
+    return journal.commit(root,key,"revalidate",data["prior"],check)
+
+
 def exchange(root, data):
     op, key = data.get("op"), data.get("key")
-    if op not in ("preview","issue","settle","correct","review","list","archive","open") or not isinstance(key,str):
+    if op not in ("preview","issue","settle","correct","review","list","archive","open","revalidate") or not isinstance(key,str):
         raise ValueError("請選擇標的及操作")
     now = clock()
     result = {}
+    if op=="revalidate":
+        result["validationId"] = revalidate(root,data)
+        op = "list"
     if op=="open":
         if not isinstance(data.get("run"),str):
             raise ValueError("請選擇比較試算")
@@ -187,4 +231,5 @@ def exchange(root, data):
     if comparison := result.get("view", {}).get("comparison"):
         result["rankings"] = walk.rankings(comparison)
     entries = tracking.ledger(root,key,now)
-    return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries), asof=now.isoformat())
+    return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries),
+                monitor=monitor.assessment(entries), validations=journal.load(root,key,"revalidate"), asof=now.isoformat())

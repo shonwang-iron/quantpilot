@@ -182,6 +182,8 @@ def exchange(root, request, *, packet_only=False):
         packet = dict(key=key, stamp=stamp, asset=asset, cutoff=cutoff, calendar=sessions.VERSION,
                       manifest=report.get("manifest"), data=dict(data, **{kind: current}),
                       checks=result["rows"], warning=warning)
+        if report.get("quality", {}).get("blocks"):
+            packet["qualityBlocks"] = report["quality"]["blocks"]
         if packet_only:
             return packet
         return dict(result, frozen=frozen.remember(root, packet))

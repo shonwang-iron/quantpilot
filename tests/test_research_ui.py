@@ -55,6 +55,13 @@ class UITests(unittest.TestCase):
         self.assertEqual(self.post("/api/events", dict(payload, op="update"))[0], 400)
         self.assertEqual(self.post("/api/events", dict(payload, heat=999))[0], 400)
 
+    def test_paper_post_requires_local_token_and_confirmation(self):
+        payload = dict(op="view", key="TW-2330")
+        self.assertEqual(self.request("POST", "/api/paper", payload)[0], 403)
+        self.assertEqual(self.post("/api/paper", payload)[0], 200)
+        for op in ("start", "order", "unknown"):
+            self.assertEqual(self.post("/api/paper", dict(payload, op=op))[0], 400)
+
     def test_tracking_post_requires_local_token_and_known_operation(self):
         payload = dict(key="TW-2330", op="list")
         self.assertEqual(self.request("POST", "/api/tracking", payload)[0], 403)
@@ -129,8 +136,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 22)
-        for path in ("/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
+        self.assertEqual(page.count("sha256-"), 23)
+        for path in ("/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
                      "/reviewboard.js", "/analytics.js", "/scenario.js", "/quant.js", "/guide.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
