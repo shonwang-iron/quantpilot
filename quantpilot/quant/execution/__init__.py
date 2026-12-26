@@ -16,21 +16,22 @@ def plain(value):
     return value
 
 
-def order_book(orders, dates, region):
+def order_book(orders, dates, region, calendar=sessions):
     signals = defaultdict(list)
     for i, row in enumerate(orders, 1):
         stamp, side = row["signal"], row["side"]
         if stamp not in dates or side not in ("buy", "sell") or not isinstance(row.get("reason"), str) or not row["reason"].strip():
             raise ValueError("請填入有效收盤訊號日、方向及理由")
         qty = integer(row["qty"], 1, 10**12)
-        signals[stamp].append(dict(id=i, signal=stamp, decision=clock(stamp, region, True), side=side,
+        signals[stamp].append(dict(id=i, signal=stamp, decision=clock(stamp, region, True, calendar), side=side,
                                    qty=qty, remaining=qty, reason=row["reason"],
                                    life=integer(row.get("ttl", 1), 1, 10000)))
     return signals
 
 
 class Account:
-    def __init__(self, market):
+    def __init__(self, market, calendar=sessions):
+        self.calendar = calendar
         self.market = market
         self.settled = self.basis = self.realized = self.contributed = ZERO
         self.fees = self.tax = self.slip = self.income = ZERO
@@ -120,7 +121,7 @@ class Account:
         side, stamp, rule = order["side"], self.stamp, self.rule
         qty, reason = self.capacity(order, bar, volume)
         time = (dict(local=stamp+" 盤中，時刻未知",utc=None) if order.get("intraday")
-                else clock(stamp, self.market, False))
+                else clock(stamp, self.market, False, self.calendar))
         available = self.cash
         if qty:
             price = number(bar["open"], True)
@@ -130,7 +131,7 @@ class Account:
         if qty:
             due = stamp
             for _ in range(rule.lag):
-                due = sessions.next_session(due, self.market) if due else None
+                due = self.calendar.next_session(due, self.market) if due else None
             pnl = ZERO
             if side == "buy":
                 if not self.qty:
@@ -184,7 +185,7 @@ class Account:
                     trigger=trigger, sessionOpen=op, ambiguous=both, intraday=not gap)
         orders.append(item)
         order = dict(item, id=len(orders), remaining=self.qty, life=1,
-                     decision=clock(self.stamp, self.market, False))
+                     decision=clock(self.stamp, self.market, False, self.calendar))
         self.match(order, dict(bar,open=trigger), capacity, previous)
 
     def close(self, bar, prev, deposit):
@@ -206,17 +207,17 @@ class Account:
                                fees=self.fees, tax=self.tax, slippage=self.slip, costs=self.fees+self.tax+self.slip))
 
 
-def simulate(asset, bars, orders, actions, settings, *, decide=None):
+def simulate(asset, bars, orders, actions, settings, *, decide=None, calendar=sessions):
     """Deterministic offline simulation. Never submit trades. No inferred broker terms."""
     with localcontext() as ctx:
         ctx.prec = 60
         try:
-            return _simulate(asset, bars, orders, actions, settings, decide)
+            return _simulate(asset, bars, orders, actions, settings, decide, calendar)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError("帳本資料格式或必要設定缺漏 " + str(exc)) from exc
 
 
-def _simulate(asset, bars, orders, actions, settings, decide):
+def _simulate(asset, bars, orders, actions, settings, decide, calendar):
     region = asset["market"]
     if (region not in ("TW", "US") or asset["type"] not in ("股票", "ETF")
             or asset["currency"] != {"TW":"TWD","US":"USD"}[region]):
@@ -225,7 +226,7 @@ def _simulate(asset, bars, orders, actions, settings, decide):
         raise ValueError("請明確確認研究模式及未還原交易價格")
     if type(settings.get("liquidate", False)) is not bool:
         raise ValueError("清算設定需為布林值")
-    series(bars, region)
+    series(bars, region, calendar)
     precision = Decimal(1).scaleb(-integer(settings["decimals"], 0, 6))
     rules = sorted((Rule(r, asset, precision) for r in settings["rules"]), key=lambda r: r.start)
     dates = [row["date"] for row in bars]
@@ -235,12 +236,12 @@ def _simulate(asset, bars, orders, actions, settings, decide):
     if decide and orders:
         raise ValueError("策略與手動委託不得混用")
     orders = list(orders)
-    signals = order_book(orders, set(dates), region)
+    signals = order_book(orders, set(dates), region, calendar)
     initial, monthly = number(settings["initial"]), number(settings.get("monthly", 0))
     if any(n != n.quantize(precision) for n in (initial, monthly)):
         raise ValueError("入金超出貨幣精度")
     dues = list(monthly_dates(dates[0], dates[-1], integer(settings.get("day", 1), 1, 31))) if monthly else []
-    account, pending = Account(region), []
+    account, pending = Account(region, calendar), []
     last_close = None
     for i, bar in enumerate(bars):
         stamp = bar["date"]
@@ -261,7 +262,7 @@ def _simulate(asset, bars, orders, actions, settings, decide):
                 account.orders.append(dict(**order, date=stamp, status="取消", constraint="預定期末清算", filled=0))
             pending = []
             if account.qty:
-                pending.append(dict(id=0, signal=previous["date"], decision=clock(previous["date"], region, True),
+                pending.append(dict(id=0, signal=previous["date"], decision=clock(previous["date"], region, True, calendar),
                                     side="sell", qty=account.qty, remaining=account.qty, reason="預定期末開盤清算", life=1))
         outstanding = []
         for order in pending:
@@ -286,7 +287,7 @@ def _simulate(asset, bars, orders, actions, settings, decide):
                 state = dict(state, protective=orders[-1]["reason"])
             decision = decide(i, state)
             if decision:
-                order = order_book([decision], {stamp}, region)[stamp][0]
+                order = order_book([decision], {stamp}, region, calendar)[stamp][0]
                 orders.append(decision)
                 order["id"] = len(orders)
                 if "budget" in decision:
@@ -295,6 +296,6 @@ def _simulate(asset, bars, orders, actions, settings, decide):
         pending = outstanding+signals.get(stamp, [])
     for order in pending:
         account.orders.append(dict(**order, date=dates[-1], status="到期", constraint="期末無後續開盤", filled=0))
-    return plain(dict(asset=asset, settings=settings, calendar=sessions.VERSION, cashflows=account.flows,
+    return plain(dict(asset=asset, settings=settings, calendar=calendar.VERSION, cashflows=account.flows,
                       signals=orders, orders=account.orders, fills=account.fills, equity=account.daily,
                       summary=account.daily[-1], unsettled=account.unsettled))

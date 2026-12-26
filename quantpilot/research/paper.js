@@ -119,10 +119,11 @@ const paperPage=(()=>{
       orders.append(row);
     }
     const journal=card("觀察與操作日誌");
-    const label={start:"開始模擬",advance:"核對行情",cancel:"撤銷委託",note:"觀察",order:"登記委託"};
+    const label={calendar:"確認接續日曆",start:"開始模擬",advance:"核對行情",cancel:"撤銷委託",note:"觀察",order:"登記委託"};
     for(const event of doc.events.slice().reverse()){
       const d=fold(new Date(event.created).toLocaleString("zh-TW")+" · "+label[event.op]+" · "+
         (event.note||event.order?.reason||event.bar?.date||""),p("執行 ID · "+event.run+" · 事件版本 "+event.id));
+      if(event.review)d.append(p(event.review.before+" → "+event.review.after+" · "+event.review.start+" 至 "+event.review.end));
       if(event.stamp)d.append(p("快照 "+event.stamp+" · "+event.source+" · "+event.version));
       if(event.assumed)d.append(p("本段使用無公司行動假設","quality-warn"));
       if(event.verifiedSplit)d.append(p("本段有拆併股，已確認原始價格口徑。"));
@@ -145,11 +146,22 @@ const paperPage=(()=>{
       if(q.blocked)root.append(p(q.blocked,"quality-warn"));
     }
     if(doc.warning)root.append(p(doc.warning,"quality-warn"));
+    const review=doc.calendarReview;
+    if(review){
+      root.append(calendarReviewPanel(review,act("calendar","確認接續日曆",()=>
+        submit("calendar",{signature:review.signature},"確認接續 "+review.after+"？保留原委託與交割日，不會自動成交。"))));
+      if(!a){
+        root.append(fold("查看原始操作紀錄",element("pre",JSON.stringify(doc.events,null,2))));
+        return;
+      }
+    }
     if(!a){
       if(q&&!q.blocked)start(root,q);
       else root.append(p("請先建立或更新有效股票、ETF 研究。"));
     }else{
-      summary(root,a);ticket(root,a,q);ledger(root,a);
+      summary(root,a);
+      if(!review)ticket(root,a,q);
+      ledger(root,a);
     }
   }
 
@@ -165,7 +177,7 @@ const paperPage=(()=>{
     try{
       doc=await request("/api/paper",{op,key,stamp,head:doc?.head,version:doc?.quote?.version,confirm:write,...extra});
       draw();
-      status.textContent=write?"已追加本機紀錄 · "+doc.head.slice(0,12):doc.account?"已由保存的行情與委託重播，結果核對一致。":"尚未建立模擬帳戶。";
+      status.textContent=write?"已追加本機紀錄 · "+doc.head.slice(0,12):doc.calendarReview?"日曆待核對，原始紀錄已保留。":doc.account?"已由保存的行情與委託重播，結果核對一致。":"尚未建立模擬帳戶。";
     }catch(e){
       status.textContent=e.message;status.className="quality-warn";
       status.scrollIntoView({block:"nearest"});
