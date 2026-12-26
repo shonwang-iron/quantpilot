@@ -161,6 +161,35 @@ class UITests(unittest.TestCase):
         self.assertIn('id="guide-history"', page)
         self.assertNotIn("__QP_RELEASES__", page)
 
+    def test_same_version_different_build_and_unreadable_disk(self):
+        info = self.server.bundle.info
+        with patch.object(ui_bundle, "build_id", return_value="new-build"):
+            result = json.loads(self.request("GET", "/api/version")[1])
+            self.assertTrue(result["changed"])
+            self.assertEqual(result["version"], info["version"])
+            self.assertEqual(result["build"], info["build"])
+            self.assertEqual(result["diskBuild"], "new-build")
+        with patch.object(ui_bundle, "build_id", side_effect=OSError()):
+            self.assertIsNone(json.loads(self.request("GET", "/api/version")[1])["diskBuild"])
+
+    def test_backup_read_only_status_confirmation_and_busy_guard(self):
+        from quantpilot.quant import catalog
+        path = "/api/catalog"
+        payload = {"op":"backup", "confirm":True}
+        self.assertEqual(self.request("POST", path, payload)[0], 403)
+        self.assertEqual(self.post(path, {"op":"status"})[0], 200)
+        self.assertFalse(catalog.path(self.root).exists())
+        with catalog.execution(self.root, {}):
+            pass
+        self.assertEqual(self.post(path, {"op":"backup"})[0], 400)
+        self.assertEqual(self.post(path, {"op":"restore", "confirm":True})[0], 400)
+        with patch.object(self.server.backtests, "running", return_value=True):
+            self.assertEqual(self.post(path, payload)[0], 409)
+            self.assertEqual(self.post("/api/restart", {})[0], 409)
+        status, body = self.post(path, payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["saved"], json.loads(body)["latest"])
+
     def test_changed_files_keep_original_bundle_until_restart(self):
         original = self.request("GET", "/desk.js")
         with patch.object(ui_bundle, "signature", return_value=[]):

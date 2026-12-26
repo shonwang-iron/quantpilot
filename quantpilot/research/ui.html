@@ -392,6 +392,16 @@
         <button class="quiet" type="button" id="guide-close" aria-label="關閉視窗" autofocus>×</button>
       </div>
       <section id="release-panel" aria-label="各版本新增功能" data-releases="__QP_RELEASES__" hidden>
+        <details id="release-health">
+          <summary>建置與資料庫維護</summary>
+          <div id="release-build" role="status"></div>
+          <div id="release-catalog" role="status"></div>
+          <div class="row">
+            <button type="button" class="secondary" id="release-refresh">重新檢查</button>
+            <button type="button" id="release-backup" disabled>建立資料庫備份</button>
+          </div>
+          <small>備份存於 quant_output/backups，請一併保存 SQLite 與 JSON。研究快照需另行備份。還原至新目錄的指令請見 RESEARCH.md。</small>
+        </details>
         <div class="release-tools">
           <input type="search" id="release-search" aria-label="搜尋版本紀錄" placeholder="搜尋功能、Phase 或 PR 編號" autocomplete="off">
           <select id="release-version" aria-label="篩選版本"><option value="">全部版本</option></select>
@@ -455,7 +465,7 @@
       }
       restart.disabled = locked;
       restart.title = locked ? "請等研究或操作完成" : "重新載入程式並保留已儲存的研究";
-      if (info.changed) notice("偵測到程式檔案已更新。請在研究完成後按「重新啟動服務」套用新版。");
+      if (info.changed) notice("服務啟動建置 "+info.build+" · 磁碟建置 "+(info.diskBuild||"無法讀取")+"。請在研究完成後按「重新啟動服務」重新載入。");
       else if (ready) notice("");
       return true;
     }

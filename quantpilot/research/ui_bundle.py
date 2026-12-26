@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import subprocess
+import threading
 import time
 from html import escape
 from http.client import HTTPConnection, HTTPException
@@ -27,40 +28,42 @@ FILES = {"paper.js": "text/javascript", "decision.js": "text/javascript", "chart
 def git_revision():
     def git(*args):
         return subprocess.run(["git", "-C", str(ASSETS), *args], capture_output=True,
-                              timeout=2, check=True).stdout.decode("ascii", errors="replace").strip()
+                              timeout=5, check=True).stdout.decode("ascii", errors="replace").strip()
 
     try:
         commit = git("rev-parse", "--short=10", "HEAD")
         if re.fullmatch("[a-f0-9]{10,40}", commit):
-            return commit + ("*" if git("status", "--porcelain", "--", ".") else "")
+            return commit + ("*" if git("status", "--porcelain", "--", "..") else "")
     except (OSError, subprocess.SubprocessError):
         pass
     return "未知"
 
 
-def sources():
-    return sorted(p for p in ASSETS.iterdir() if p.suffix in {".py", ".js", ".css", ".html"})
-
-
 def signature():
-    quant = sorted((ASSETS.parent / "quant").rglob("*.py"))
-    return [(str(path.relative_to(ASSETS.parent)), path.stat().st_mtime_ns) for path in sources()+quant]
+    root = ASSETS.parent
+    files = set(root.rglob("*.py")) | {ASSETS / name for name in FILES}
+    return [(p.relative_to(root).as_posix(), p.stat().st_mtime_ns) for p in sorted(files)]
+
+
+def build_id(files, assets=None):
+    digest = hashlib.sha256()
+    for relative, _ in files:
+        path = ASSETS.parent / relative
+        body = path.read_bytes()
+        digest.update(relative.encode() + b"\0" + hashlib.sha256(body).digest())
+        if assets is not None and path.parent == ASSETS and path.name in FILES:
+            assets[path.name] = body
+    return digest.hexdigest()[:16]
 
 
 class Bundle:
     def __init__(self, token):
-        self.initial = signature()
-        digest = hashlib.sha256()
         self.files = {}
-        for relative, _ in self.initial:
-            path = ASSETS.parent / relative
-            name = path.name
-            body = path.read_bytes()
-            digest.update(name.encode() + hashlib.sha256(body).digest())
-            if name in FILES:
-                self.files[name] = body
+        build = build_id(signature(), self.files)
         self.info = dict(app=APP, version=VERSION, commit=git_revision(),
-                         build=digest.hexdigest()[:16], instance=secrets.token_hex(12))
+                         build=build, instance=secrets.token_hex(12))
+        self.disk = build
+        self.lock = threading.Lock()
         page = self.files["ui.html"].decode()
         page = page.replace("__CSRF_TOKEN__", token)
         for key, value in self.info.items():
@@ -73,15 +76,18 @@ class Bundle:
         self.changed = False
         self.next_check = 0
 
-    def status(self):
-        now = time.monotonic()
-        if not self.changed and now >= self.next_check:
-            self.next_check = now + 5
-            try:
-                self.changed = signature() != self.initial
-            except OSError:
-                self.changed = True
-        return dict(self.info, changed=self.changed)
+    def status(self, *, refresh=False):
+        with self.lock:
+            now = time.monotonic()
+            if refresh or now >= self.next_check:
+                self.next_check = now + 5
+                try:
+                    self.disk = build_id(signature())
+                except OSError:
+                    self.disk = None
+                # Once stale, keep the warning until a new worker starts.
+                self.changed |= self.disk != self.info["build"]
+            return dict(self.info, diskBuild=self.disk, changed=self.changed)
 
 
 def existing_service(port):
@@ -100,7 +106,9 @@ def existing_service(port):
         if raw:
             info = json.loads(raw)
             if isinstance(info, dict) and info.get("app") == APP and info.get("instance"):
-                return "current" if info.get("version") == VERSION and not info.get("changed") else "outdated"
+                matching = (info.get("version") == VERSION and not info.get("changed")
+                            and info.get("build") == build_id(signature()))
+                return "current" if matching else "outdated"
         page = read("/")
         if b'name="quantpilot-token"' in page and b"QuantPilot" in page:
             return "legacy"
