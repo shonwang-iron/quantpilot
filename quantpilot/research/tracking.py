@@ -69,6 +69,9 @@ def preview(obj, data, now):
     if basis=="adjusted" and any(abs(b["adjusted"]/a["adjusted"]-1)>.5
                                  for a,b in zip(rows,rows[1:]) if sessions.continuous(a,b,region)):
         blocked = "相鄰還原價變動超過 50%，請核對公司行動"
+    # Include the cutoff so an invalid last bar cannot silently move the origin back.
+    if reason := quality.price_block(obj, basis, end=obj["cutoff"]):
+        blocked = reason
     result = models.analyze(rows,region,basis,h)
     extra = data.get("extra","none")
     if unit=="sessions":
@@ -93,6 +96,8 @@ def resolve(obj, f, now):
         return dict(state=state, reason=reason)
     if f["calendar"]!=sessions.VERSION or f["currency"]!=obj["asset"]["currency"]:
         return failed("交易日曆版本或幣別已改變")
+    if reason := quality.price_block(obj, f["basis"], f["origin"], f["target"]):
+        return failed(reason)
     rows,bad = history(obj,f["basis"],now,f["origin"],f["target"])
     if bad:
         return failed("區間內行情矛盾、無效或缺還原價格")
@@ -140,6 +145,8 @@ def revalidate(root, data):
                         or final["stamp"] != settled["stamp"] or captured(origin) > datetime.fromisoformat(f["created"])
                         or captured(final) > datetime.fromisoformat(settled["created"])):
                     raise ValueError("原始或結算快照時點不符")
+                if reason := quality.price_block(origin, f["basis"]):
+                    raise ValueError(reason)
                 bars, bad = history(origin,f["basis"],datetime.fromisoformat(f["created"]))
                 if (not bars or bars[-1]["date"] != f["origin"] or bars[-1]["close"] != f["price"]
                         or f["origin"] in bad):
@@ -206,11 +213,21 @@ def exchange(root, data):
                 changed = tracking.register(con,run,version,view,created)
             else:
                 entries = tracking.records(con,key,now)
+                # Recheck frozen issuance data too, including legacy forecasts.
+                origin_blocks = {}
+                def settle(original):
+                    identity = original["dataVersion"], original["basis"]
+                    if identity not in origin_blocks:
+                        origin_blocks[identity] = quality.price_block(frozen.read(con, identity[0]), identity[1])
+                    if origin_blocks[identity]:
+                        return dict(state="排除", reason="原始預測"+origin_blocks[identity])
+                    return resolve(obj, original, now)
+
                 if op=="settle":
                     changed = 0
                     for entry in entries.values():
                         if entry["state"] not in ("已結算","待到期"):
-                            outcome = resolve(obj,entry["original"],now)
+                            outcome = settle(entry["original"])
                             changed += tracking.append(con,run,version,entry,outcome,created)
                 else:
                     entry = entries.get(data.get("id"))
@@ -224,7 +241,9 @@ def exchange(root, data):
                         prior = entry["history"][-1]
                         if data.get("previous")!=prior["id"] or obj["stamp"]<=prior["stamp"]:
                             raise ValueError("更正需使用較新快照並核對上次結算")
-                        outcome = resolve(obj,entry["original"],now)
+                        outcome = settle(entry["original"])
+                        if outcome["state"] != "已結算":
+                            raise ValueError("更正未採用，"+outcome["reason"])
                         changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
             result["changed"] = changed
     # Computed for display only. Keep archived studies and fingerprints unchanged.

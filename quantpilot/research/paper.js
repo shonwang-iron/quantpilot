@@ -32,7 +32,7 @@ const paperPage=(()=>{
   const act=(id,label,click,cls="primary")=>{
     const b=button(label,click,cls);b.id="pt-"+id;return b;
   };
-  let doc,working=false,instrument;
+  let doc,working=false,refreshPending=false;
   function start(root,q){
     const inputs=grid();
     const config=[["initial","初始本金（"+q.asset.currency+"）",100000],["lot","交易單位（股）",1],
@@ -172,16 +172,17 @@ const paperPage=(()=>{
     }finally{
       working=false;el("controls").disabled=false;el("body").disabled=false;
       el("export").disabled=!doc?.account;
+      if(refreshPending){refreshPending=false;if(pageKey()==="paper")paperPage();}
     }
   }
   return ()=>{
-    if(working)return;
+    if(working){refreshPending=true;return;}
     const items=latestItems().filter(r=>["股票","ETF"].includes(r.latest.type)),key=el("key");
-    const current=$("instrument").value;
-    setOptions(key,items.map(r=>[r.key,symbolName(r)]),current===instrument?key.value:current);
-    instrument=current;
-    key.onchange=el("refresh").onclick=()=>submit("view");
-    el("tracking").onclick=()=>{$("instrument").value=key.value;};
+    setOptions(key,items.map(r=>[r.key,symbolName(r)]),researchContext.value.key);
+    key.onchange=el("refresh").onclick=()=>{
+      researchContext.choose(key.value);
+      return submit("view");
+    };
     el("export").onclick=()=>{
       if(!doc?.account)return;
       const a=element("a");a.download=doc.key+"-paper-"+doc.head.slice(0,10)+".json";

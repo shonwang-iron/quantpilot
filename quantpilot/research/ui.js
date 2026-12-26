@@ -78,9 +78,10 @@ function element(tag, text, className) {
   return node;
 }
 async function loadReports() {
-  const oldLatest=reportItems[0]?.url;
   reportItems = await request("/api/reports");
-  if(oldLatest && reportItems[0]?.url!==oldLatest && pageKey()==="overview") $("instrument").value="";
+  const prior=researchContext.current();
+  if(prior&&!prior.latest&&!location.hash.includes("?")&&pageKey()!=="decision")
+    researchContext.choose(prior.key);
   try { watches = await request("/api/watchlist"); }
   catch (error) { showError("無法讀取自選清單。" + error.message); }
   selected = new Set([...selected].filter(code=>watches.includes(code)));
@@ -203,6 +204,7 @@ function canLeave() {
 async function openManual(item) {
   if (target?.url === item.url) {
     if(pageKey()!=="assistant"){history.pushState(null,"","#assistant");navigate();}
+    researchContext.select(item);
     $("manual").hidden=false;
     $("manual-title").focus();
     return;
@@ -239,6 +241,7 @@ async function openManual(item) {
     displayManual(result); message("");
     if (draft && (!ready || draft.digest !== result.digest)) invalidate();
     if(pageKey()!=="assistant"){history.pushState(null,"","#assistant");navigate();}
+    researchContext.select(item);
     $("manual").hidden = false;
     $("manual-title").focus({preventScroll:true});
     $("manual").scrollIntoView({block:"start"});

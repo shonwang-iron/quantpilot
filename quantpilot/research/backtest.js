@@ -8,6 +8,51 @@ const btPage=(()=>{
   const inputs=()=>latestItems().filter(i=>["股票","ETF"].includes(i.latest.type));
   const status=(message,bad=false)=>{el("status").textContent=message;el("status").className=bad?"quality-block":"muted";};
   let initialized=false, generation=0, desc=null, report=null, job=null, checked=null, signature="", waiting=false;
+  const drafts=new Map();
+  let defaults, editing="", requestId=0, pendingSwitch=false;
+  const identityOf=ctx=>[ctx.key,ctx.stamp,ctx.version||"",ctx.run||""].join("/");
+  function resume(){
+    if(!pendingSwitch||job)return;
+    pendingSwitch=false;
+    el("form").hidden=false;
+    if(pageKey()==="backtest")btPage();
+  }
+  // Keep unfinished values (including invalid inputs) separate from saved runs.
+  function draftFields(){
+    return [...el("fields").querySelectorAll("input,select")].filter(f=>
+      !["bt-market","bt-asset","bt-version"].includes(f.id));
+  }
+  function capture(){
+    return draftFields().map(f=>f.type==="checkbox"?f.checked:f.value);
+  }
+  function remember(){
+    if(editing&&desc)drafts.set(editing,capture());
+  }
+  function restoreFields(values){
+    draftFields().forEach((f,i)=>{
+      if(f.type==="checkbox")f.checked=values[i];
+      else f.value=values[i];
+    });
+  }
+  function availability(item){
+    const fund=item?.latest?.type==="ETF";
+    for(const box of strategies()){
+      if(!["growth","value","qualityTrend"].includes(box.value))continue;
+      box.disabled=fund;
+      box.parentElement.title=fund?"此策略限個股，ETF 不適用":"";
+      if(fund)box.checked=false;
+    }
+    return fund;
+  }
+  function switchInput(){
+    researchContext.choose(el("asset").value,{run:"",version:""});
+    return describe();
+  }
+  function clearResult(){
+    report=null;
+    el("result").replaceChildren();
+    el("repeat").hidden=true;
+  }
   function lock(busy){
     waiting=busy;
     el("fields").disabled=busy;
@@ -18,7 +63,7 @@ const btPage=(()=>{
   async function attempt(fn){
     try{await fn();}
     catch(e){status(e.message,true);}
-    finally{lock(!!job);}
+    finally{lock(!!job);resume();}
   }
   function costs(){
     el("cost").textContent="成本假設 · 單邊費 "+el("fee").value+" 基點，最低 "+el("minimum").value+
@@ -30,8 +75,10 @@ const btPage=(()=>{
   }
   function conditions(){
     const key=el("asset").value;
+    if(!desc||desc.key!==key||desc.stamp!==researchContext.value.stamp||key!==researchContext.value.key)
+      throw Error("標的或快照已切換，請重新核對行情範圍。");
     const cfg={key,version:el("version").value,stamp:desc?.stamp,fingerprint:desc?.fingerprint,
-      start:el("start").value,end:el("end").value,strategies:strategies().filter(r=>r.checked).map(r=>r.value),
+      start:el("start").value,end:el("end").value,strategies:strategies().filter(r=>r.checked&&!r.disabled).map(r=>r.value),
       benchmark:el("benchmark").value,verified_raw_splits:el("split").checked,assume_no_actions:el("missing").checked};
     for(const field of fields)cfg[field]=Number(el(field).value);
     validationUI.read(cfg);
@@ -49,10 +96,18 @@ const btPage=(()=>{
   }
   async function describe(version="",restore=null){
     const key=el("asset").value, id=++generation;
-    desc=null;lock(false);invalidate();
+    remember();
+    if(!restore)clearResult();
+    desc=null;editing="";lock(false);invalidate();
+    restoreFields(defaults);
     el("version").replaceChildren();
     if(!key){el("range").textContent="請按「新增研究」建立股票或 ETF 快照，例如 2330 或 AAPL。";return;}
     const latest=inputs().find(i=>i.key===key);
+    availability(latest);
+    if(!version&&researchContext.current()&&!researchContext.current().latest){
+      el("range").replaceChildren("歷史快照無指定凍結資料。",button("改用此標的最新研究",switchInput));
+      return;
+    }
     el("range").textContent="正在讀取行情…";
     el("split").checked=el("missing").checked=false;
     const opt=el("benchmark").querySelector('[value="0050"]');
@@ -61,11 +116,21 @@ const btPage=(()=>{
     let range;
     try{range=await api("describe",{config:{key,version,stamp:latest?.stamp}});}
     catch(e){if(id===generation){el("range").textContent=e.message;status("請重新整理或至資料補齊工作區核對。",true);}return;}
-    if(id!==generation)return;
+    if(id!==generation||pageKey()!=="backtest")return;
+    if(range.key!==key||(!restore&&version&&range.stamp!==researchContext.value.stamp)){
+      el("range").textContent="凍結版本與標的或快照不符，請重新選擇。";return;
+    }
     desc=range;
+    editing=[key,range.stamp,version].join("/");
+    if(!restore){
+      researchContext.select(archived(key).find(r=>r.stamp===range.stamp),{version,run:""});
+      signature=identityOf(researchContext.value);
+    }
     const choices=[["","最新快照 · 執行時凍結"],...range.versions.map(v=>[v.version,v.stamp.slice(0,8)+" · "+v.version.slice(0,10)])];
     if(version&&!choices.some(([v])=>v===version))choices.push([version,version.slice(0,12)]);
     setOptions(el("version"),choices,version);
+    for(const opt of el("version").options)
+      opt.dataset.stamp=range.versions.find(v=>v.version===opt.value)?.stamp||range.stamp;
     for(const key of ["start","end"]){
       const node=el(key);node.min=range.first;node.max=range.end;node.value=restore?.[key]||range[key];
     }
@@ -79,7 +144,10 @@ const btPage=(()=>{
       validationUI.restore(restore);hybridUI.restore(restore);
     }
     if(!restore&&range.continuous<21)strategies().find(box=>box.value==="ma").checked=false;
-    costs();lock(false);
+    if(!restore&&drafts.has(editing))restoreFields(drafts.get(editing));
+    if(availability(latest))el("range").textContent+=" · ETF 不適用 ⑨ 成長、⑩ 估值及 ⑬ 基本面＋技術面";
+    if(opt.disabled&&opt.selected)el("benchmark").value="hold";
+    validationUI.update();hybridUI.update();costs();lock(false);
   }
   function notes(items){
     el("notes").replaceChildren(...items.map(s=>element("p",s.key+" · "+s.count+" 日 · 暖機 "+s.warmup+" 日 · "+s.source+
@@ -91,12 +159,22 @@ const btPage=(()=>{
       new Date(i.created).toLocaleString("zh-TW")+" · "+i.run.slice(0,8)]):[["","尚無回測紀錄"]],report?.run);
     el("open").disabled=waiting||!items.length;
   }
-  async function open(run,scroll=true){
+  async function open(run,scroll=true,expected=null){
+    const token=++requestId;
     const next=await api("open",{run});
-    const cfg=next.config;
+    if(pendingSwitch||token!==requestId||pageKey()!=="backtest")return;
+    const cfg=next.config,stamp=next.sources[0].stamp;
+    if(expected&&(cfg.key!==expected.key||stamp!==expected.stamp||(expected.version&&expected.version!==cfg.version))){
+      clearResult();desc=null;throw Error("指定回測不屬於目前標的或快照，請核對執行 ID。");
+    }
+    const item=archived(cfg.key).find(i=>i.stamp===stamp);
+    if(!item)throw Error("找不到此回測的研究快照，請核對資料版本。");
+    researchContext.select(item,{run,version:cfg.version});
+    signature=identityOf(researchContext.value);
     report=next;
     el("market").value=cfg.key.slice(0,2);chooseAssets(cfg.key);
     if(el("asset").value===cfg.key)await describe(cfg.version,cfg);
+    if(token!==requestId||pageKey()!=="backtest")return;
     el("repeat").hidden=!!(next.experiment?.released||next.experiment?.blocked);
     notes(next.sources);
     btResults(next,async name=>{
@@ -106,19 +184,22 @@ const btPage=(()=>{
     },open);
     status("已載入 "+next.config.key+" · "+run+" · "+next.notice);
     await library();
-    if(scroll)el("result").scrollIntoView({block:"start"});
+    if(scroll&&pageKey()==="backtest")el("result").scrollIntoView({block:"start"});
   }
   async function poll(){
     try{
       const s=await api("status");
       if(s.job!==job)throw Error("工作已變更，請由紀錄重開結果");
       el("progress").value=s.percent;
-      if(s.phase==="running"){status(s.message+" · "+s.percent+"%");setTimeout(poll,180);return;}
+      if(s.phase==="running"){status(s.key+" · "+s.message+" · "+s.percent+"%");setTimeout(poll,180);return;}
       job=null;lock(true);
-      if(s.phase==="done")await open(s.run);
+      if(!pendingSwitch&&s.phase==="done"&&pageKey()==="backtest"&&s.key===researchContext.value.key&&s.stamp===researchContext.value.stamp)
+        await open(s.run);
+      else if(s.phase==="done")status("回測已完成，請由紀錄開啟 "+s.key+" 的結果。");
       else status(s.message,s.phase==="failed");
       lock(false);
     }catch(e){job=null;lock(false);status(e.message,true);}
+    finally{resume();}
   }
   async function start(config){
     if(waiting)return;
@@ -130,12 +211,20 @@ const btPage=(()=>{
   function init(){
     window.addEventListener("qp-evidence",()=>{signature="";});
     hybridUI.init();
+    defaults=capture();
     el("form").oninput=invalidate;
     validationUI.update();
     el("form").addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
-    el("market").onchange=()=>{chooseAssets();describe();};
-    el("asset").onchange=()=>describe();
-    el("version").onchange=()=>describe(el("version").value);
+    el("market").onchange=()=>{chooseAssets();switchInput();};
+    el("asset").onchange=switchInput;
+    el("version").onchange=()=>{
+      const version=el("version").value;
+      if(!version)return switchInput();
+      const option=el("version").selectedOptions[0];
+      const item=archived(el("asset").value).find(r=>r.stamp===option.dataset.stamp);
+      if(item)researchContext.select(item,{version,run:""});
+      describe(version);
+    };
     el("check").onclick=()=>attempt(async()=>{
       if(!el("form").reportValidity())return;
       const config=conditions();lock(true);status("核對資料中…");
@@ -149,15 +238,37 @@ const btPage=(()=>{
   }
   return async ()=>{
     if(!initialized){init();initialized=true;}
-    if(waiting)return;
+    const ctx=researchContext.value,identity=identityOf(ctx);
+    if(waiting){
+      if(signature!==identity){
+        pendingSwitch=true;
+        remember();desc=null;clearResult();invalidate();
+        el("form").hidden=true;
+        status("上次操作尚未完成，結束後顯示 "+ctx.key+" 的設定。");
+      }
+      return;
+    }
+    const token=++requestId;
+    const changed=signature!==identity||desc?.key!==ctx.key||desc?.stamp!==ctx.stamp;
+    if(changed){
+      ++generation;
+      remember();desc=null;clearResult();invalidate();lock(false);
+      el("market").value=ctx.key?.slice(0,2)||"";
+      chooseAssets(ctx.key);
+      el("range").textContent="正在核對標的與快照…";
+    }
     await attempt(async()=>{
       const state=await api("status");
-      if(state.phase==="running"){job=state.job;lock(true);poll();return;}
-      const key=inputs().map(x=>x.key+x.stamp).join(",");
-      if(signature!==key||!desc){
-        signature=key;
-        chooseAssets(el("asset").value||$("instrument").value);
-        await describe();
+      if(token!==requestId||pageKey()!=="backtest")return;
+      if(state.phase==="running"){
+        job=state.job;lock(true);
+        if(changed){pendingSwitch=true;el("form").hidden=true;}
+        poll();return;
+      }
+      if(changed||!desc){
+        signature=identity;
+        if(ctx.run)return open(ctx.run,false,ctx);
+        await describe(ctx.version);
       }
       await library();
     });

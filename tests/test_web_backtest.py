@@ -54,6 +54,24 @@ class WebTests(unittest.TestCase):
         run = bt.execute(self.root,cfg or self.cfg,lambda *_: None)
         return self.api.dispatch(dict(op="open",run=run))
 
+    def test_scoped_quality_in_exploration_and_validation(self):
+        doc = json.loads(self.doc.read_text())
+        doc["research"]["data"]["quote"] = dict(date=self.cfg["end"], price=150)
+        self.doc.write_text(json.dumps(doc))
+        report = self.replay()
+        note = report["sources"][0]
+        self.assertIn("0.5%", " ".join(note["warnings"]))
+        self.assertIn(self.cfg["end"], " ".join(note["warnings"]))
+        earlier = self.replay(dict(self.cfg, end=self.rows[-2]["date"]))
+        self.assertFalse(earlier["sources"][0]["warnings"])
+        obj = bt.packet(self.root, self.cfg)
+        with self.assertRaisesRegex(ValueError, "0.5%"):
+            bt.prepare(obj, dict(self.cfg, mode="split"), True)
+        obj.pop("qualityIssues")  # Legacy packet without per-date scopes
+        obj["data"].pop("quote")
+        obj["qualityBlocks"] = ["日線缺少還原價，無法排除除息或分割影響"]
+        self.assertFalse(bt.prepare(obj, self.cfg, True)["note"]["warnings"])
+
     def test_three_strategies_match_cashflows_and_execute_after_signal(self):
         report=self.replay()
         self.assertIn("未經樣本外驗證",report["notice"])

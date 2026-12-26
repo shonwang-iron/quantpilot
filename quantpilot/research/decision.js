@@ -21,10 +21,10 @@ const decisionPage=(()=>{
     setOptions(select,options,value);label.append(select);root.append(label);
     return select;
   };
-  let selection,preferred,serial=0;
+  let serial=0;
   function open(item,run){
-    selection=item;preferred=run;
-    if(location.hash!=="#decision")location.hash="decision";
+    const dest=researchContext.href("decision",{key:item.key,stamp:item.stamp,run});
+    if(location.hash!==dest)location.hash=dest;
     else load();
   }
   function sources(urls){
@@ -189,10 +189,16 @@ const decisionPage=(()=>{
     const runs=(await request("/api/backtest",{op:"list"})).filter(r=>r.key===doc.key&&r.stamp===doc.stamp);
     root.replaceChildren(element("h2","回測證據 · 訊號到成交"),
       p("僅核對同一研究快照的歷史模擬。凍結補充資料可能與報告不同，交易績效不證實 AI 論點。"));
+    const version=researchContext.value.version;
+    if(version&&!run)run=runs.find(r=>r.version===version)?.run;
+    if(version&&!runs.some(r=>r.version===version&&r.run===run)){
+      root.append(p("此凍結版本沒有相符的回測紀錄。"));return;
+    }
     if(!runs.length){
-      const a=element("a","前往策略回測 ↗");a.href="#backtest";a.onclick=()=>{$("instrument").value=doc.key;};
+      const a=element("a","前往策略回測 ↗");a.href=researchContext.href("backtest",{key:doc.key,stamp:doc.stamp});
       root.append(p("這個版本沒有回測紀錄。"),a);return;
     }
+    if(run&&!runs.some(r=>r.run===run)){root.append(p("指定的回測不屬於本快照，請核對執行 ID。","quality-warn"));return;}
     const pick=picker(root,"run","回測執行紀錄",runs.map(r=>[r.run,(r.title||"自動保存")+" · "+r.run.slice(0,10)+" · "+new Date(r.created).toLocaleString("zh-TW")]),run);
     const output=element("div");root.append(output);
     let rev=0;
@@ -211,18 +217,23 @@ const decisionPage=(()=>{
             p("結果校驗碼 · "+obj.checksum),p("引擎 · "+obj.engine+" · "+obj.revision),raw(obj.source)),controls,content);
       }catch(e){if(seq===rev)output.replaceChildren(p(e.message,"quality-warn"));}
     }
-    pick.onchange=refresh;await refresh();
+    pick.onchange=()=>{
+      researchContext.select(researchContext.current(),{run:pick.value,version:runs.find(r=>r.run===pick.value).version});
+      refresh();
+    };
+    await refresh();
   }
 
   async function load(){
     const seq=++serial,root=el("body"),controls=el("controls"),items=latestItems();
     controls.replaceChildren();root.replaceChildren();
     if(!items.length){root.append(p("請先使用「新增研究」建立快照。"));return;}
+    const selection=researchContext.current();
     const key=picker(controls,"key","研究標的",items.map(r=>[r.key,symbolName(r)]),selection?.key||$("instrument").value);
     const reports=archived(key.value);
     const stamp=picker(controls,"stamp","研究版本",reports.map((r,i)=>[r.stamp,(i?"":"最新 · ")+formatStamp(r.stamp)]),selection?.stamp);
-    const item=selection=reports.find(r=>r.stamp===stamp.value);
-    const run=preferred;preferred=null;
+    const item=reports.find(r=>r.stamp===stamp.value);
+    const run=researchContext.value.run;
     key.onchange=()=>open(archived(key.value)[0]);
     stamp.onchange=()=>open(reports.find(r=>r.stamp===stamp.value));
     root.append(p("正在整理同版研究證據…"));

@@ -72,11 +72,79 @@ try {
       views.push({width,theme});
     }
   }
+  // A cached page must follow the active snapshot, even when the report list did not change.
+  await ev("q('#instrument').value='TW-2330';q('#instrument').onchange();location.hash='backtest'");
+  await until("q('#bt-asset').value==='TW-2330' && !q('#bt-check').disabled");
+  await ev("q('#bt-initial').value='123456';q('#bt-initial').dispatchEvent(new Event('input',{bubbles:true}));location.hash='dashboard'");
+  await until("q('#db-key').value==='TW-2330'");
+  await ev("location.hash='overview'");
+  await until("!q('#overview').hidden");
+  await ev("q('#instrument').value='TW-0050';q('#instrument').onchange();location.hash='dashboard'");
+  await until("!q('#dashboard').hidden");
+  assert.equal(await ev("q('#db-key').value"),"TW-0050");
+  await ev("q('#db-chart').value='2';q('#db-chart').onchange()");
+  await until("q('#db-link').hash.startsWith('#backtest?key=TW-0050')");
+  await ev("q('#db-link').click()");
+  await until("q('#bt-asset').value==='TW-0050' && !q('#bt-check').disabled");
+  assert.equal(await ev("q('#bt-fields [value=growth]').disabled"),true);
+  await ev("location.hash='decision'");
+  await until("q('#dc-key')?.value==='TW-0050'");
+  await ev("history.back()");
+  await until("!q('#backtest').hidden && q('#bt-asset').value==='TW-0050'");
+  await ev("location.hash='backtest?key=TW-2330'");
+  await until("q('#bt-asset').value==='TW-2330' && !q('#bt-check').disabled");
+  assert.equal(await ev("q('#bt-initial').value"),"123456");
+  await ev("window.previousPage=true");
+  await call("Page.reload");
+  await until("!window.previousPage && document.querySelector('#bt-asset')?.value==='TW-2330' && !document.querySelector('#bt-check').disabled");
+  await ev("window.q=s=>document.querySelector(s);true");
+  await until("!q('#bt-run').disabled && q('#bt-form').checkValidity()");
+  // A real local run carries its frozen version all the way to the trace.
+  await ev("q('#bt-run').click()");
+  await until("q('#bt-result').children.length>0 && !!history.state?.research?.run");
+  const ctx=await ev("history.state.research");
+  await ev("location.hash='dashboard'");
+  await until("q('#db-run')?.value===history.state.research.run && !!q('#db-result svg')");
+  assert.equal(await ev("history.state.research.version"),ctx.version);
+  await ev("location.hash='decision'");
+  await until("q('#dc-run')?.value===history.state.research.run");
+  assert.equal(await ev("q('#dc-run').value"),ctx.run);
+  // Hold a single status response to force navigation before the worker finishes.
+  await ev("location.hash='backtest'");
+  await until("!q('#backtest').hidden && !q('#bt-run').disabled");
+  await ev(`window.originalFetch=window.fetch;
+    window.fetch=async (path,options)=>{
+      const response=await originalFetch(path,options);
+      if(path==='/api/backtest' && JSON.parse(options.body).op==='status'){
+        window.fetch=originalFetch;
+        await new Promise(r=>window.finishPoll=r);
+      }
+      return response;
+    };
+    q('#bt-run').click()`);
+  await until("!!window.finishPoll");
+  await ev("location.hash='backtest?key=TW-0050'");
+  await until("q('#context-label').textContent.includes('TW-0050') && q('#bt-form').hidden");
+  await ev("window.finishPoll()");
+  await until("!q('#bt-form').hidden && q('#bt-asset').value==='TW-0050' && !q('#bt-run').disabled");
+  assert.equal(await ev("q('#bt-result').children.length"),0);
+  await ev("location.hash='tracking?key=TW-0050&basis=close'");
+  await until("q('#ft-key').value==='TW-0050' && !q('#ft-preview').disabled");
+  assert.equal(await ev("q('#ft-basis').value"),"close");
+  await ev("location.hash='paper'");
+  await until("q('#pt-key').value==='TW-0050'");
+  await ev("location.hash='events'");
+  await until("q('#ev-key').value==='TW-0050'");
+  await ev("location.hash='dashboard?key=US-SPX'");
+  await until("!q('#context-notice').hidden && q('#dashboard').hidden");
+  await ev("location.hash='decision?key=TW-2330&stamp=missing'");
+  await until("q('#context-notice').innerText.includes('找不到指定')");
   assert.deepEqual(errs,[]);
   console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys}));
 } catch(e) {
   console.error(e.message,errs);
-  if(ws?.readyState===1)console.error(await ev("['error','service-message','overview-content','release-catalog'].map(id=>document.getElementById(id)?.innerText.slice(0,115))").catch(()=>""));
+  if(ws?.readyState===1)console.error(await ev("[location.hash,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));
+  if(ws?.readyState===1)console.error(await ev("['error','service-message','overview-content','bt-status','db-result','dc-body','context-notice'].map(id=>document.getElementById(id)?.innerText.slice(0,115))").catch(()=>""));
   process.exitCode=1;
 } finally {
   if(ws?.readyState===1)ws.send(JSON.stringify({id:++id,method:"Browser.close"}));

@@ -5,8 +5,8 @@ const eventPage=(()=>{
   const pct=x=>Number.isFinite(x)?num(x)+"%":"—";
   const info=t=>element("p",t,"muted");
   const counts=x=>Object.entries(x).map(([k,v])=>k+" "+v).join("、")||"無";
-  let doc,busy=false,started=false,prior=null;
-  const edits=new Map();
+  let doc,busy=false,started=false,refreshPending=false,edits=new Map();
+  const drafts=new Map();
   function fold(title,...nodes){
     const d=element("details");d.append(element("summary",title),...nodes);return d;
   }
@@ -105,6 +105,7 @@ const eventPage=(()=>{
   }
   async function run(op="view",extra={}){
     if(busy)return;
+    if(doc)drafts.set(doc.key+"/"+doc.stamp,{edits,text:field("content").value});
     const ids=["key","kind","width","heat","threshold","proxy","run","save","export"];
     busy=true;for(const k of ids)field(k).disabled=true;
     field("results").inert=true;
@@ -116,9 +117,15 @@ const eventPage=(()=>{
       const response=await request("/api/events",{op,key,stamp,proxy:proxy?{key:proxy.key,stamp:proxy.stamp}:null,
         kind:field("kind").value,threshold:+field("threshold").value,heat:+field("heat").value,
         fingerprint:doc?.fingerprint,confirm:op!=="view",...extra});
-      const switched=doc?.key!==response.key;
-      if(switched||op==="review")edits.clear();
-      if(switched||op==="import")field("content").value=JSON.stringify(response.content,null,2);
+      const identity=response.key+"/"+response.stamp;
+      const switched=doc?.key!==response.key||doc.stamp!==response.stamp;
+      if(switched){
+        const draft=drafts.get(identity);
+        edits=draft?.edits||new Map();
+        field("content").value=draft?.text??JSON.stringify(response.content,null,2);
+      }
+      if(op==="review")edits.clear();
+      if(op==="import")field("content").value=JSON.stringify(response.content,null,2);
       doc=response;
       if(op==="import")window.dispatchEvent(new Event("qp-evidence"));
       render();status.textContent=(op==="view"?"已分析":"已儲存")+" · "+doc.stamp+" · "+doc.model.version;
@@ -130,13 +137,14 @@ const eventPage=(()=>{
       for(const k of ids)field(k).disabled=false;
       field("save").disabled=field("export").disabled=!doc;
       field("threshold").disabled=field("heat").disabled=field("kind").value!=="sentiment";
+      if(refreshPending){refreshPending=false;if(pageKey()==="events")eventPage();}
     }
   }
   return async ()=>{
-    if(busy)return;
+    if(busy){refreshPending=true;return;}
     if(!started){
       started=true;
-      field("key").onchange=()=>{proxies();run();};
+      field("key").onchange=()=>{researchContext.choose(field("key").value);proxies();run();};
       for(const id of ["kind","threshold","heat","proxy"])field(id).onchange=()=>run();
       field("width").onchange=render;field("run").onclick=()=>run();
       field("save").onclick=()=>{
@@ -152,7 +160,7 @@ const eventPage=(()=>{
       };
     }
     const key=$("instrument").value;
-    setOptions(field("key"),latestItems().filter(i=>["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)]),prior===key?field("key").value:key);
-    prior=key;proxies();await run();
+    setOptions(field("key"),latestItems().filter(i=>["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)]),key);
+    proxies();await run();
   };
 })();

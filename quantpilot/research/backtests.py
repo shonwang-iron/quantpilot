@@ -124,6 +124,10 @@ def prepare(obj, cfg, ma, training=None):
     dates = [r["date"] for r in history+selected]
     rules.series(history+selected, region)
     warnings = [obj["warning"]] if obj.get("warning") else []
+    if reason := quality.price_block(obj, "close", dates[0], end):
+        if cfg.get("mode", "explore") != "explore":
+            raise ValueError(key+" "+reason)
+        warnings.append(reason+"。僅供歷史探索，不得作為驗證績效。")
     if any(not quality.positive(r.get("close")) for r in history+selected):
         raise ValueError(key+" 缺收盤價，暫停均線與權益比較")
     if any(not quality.positive(r.get("open")) and not r.get("halted") for r in selected):
@@ -227,6 +231,7 @@ def plans(root, config):
         raise ValueError("資料已更新，請重新載入行情範圍")
     config = validation.options(config)
     plan = None
+    requested_end = config["end"]
     if config["mode"]!="explore":
         dates = [r["date"] for r in prices(obj) if config["start"]<=r["date"]<=config["end"]]
         if not dates or dates[0]!=config["start"] or dates[-1]!=config["end"] or len(dates)>3000:
@@ -253,6 +258,11 @@ def plans(root, config):
         specs.append(prepare(other, config, False))
         if [r["date"] for r in specs[0]["bars"]] != [r["date"] for r in specs[1]["bars"]]:
             raise ValueError("基準開市日與策略不一致")
+    if plan:
+        # Validate the requested holdout too, without revealing its prices.
+        for source in objects:
+            if reason := quality.price_block(source, "close", config["start"], requested_end):
+                raise ValueError(source["key"]+" "+reason)
     return objects, specs
 
 
@@ -340,8 +350,8 @@ def saved(root, op, data):
         if op == "list":
             if not con.execute("SELECT 1 FROM sqlite_master WHERE name='web_backtests'").fetchone():
                 return []
-            return [dict(run=r, key=k, title=t, created=d, stamp=s) for r,k,t,d,s in con.execute(
-                "SELECT w.run_id,w.asset,w.title,w.created,f.stamp FROM web_backtests w "
+            return [dict(run=r, key=k, title=t, created=d, stamp=s, version=v) for r,k,t,d,s,v in con.execute(
+                "SELECT w.run_id,w.asset,w.title,w.created,f.stamp,w.version FROM web_backtests w "
                 "JOIN frozen_inputs f ON f.version=w.version AND f.asset=w.asset "
                 "ORDER BY w.title IS NULL,w.created DESC")]
         run = data.get("run")
@@ -424,7 +434,8 @@ class Jobs:
                 if self.state["phase"] == "running":
                     raise ValueError("已有回測進行中")
                 self.stop.clear()
-                self.state = dict(phase="running", job=uuid.uuid4().hex, percent=0, message="準備執行")
+                self.state = dict(phase="running", job=uuid.uuid4().hex, key=cfg.get("key"),
+                                  stamp=cfg.get("stamp"), percent=0, message="準備執行")
                 threading.Thread(target=self.worker, args=(cfg,), daemon=True).start()
             elif op == "cancel":
                 if data.get("job") != self.state.get("job") or self.state["phase"] != "running":

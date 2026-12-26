@@ -97,7 +97,7 @@ const hybridUI=(()=>{
       try{
         const draft=JSON.parse(localStorage.getItem(storage));
         if(!draft)throw Error("此瀏覽器尚未儲存範本");
-        for(const k of Object.keys(specs))selected(k).checked=!!draft.hybrids[k];
+        for(const k of Object.keys(specs))selected(k).checked=!selected(k).disabled&&!!draft.hybrids[k];
         for(const k of params)field(k).value=draft.values[k];
         restore(draft);field("form").dispatchEvent(new Event("input"));
         note.textContent="已套用混合策略與共用參數，請核對其他策略的條件。";

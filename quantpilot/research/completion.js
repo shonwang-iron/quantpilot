@@ -1,5 +1,6 @@
 "use strict";
 
+const completionDrafts=new Map();
 function completionPanel(item, quality) {
   const panel = element("details",undefined,"completion");
   const head = element("summary","資料補齊工作區 · 檢查缺口、匯入與凍結版本");
@@ -50,6 +51,7 @@ function completionPanel(item, quality) {
     const controls=element("div",undefined,"row"), versions=element("div");
     const save=button("確認取代本機補充檔",()=>run(async()=>{
       await call("save",{version:v.version,content:editor.value,approval});
+      completionDrafts.delete(item.url);
       await inspect();status.textContent="已儲存補充檔。可立即凍結資料，或重新研究以更新評分及報告。";
     }));
     let approval=null;
@@ -65,11 +67,16 @@ function completionPanel(item, quality) {
       approval=null;save.hidden=true;preview.replaceChildren();freeze.disabled=editor.value!==original;
       status.textContent=freeze.disabled?"尚未儲存，請先預覽並核對差異。":"";
     }
-    editor.oninput=change;
+    editor.oninput=()=>{
+      if(editor.value===original)completionDrafts.delete(item.url);
+      else completionDrafts.set(item.url,editor.value);
+      change();
+    };
+    if(completionDrafts.has(item.url)){editor.value=completionDrafts.get(item.url);change();}
     file.onchange=()=>run(async()=>{
       const f=file.files[0];if(!f)return;
       if(f.size>2000000)throw Error("檔案超過 2 MB");
-      editor.value=await f.text();change();
+      editor.value=await f.text();editor.oninput();
     });
     controls.append(button("預覽匯入",()=>run(async()=>{
       const content=editor.value;
@@ -80,7 +87,7 @@ function completionPanel(item, quality) {
         modelTable(["資料","目前","匯入後"],p.after.map((r,i)=>[r.name,v.rows[i].detail,r.detail])));
       if(p.removed.length)preview.append(element("p","確認後將移除 "+p.removed.join("、"),"quality-warn"));
       save.hidden=false;status.textContent="預覽完成。儲存會取代整份 "+v.kind+".json，既有報告維持原樣。";
-    })),button("還原草稿",()=>{editor.value=original;file.value="";change();},"secondary"));
+    })),button("還原草稿",()=>{editor.value=original;file.value="";editor.oninput();},"secondary"));
     body.append(controls,preview,save,element("h3","離線重播版本"),
       element("p","凍結選定快照與已儲存的補充檔。版本可供命令列帳本重播，未儲存的草稿不會納入。","muted"),freeze,versions);
     if(v.example){

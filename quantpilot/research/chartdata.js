@@ -105,20 +105,23 @@ const chartData=(()=>{
           draw:(lo,hi)=>btPlot({bars,config:{key}},{indicators,signals:[],fills:[]},0,lo,hi,null,800)})};
   }
 
-  async function backtest(id,item,pick,read){
-    const runs=(await read("/api/backtest",{op:"list"})).filter(t=>t.key===item.key)
+  async function backtest(id,item,pick,read,context){
+    const runs=(await read("/api/backtest",{op:"list"})).filter(t=>t.key===item.key&&t.stamp===item.stamp)
       .sort((a,b)=>b.created.localeCompare(a.created));
-    if(!runs.length&&id!==1)fail("這個標的還沒有保存的回測。請先在策略回測執行一次，選兩種以上策略即可比較。");
+    const preferred=context.run||runs.find(t=>context.version&&t.version===context.version)?.run;
+    if(context.version&&!preferred)fail("此凍結版本沒有已保存的回測，請先執行或切換版本。");
+    if(preferred&&!runs.some(t=>t.run===preferred))fail("指定回測不屬於目前標的或快照。");
+    if(!runs.length&&id!==1)fail("這份研究快照還沒有保存的回測。請先在策略回測執行一次，選兩種以上策略即可比較。");
     const choices=runs.map(t=>[t.run,(t.title||"自動保存")+" · "+new Date(t.created).toLocaleString("zh-TW")+" · "+t.run.slice(0,8)]);
-    if(id===1)choices.push(["","最新快照 · 還原行情"]);
-    const run=pick("run",id===1?"行情來源":"回測紀錄",choices);
+    if(id===1)choices.push(["","研究快照 · 還原行情"]);
+    const run=pick("run",id===1?"行情來源":"回測紀錄",choices,preferred);
     if(!run)return snapshotCandles(item,pick,read);
     const b=await read("/api/backtest",{op:"open",run}),c=b.config;
-    if(c.key!==item.key||b.run!==run)fail("紀錄與所選標的不符，請重新整理。");
+    if(c.key!==item.key||b.run!==run||b.sources[0].stamp!==item.stamp||(context.version&&context.version!==c.version))fail("紀錄與所選標的不符，請重新整理。");
     const strategy=id===18?null:pick("strategy","策略",b.results.map(t=>[t.strategy,t.name]));
     const r=id===18?null:b.results.find(t=>t.strategy===strategy);
     const source=b.sources.map(s=>s.key+" "+s.source).join("、");
-    return {source,asof:c.start+" ～ "+b.periodEnd,run,version:c.version,
+    return {source,warning:b.sources.flatMap(s=>s.warnings||[]).join("。"),asof:c.start+" ～ "+b.periodEnd,run,version:c.version,
       scope:"歷史回測 · "+(r?r.name+" · ":"")+"基準 "+b.benchmark.name+" · "+b.benchmark.asset.currency+
         " · 手續費／稅／滑價 "+[c.fee,c.tax,c.slip].join("/")+" 基點，最低費 "+c.minimum,
       ...performance(id,b,r)};
@@ -163,7 +166,7 @@ const chartData=(()=>{
 
   async function tracking(id,{key,stamp},pick,read){
     const list=await read("/api/tracking",{op:"list",key});
-    const run=pick("study","預測資料",[["","最新快照重播"],...list.studies.map(s=>[s.run,s.term+" · "+s.run.slice(0,8)])]);
+    const run=pick("study","預測資料",[["","最新快照重播"],...list.studies.filter(s=>s.stamp===stamp).map(s=>[s.run,s.term+" · "+s.run.slice(0,8)])]);
     let doc;
     if(run)doc=await read("/api/tracking",{op:"open",key,run});
     else{
@@ -172,7 +175,7 @@ const chartData=(()=>{
       doc=await read("/api/tracking",{op:"preview",key,stamp,length,basis,unit:"sessions",extra:"none"});
     }
     const v=doc.view, future=id===13||id===14;
-    if(v.key!==key)fail("預測標的不符，請重新整理。");
+    if(v.key!==key||v.stamp!==stamp)fail("預測標的或版本不符，請改選同版試算。");
     const meta={asof:v.start+" ～ "+v.origin,version:v.fingerprint,run,source:v.source+" · "+v.stamp,
       scope:(future?"未來情境 · 基期 "+v.origin+" → "+(v.target||"日曆未涵蓋"):"歷史重播 · 非正式結算")+
       " · "+v.length+(v.unit==="sessions"?" 交易日":" 個月")+" · "+(v.basis==="adjusted"?"還原含息":"收盤價格")+" · 未扣成本",
@@ -216,9 +219,9 @@ const chartData=(()=>{
       rows:data.map((r,i)=>[r.kind,scores[i],r.label,r.value,r.unit,r.date,r.status,r.note,r.ref?.source,r.ref?.url])};
   }
 
-  async function get(id,item,pick,read){
+  async function get(id,item,pick,read,context={}){
     const source={backtest,events,tracking,overview:risk}[categories[id]];
-    const data=await source(id,item,pick,read);
+    const data=await source(id,item,pick,read,context);
     if(!data.rows.length)fail("這份紀錄沒有可呈現的資料，請更新或改選紀錄。");
     return {...data,title:titles[id],id,key:item.key};
   }

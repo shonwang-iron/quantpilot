@@ -232,7 +232,7 @@ function researchBoard(item,d){
   for(const code of watches){
     const r=latestItems().find(v=>codeOf(v)===code);
     const b=button(code,()=>{
-      if(r){$("instrument").value=r.key;drawOverview();}else location.hash="watch";
+      if(r){researchContext.choose(r.key);drawOverview();}else location.hash="watch";
     },"quiet");
     b.title=r?quote(r.latest):"尚未研究";b.setAttribute("aria-pressed",String(item.key===r?.key));watch.append(b);
   }
