@@ -3,7 +3,7 @@
 const dataHealth=(()=>{
   const el=id=>$("dh-"+id), p=(text,cls="muted")=>element("p",text,cls);
   const states=["衝突","修訂","缺漏","過期","未核實","未取樣","停牌","完整","已查無事件","休市","不適用"];
-  let generation=0, strategy=null, incoming=false;
+  let strategy=null, incoming=false;
   const types=()=>[...el("types").querySelectorAll("input")];
   const current=()=>el("scope").value==="one"&&latestItems().find(i=>i.key===el("key").value);
   function activeConfig(){
@@ -11,8 +11,8 @@ const dataHealth=(()=>{
     return item&&strategy?.key===item.key&&strategy.stamp===item.stamp?strategy:null;
   }
   function reset(){
-    generation++;
-    el("run").disabled=false;
+    taskCenter.clearResults();
+    el("run").disabled=taskCenter.running();
     el("results").replaceChildren();
     el("status").textContent="";
     el("all").textContent=types().every(b=>b.checked)?"取消全選":"全選";
@@ -138,27 +138,13 @@ const dataHealth=(()=>{
     event.preventDefault();
     const items=targets(), kinds=types().filter(b=>b.checked).map(b=>b.value);
     const args={kinds,period:el("period").value,mode:el("mode").value,start:el("start").value,end:el("end").value};
-    const id=++generation, status=el("status");
+    const status=el("status");
     el("results").replaceChildren();
     if(!items.length||!kinds.length){status.textContent="請選擇標的及至少一類資料。";return;}
     const cfg=activeConfig();
     if(cfg&&args.period==="strategy")args.strategy=cfg;
     el("run").disabled=true;
-    let count=0, errors=0;
-    for(const [key,item] of items){
-      status.textContent="正在核對 "+key+"　"+(count+errors+1)+" / "+items.length;
-      try{
-        if(!item)throw Error("沒有本機研究快照。");
-        const result=await request("/api/data-health",{...args,key,stamp:item.stamp});
-        if(id!==generation)return;
-        el("results").append(render(result));count++;
-      }catch(e){
-        if(id!==generation)return;
-        el("results").append(p(key+" · "+e.message,"card quality-warn"));errors++;
-      }
-    }
-    el("run").disabled=false;
-    status.textContent="健檢完成 "+count+" 檔"+(errors?" · 無法核對 "+errors+" 檔":"");
+    await taskCenter.start(args,items.map(([key,item])=>({key,stamp:item?.stamp||null})));
   }
   function load(){
     transferDesk.load();
@@ -181,6 +167,7 @@ const dataHealth=(()=>{
       reset();
     };
     reset();
+    taskCenter.load();
   }
-  return {load,fromStrategy,activeConfig};
+  return {load,fromStrategy,activeConfig,render};
 })();
