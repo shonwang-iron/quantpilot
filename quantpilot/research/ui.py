@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import data_tasks, paper, portable, transfer
+from . import data_tasks, paper, portable, standard_import, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -454,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(403, {"error":"請求驗證失敗"})
                 self.connection.settimeout(60)
                 return self.upload(length,token,path)
-            limit = {"/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
+            limit = {"/api/imports": standard_import.LIMIT, "/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
                      "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
@@ -488,6 +488,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if token!=self.server.token or self.server.restart_requested:
                     return self.json(409, {"error": "服務或環境已變更，請重新載入"})
+                if path=="/api/imports":
+                    if data.get("op")=="confirm" and self.server.data_tasks.running():
+                        return self.json(409, {"error":"請先等待本機資料任務完成，再重新試匯"})
+                    return self.json(200, standard_import.exchange(self.server.root, data))
                 if path=="/api/data-tasks":
                     return self.json(200, self.server.data_tasks.exchange(data))
                 if path=="/api/transfer":

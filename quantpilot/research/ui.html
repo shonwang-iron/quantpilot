@@ -267,6 +267,65 @@
         <p id="dh-hint" class="muted"></p>
         <div class="row"><button id="dh-run" type="submit">開始健檢</button><span id="dh-status" role="status"></span></div>
       </form>
+      <details class="card" id="imp-card">
+        <summary>標準資料匯入　<span class="muted">CSV、JSON、JSONL · 欄位對應、試匯與錯誤修正</span></summary>
+        <div class="row">
+          <label>資料類型 <select id="imp-kind"></select></label>
+          <button id="imp-blank" class="secondary">下載空白 CSV</button>
+          <button id="imp-guide" class="secondary">下載欄位說明</button>
+          <button id="imp-gaps" class="secondary" disabled>下載缺口 CSV</button>
+        </div>
+        <p class="muted" id="imp-range">在下方健檢結果選擇「下載缺口 CSV」，即可帶入缺漏日期。</p>
+        <details class="dh-category">
+          <summary>欄位規格與範例</summary>
+          <p class="muted">日期用 YYYY-MM-DD，時間需含時區，台股以台北時間、美股以紐約時間核對。代號請設為文字，避免試算表移除 0050 的前導零。</p>
+          <div id="imp-fields"></div>
+        </details>
+        <fieldset id="imp-inputs">
+          <legend>檔案與共通欄位</legend>
+          <div class="row">
+            <input id="imp-file" type="file" accept=".csv,.json,.jsonl" aria-label="標準匯入檔案">
+            <span class="muted">UTF-8 · 單檔上限 8 MiB、5,000 列。共通欄位只補檔案空值。</span>
+          </div>
+          <div class="imp-grid" id="imp-defaults">
+            <label>市場<select id="imp-market"><option value="">依檔案</option><option>TW</option><option>US</option></select></label>
+            <label>代號<input id="imp-symbol" placeholder="例如 0050 或 NVDA"></label>
+            <label>來源<input id="imp-source" placeholder="發行商或資料提供者"></label>
+            <label>檔案識別碼<input id="imp-file_id" placeholder="無網址時填寫"></label>
+            <label class="imp-wide">原始網址<input id="imp-url" placeholder="https://"></label>
+            <label>來源取得時間<input id="imp-obtained" placeholder="含時區的時間"></label>
+            <label>版本<input id="imp-version_id" placeholder="例如 v1"></label>
+            <label>商品類型<select id="imp-product"><option value="">依檔案</option><option>股票</option><option>ETF</option><option>指數</option></select></label>
+            <label>幣別<select id="imp-currency"><option value="">依檔案</option><option>TWD</option><option>USD</option><option>點數</option></select></label>
+            <label>量單位<select id="imp-volume_unit"><option value="">依檔案</option><option>股</option><option>單位</option><option>張</option></select></label>
+          </div>
+          <div id="imp-map" hidden>
+            <div class="row"><h3>欄位對應</h3><button id="imp-save" class="secondary">儲存對應</button><button id="imp-reset" class="secondary">恢復自動對應</button></div>
+            <div id="imp-mapping" class="imp-grid"></div>
+            <details><summary>原始資料前 5 列</summary><div id="imp-raw"></div></details>
+          </div>
+          <div class="row"><button id="imp-preview" disabled>開始試匯</button><span id="imp-status" role="status"></span></div>
+        </fieldset>
+        <p id="imp-error" class="quality-block" role="alert"></p>
+        <section id="imp-result" hidden>
+          <h3 id="imp-stats"></h3><p id="imp-note" class="muted"></p>
+          <div id="imp-preview-table"></div>
+          <div id="imp-issues"></div>
+          <div class="row">
+            <button id="imp-errors" class="secondary">下載錯誤列 CSV</button>
+            <button id="imp-confirm">確認另存通過列</button>
+          </div>
+        </section>
+        <details class="dh-category">
+          <summary>本機匯入版本與原始檔</summary>
+          <p class="muted">分開保存原始輸入及通過列。原始檔可能含錯誤資料，分享前請先核對。此庫不隨完整 ZIP 備份轉移，請另下載所需檔案。</p>
+          <div class="row">
+            <select id="imp-history" aria-label="最近匯入版本"></select>
+            <button id="imp-export" class="secondary">下載通過列與修訂對照</button>
+            <button id="imp-original" class="secondary">下載原始輸入</button>
+          </div>
+        </details>
+      </details>
       <section class="card" id="task-center" aria-labelledby="task-title">
         <div class="row">
           <h2 id="task-title">本機任務中心</h2>
@@ -677,6 +736,9 @@
         file = "transfer.js";
         await load(file, "__SRI_TRANSFER__");
         if (typeof transferDesk !== "object") throw new Error();
+        file = "imports.js";
+        await load(file, "__SRI_IMPORTS__");
+        if (typeof importDesk !== "object") throw new Error();
         file = "repair.js";
         await load(file, "__SRI_REPAIR__");
         if (typeof gapRepair !== "object") throw new Error();

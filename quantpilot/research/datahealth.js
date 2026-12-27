@@ -91,6 +91,7 @@ const dataHealth=(()=>{
     if(result.mode==="revisions")section.append(p(result.previous?
       "與前版 "+formatStamp(result.previous)+" 比對 "+g.compared+" 個共同日期或期別，差異 "+g.changed+" 筆。差異須再核實。":
       "沒有前版快照可比對，僅顯示本版衝突。","quality-warn"));
+    if(g.counts["缺漏"]||g.kind==="prices"&&result.repair)section.append(importDesk.gapButton(result,g));
     if(g.calendar.length)section.append(heat(g));
     if(g.ranges.length){
       const rows=[...g.ranges].sort((a,b)=>Number(b.selected)-Number(a.selected));
@@ -148,6 +149,7 @@ const dataHealth=(()=>{
   }
   function load(){
     transferDesk.load();
+    importDesk.load();
     setOptions(el("key"),latestItems().map(i=>[i.key,symbolName(i)]),researchContext.value.key);
     const check=incoming==="repair";
     if(incoming){

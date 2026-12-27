@@ -7,7 +7,7 @@ import re
 
 from ..quant import catalog
 from ..quant.catalog import frozen
-from . import backtests, data_health, history, market, providers, quality, sessions, transfer, transfer_catalog
+from . import backtests, data_health, history, market, providers, quality, sessions, standard_import, transfer, transfer_catalog
 
 FIELDS = ("open", "high", "low", "close", "adjusted", "volume")
 MAX_PUBLIC = 10
@@ -71,6 +71,16 @@ def stored(root, packet, warnings):
 
 
 def local_sources(root, packet, wanted, warnings):
+    for version, row in standard_import.versions(root,"prices",packet["key"]):
+        if row["date"] not in wanted:
+            continue
+        if (row["product"]!=packet["asset"]["type"] or row["currency"]!=packet["asset"]["currency"]
+                or not row.get("adjusted") or row.get("action_check")!="無事件" or not row.get("url")
+                or not row.get("obtained") or row.get("volume_unit") not in ("股","單位") or not row.get("volume")):
+            warnings.append(row["date"]+" 匯入日線僅供參考，請核對標的、還原價、成交量單位、來源、取得時間及公司行動")
+            continue
+        ref = dict(source=row["source"],url=row["url"],obtained=row["obtained"],actions=[],origin=version)
+        yield row,ref
     for stamp, asset, data, cutoff in stored(root, packet, warnings):
         try:
             if not cutoff or any(asset[k] != packet["asset"][k] for k in ("market","symbol","type","currency")):
