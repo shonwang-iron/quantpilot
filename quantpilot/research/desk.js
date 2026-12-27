@@ -72,6 +72,7 @@ const deskNavigation=(()=>{
       display(open);
       try{localStorage.setItem(key,open?"open":"closed");}catch{}
       if(open){
+        readingDesk.clearFilter();
         for(const group of $("nav").querySelectorAll("details"))group.open=true;
         mark(pageKey());
         $("nav").querySelector('[aria-current="page"]').focus({preventScroll:true});
@@ -128,8 +129,13 @@ const researchContext = (()=>{
     active={...(same?active:{}),key:item.key,stamp:item.stamp,...patch};
     $("instrument").value=item.key;
     deskNavigation.context(item,active);
-    const url=location.hash.includes("?")?href(pageKey()):location.href;
+    const query=new URLSearchParams(location.hash.split("?")[1]);
+    const section=query.get("section");
+    let url=location.hash.includes("?")?href(pageKey()):location.href;
+    if(section&&(!query.has("key")||query.get("key")===item.key))
+      url+="&section="+encodeURIComponent(section);
     history.replaceState({research:active,showTransfer:pageKey()==="data"&&history.state?.showTransfer},"",url);
+    readingDesk.sync(active);
     const label=$("context-label");
     label.hidden=!["dashboard","backtest","tracking","paper","decision","events"].includes(pageKey());
     label.textContent=[item.key,formatStamp(item.stamp),item.latest?"最新快照":"歷史快照",
@@ -204,6 +210,7 @@ function navigate(scroll=true) {
   const page=pageKey();
   const allowed=researchContext.sync(page);
   $("title").textContent=pages[page];
+  readingDesk.sync(allowed?researchContext.value:null,true);
   deskNavigation.mark(page);
   document.querySelectorAll(".view").forEach(v=>v.hidden=!allowed||v.id!==(page==="assistant"?"archive":page));
   $("archive-title").textContent=page==="assistant"?"選擇要交給 AI 分析的報告":"所有報告";
@@ -823,6 +830,7 @@ async function drawCompare(){
   }catch(error){if(id===compareVersion)root.append(element("p",error.message,"error"));}
 }
 function initDesk(){
+  readingDesk.init();
   deskNavigation.init();
   initGuide();
   try{document.documentElement.dataset.theme=localStorage.getItem(storageKey("qp:theme"))||"light";}catch{}

@@ -28,9 +28,9 @@ const validationUI=(()=>{
     update();
   }
   function read(c){
-    for(const k of names)c[k]=Number(field(k).value);
+    for(const k of names)c[k]=Number(field(k).disabled?field(k).defaultValue:field(k).value);
     if(!c.strategies.includes("factorAI"))delete c.factorFloor;
-    c.mode=field("mode").value;c.objective=field("objective").value;c.sensitivity=field("sensitivity").checked;
+    c.mode=field("mode").value;c.objective=field("objective").disabled?"total":field("objective").value;c.sensitivity=field("sensitivity").checked;
   }
   function heat(headers,rows){
     const table=modelTable(headers,rows.map(r=>[r[0],...r.slice(1).map(btNum)]));

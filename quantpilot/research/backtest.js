@@ -49,10 +49,12 @@ const btPage=(()=>{
   function clearResult(){
     report=null;
     el("result").replaceChildren();
-    el("repeat").hidden=true;
+    el("result").readingFact=null;
+    btWorkflow.result(false);
   }
   function lock(busy){
     waiting=busy;
+    btWorkflow.lock(busy,!!desc);
     el("fields").disabled=busy;
     for(const id of ["check","run","repeat","health","repair"])el(id).disabled=busy||(id!=="repeat"&&!desc);
     for(const b of el("preflight").querySelectorAll("button"))b.disabled=busy;
@@ -64,12 +66,8 @@ const btPage=(()=>{
     catch(e){status(e.message,true);}
     finally{lock(!!job);resume();}
   }
-  function costs(){
-    el("cost").textContent="成本假設 · 單邊費 "+el("fee").value+" 基點，最低 "+el("minimum").value+
-      "，賣出稅 "+el("tax").value+" 基點，滑價 "+el("slip").value+" 基點 · T+"+el("settlement").value+" 交割";
-  }
   function invalidate(){
-    checked=null;el("preflight").replaceChildren();el("notes").replaceChildren();costs();validationUI.update();hybridUI.update();
+    checked=null;el("preflight").replaceChildren();el("notes").replaceChildren();validationUI.update();hybridUI.update();btWorkflow.params();
     if(!job)status(report?"下方保留上次結果。開始回測會套用目前設定，原設定重算沿用舊版資料。":"");
   }
   function conditions(){
@@ -79,7 +77,7 @@ const btPage=(()=>{
     const cfg={key,version:el("version").value,stamp:desc?.stamp,fingerprint:desc?.fingerprint,
       start:el("start").value,end:el("end").value,strategies:strategies().filter(r=>r.checked&&!r.disabled).map(r=>r.value),
       benchmark:el("benchmark").value,verified_raw_splits:el("split").checked,assume_no_actions:el("missing").checked};
-    for(const field of fields)cfg[field]=Number(el(field).value);
+    for(const field of fields)cfg[field]=Number(el(field).disabled?el(field).defaultValue:el(field).value);
     validationUI.read(cfg);
     cfg.hybrids=hybridUI.read();
     if(cfg.benchmark==="0050"){
@@ -144,7 +142,7 @@ const btPage=(()=>{
     if(!restore&&drafts.has(editing))restoreFields(drafts.get(editing));
     if(availability(range.stockOnly))el("range").textContent+=" · ETF 不適用 ⑨ 成長、⑩ 估值及 ⑬ 基本面＋技術面";
     if(opt.disabled&&opt.selected)el("benchmark").value="hold";
-    validationUI.update();hybridUI.update();costs();lock(false);
+    validationUI.update();hybridUI.update();btWorkflow.params();lock(false);
   }
   function notes(items){
     el("notes").replaceChildren(...items.map(s=>element("p",s.key+" · "+s.count+" 日 · 暖機 "+s.warmup+" 日 · "+s.source+
@@ -172,8 +170,13 @@ const btPage=(()=>{
     el("market").value=cfg.key.slice(0,2);chooseAssets(cfg.key);
     if(el("asset").value===cfg.key)await describe(cfg.version,cfg);
     if(token!==requestId||pageKey()!=="backtest")return;
-    el("repeat").hidden=!!(next.experiment?.released||next.experiment?.blocked);
+    btWorkflow.result(true,!(next.experiment?.released||next.experiment?.blocked));
     notes(next.sources);
+    const source=next.sources[0];
+    el("result").readingFact=null;
+    if(source.count&&source.source&&next.periodEnd)
+      el("result").readingFact="回測行情 · "+source.count+" 個交易日 · 截至 "+next.periodEnd+
+        " · 來源 "+source.source+"。績效為歷史試算。";
     btResults(next,async name=>{
       await api("save",{run,title:name});
       next.title=name;
@@ -199,7 +202,7 @@ const btPage=(()=>{
     finally{resume();}
   }
   async function start(config){
-    if(waiting)return;
+    if(waiting||!btWorkflow.confirm(config))return;
     lock(true);
     status("準備回測…");
     const s=await api("start",{config});
@@ -247,15 +250,24 @@ const btPage=(()=>{
       if(config.version)root.append(element("p","凍結版本僅供核對。請切換到最新快照後再補件。","muted"));
       else action("fill","依缺項健檢與補件",()=>dataHealth.fromStrategy(conditions(),true,kinds));
     }
+    if(partial)action("fix","定位第一個阻擋項目",()=>btWorkflow.fix(groupError||rows.find(r=>r.reason)?.reason||""));
     root.append(actions);
     status(partial?"部分策略未通過，請核對限制或選擇下一步。":"資料檢查通過，執行時將重新確認版本。");
   }
   async function inspect(run){
-    if(waiting||!el("form").reportValidity())return;
+    if(waiting||!btWorkflow.validate(3))return;
     const config=conditions(), id=generation;
     el("preflight").replaceChildren();el("notes").replaceChildren();
     lock(true);status("逐項核對策略、行情與基準中…");
-    const result=await api("preflight",{config});
+    let result;
+    try{result=await api("preflight",{config});}
+    catch(error){
+      if(!pendingSwitch&&id===generation&&desc&&pageKey()==="backtest"){
+        el("preflight").append(button("定位阻擋項目",()=>btWorkflow.fix(error.message)));
+        el("preflight").scrollIntoView({block:"nearest"});
+      }
+      throw error;
+    }
     if(pendingSwitch||id!==generation||pageKey()!=="backtest"||!desc)return;
     lock(false);
     checked=result.checked;
@@ -266,11 +278,10 @@ const btPage=(()=>{
   }
   function init(){
     window.addEventListener("qp-evidence",()=>{signature="";});
-    hybridUI.init();
+    hybridUI.init();btWorkflow.init();
     defaults=capture();
     el("form").oninput=invalidate;
     validationUI.update();
-    el("form").addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
     el("market").onchange=()=>{chooseAssets();switchInput();};
     el("asset").onchange=switchInput;
     el("version").onchange=()=>{
@@ -286,7 +297,11 @@ const btPage=(()=>{
       dataHealth.fromStrategy(conditions(),id==="repair");
     });
     el("check").onclick=()=>attempt(()=>inspect(false));
-    el("form").onsubmit=e=>{e.preventDefault();attempt(()=>inspect(true));};
+    el("form").onsubmit=e=>{
+      e.preventDefault();
+      if(btWorkflow.step<3)btWorkflow.go(btWorkflow.step+1);
+      else if(btWorkflow.step===3)attempt(()=>inspect(true));
+    };
     el("repeat").onclick=()=>attempt(()=>start(report.config));
     el("open").onclick=()=>attempt(()=>{lock(true);return open(el("library").value);});
     el("cancel").onclick=()=>attempt(()=>api("cancel",{job}));

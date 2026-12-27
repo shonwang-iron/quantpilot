@@ -114,6 +114,7 @@ function historyView(item,d){
   function draw(){
     area.replaceChildren();zoom.disabled=scale===8||!result?.rows.length;reset.disabled=scale===1;
     pan.hidden=scale===1;
+    card.readingFact=null;
     if(!result?.rows.length){
       area.append(element("p",d.quality.blocks.join("、")||"沒有可用行情。","quality-warn"));return;
     }
@@ -137,6 +138,9 @@ function historyView(item,d){
     area.append(plot);
     const ref=element("small",undefined,"history-ref");
     const citation=o.source||d.source||"來源詳見報告";
+    if((o.source||d.source)&&Number.isFinite(last[4])&&last[0])
+      card.readingFact="歷史資料 · "+basis.selectedOptions[0].text+" "+num(last[4])+" "+
+        (d.type==="指數"?"點":d.currency)+" · "+last[0]+" · 來源 "+citation;
     ref.append(o.link?referenceLink(o.link,citation+" ↗"):document.createTextNode(citation),
       document.createTextNode(" · "+basis.selectedOptions[0].text+" · "+d.currency+
       " · "+o.timezone+" · ← → 逐日查閱"+(scale>1?" · 放大區間 ×"+scale:"")));
@@ -222,12 +226,34 @@ function researchBoard(item,d){
   grid.append(relative,insights(item,d));
   if(d.type!=="指數")grid.append(modelPanel(item,d),riskPanel(d));
   else grid.append(riskPanel(d),...assetCharts(d));
-  board.append(marketOverview(item,d),sourceHealth(item,d),history,analyticsPanel(item,d));
-  if(d.type!=="指數"){
-    const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));board.append(profile);
+  function part(node,id,title,fact){
+    node.dataset.section=id;node.dataset.heading=title;
+    if(fact)node.readingFact=fact;
+    board.append(node);
   }
-  board.append(grid,moodPanel(d),projectionPanel(d),scorePanel(d),
-    fold("進階圖表與產業研究",()=>explorer(item,d)));
+  const source=d.overview.source||d.source;
+  const unit=d.type==="指數"?"點":d.currency;
+  const fact=(name,value,unit,date,from)=>Number.isFinite(value)&&unit&&date&&from?
+    "快照事實 · "+name+" "+num(value)+" "+unit+" · "+date+" · 來源 "+from:null;
+  const snapshotName="本機研究快照 "+item.key+" / "+item.stamp;
+  part(marketOverview(item,d),"summary","核心指標",fact("收盤",d.price,unit,d.quoteDate,source));
+  part(sourceHealth(item,d),"health","資料健康中心",
+    fact("列入核對的資料來源",d.quality.sources.length,"項",d.date,snapshotName));
+  part(history,"history","技術走勢與下行風險");
+  if(d.type!=="指數"){
+    const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));
+    const r=d.growth.filter(row=>Number.isFinite(row.value)&&row.source&&row.unit&&row.period)
+      .sort((a,b)=>String(b.period).localeCompare(String(a.period)))[0];
+    part(profile,"profile",d.type==="ETF"?"基金結構":"公司基本面",
+      r&&fact(r.basis+(r.metric==="eps"?" EPS":"營收"),r.value,r.unit,r.period,r.source));
+  }
+  const eventCount=fact("重大事件",d.events.length,"則",d.date,snapshotName);
+  part(grid,"risk","比較、事件與風險",(eventCount||"資料缺口 · 重大事件未標明日期或來源")+"。AI 引用與規則解讀屬推論，須另行核實。");
+  part(moodPanel(d),"mood","市場情緒與樣本",fact("30 日有效事件",d.count,"筆",d.date,snapshotName));
+  part(projectionPanel(d),"projection","情境預測","未來情境預測 · 預估價格與報酬並非已發生的事實。");
+  part(scorePanel(d),"score","評分與限制","研究推論 · 評分依模型與資料涵蓋率而定，不能視為上漲機率。");
+  part(analyticsPanel(item,d),"analytics","進階研究與樣本外驗證");
+  part(fold("進階圖表與產業研究",()=>explorer(item,d)),"industry","進階圖表與產業研究");
   const watch=element("div",undefined,"row switches");
   for(const code of watches){
     const r=latestItems().find(v=>codeOf(v)===code);
