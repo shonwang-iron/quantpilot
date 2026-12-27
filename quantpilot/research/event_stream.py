@@ -1,6 +1,6 @@
 """Public-event and decision-time populations. Never backdate a late download."""
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 import re
 
 from ..quant import catalog
@@ -25,7 +25,7 @@ def topic(row):
                 "政策或總經未細分" if row.get("kind")=="政策與總體經濟" else "其他")
 
 
-def ready(row, region):
+def ready(row, region, *, check_collection=False):
     historical = bool(row.get("historical_available_at"))
     t = availability.available(row,region,historical=historical)
     if not t:
@@ -33,16 +33,72 @@ def ready(row, region):
     local = sessions.local_clock(t,region)
     if not local:
         return None
+    # Filing replay uses independently verified publication vintages. News and
+    # industry observations also have to clear the actual collection clock.
+    if historical and check_collection:
+        for source in (row, row.get("evidence") or {}):
+            for key in ("first_obtained", "obtained", "computed_at", "available_at"):
+                if source.get(key):
+                    value = sessions.local_clock(source[key], region)
+                    if not value:
+                        return None
+                    local = max(local, value)
     stamp = local.date().isoformat()
     boundary = sessions.boundary(stamp,region)
     return stamp if boundary and local < boundary else sessions.next_session(stamp,region)
+
+
+def headlines(data):
+    return [*data.get("events", []), *data.get("signals", {}).get("news", []),
+            *data.get("event_batches", {}).get("news", [])]
+
+
+def sampled(data):
+    meta = (data.get("coverage") or {}).get("news") or {}
+    days = set(meta.get("sampled", []) if isinstance(meta, dict) else [])
+    days.update(data.get("signals", {}).get("coverage", []))
+    days.update(r["published"] for r in data.get("event_batches", {}).get("empty", []))
+    return days
+
+
+def publication_days(data, rows, region, dates):
+    """Publication dates for evidence review, distinct from reaction and trade dates."""
+    observed = sampled(data)
+    groups = defaultdict(list)
+    raw = Counter()
+    for r in headlines(data):
+        if r.get("origin") != "AI":
+            raw[sessions.event_time(r, region).get("published")] += 1
+    for r in rows:
+        groups[r["published"]].append(r)
+    records = []
+    d, end = date.fromisoformat(dates[0]), date.fromisoformat(dates[-1])
+    while d <= end:
+        stamp = d.isoformat()
+        items = groups[stamp]
+        count = len(items)
+        scored = sum(r["score"] is not None for r in items)
+        if count:
+            state = "可分類" if scored else "未分類"
+        elif raw[stamp]:
+            state = "排除或待反應"
+        else:
+            state = "已查無新聞" if stamp in observed else "未採樣"
+        records.append(dict(date=stamp, state=state, count=count if count or state=="已查無新聞" else None,
+                            scored=scored if count else None, unclassified=count-scored if count else None,
+                            sampled=stamp in observed))
+        d += timedelta(days=1)
+    return dict(days=records, counts=dict(Counter(r["state"] for r in records)),
+                unclassified=sum(r["unclassified"] or 0 for r in records),
+                emptyEvidence=[r for r in data.get("event_batches", {}).get("empty", [])
+                               if dates[0]<=r["published"]<=dates[-1]])
 
 
 def news(data, asset, end, strict=False):
     region = asset["market"]
     rejects = Counter()
     candidates = []
-    for original in [*data.get("events",[]), *data.get("signals",{}).get("news",[])]:
+    for original in headlines(data):
         r = dict(original)
         if not r.get("url") or not r.get("title") or r.get("origin")=="AI":
             rejects["缺原文或非公開樣本"] += 1
@@ -50,7 +106,8 @@ def news(data, asset, end, strict=False):
         if re.search(r"傳聞|傳言|未證實|rumou?r",r["title"],re.I):
             r["kind"]="尚未證實的市場傳聞"
         # Preserve actual availability, separate from event_time's publication fallback.
-        original_time = ready(dict(r,evidence={"url":r["url"]}),region)
+        original_time = ready(dict(r,evidence=dict(r.get("evidence") or {},url=r["url"])),region,
+                              check_collection=True)
         parsed = intelligence.prepare_events([r],asset=dict(asset,name=asset.get("name","")))
         if not parsed or not parsed[0]["relevant"]:
             rejects["垃圾或無關"] += 1
@@ -100,19 +157,20 @@ def classification(rows, labels):
                 reviewed=reviewed, agreement=sum(row[i] for i,row in enumerate(matrix))/reviewed if reviewed else None)
 
 
-def moods(rows, dates, region, coverage=(), trusted=False):
+def moods(rows, dates, region, coverage=(), trusted=False, empty_at=None):
     buckets = defaultdict(list)
     for row in rows:
         if not trusted or row["tier"] in ("S","A","B"):
             buckets[row["session"]].append(row)
     observed = set(coverage) | {row["session"] for row in rows}
+    empty_at = empty_at or {}
     result = {}
     for i,d in enumerate(dates):
         today = buckets[d]
         if not today:
             continue
         previous = dates[max(0,i-20):i]
-        complete = (len(previous)==20 and all(x in observed for x in previous)
+        complete = (len(previous)==20 and all(x in observed or empty_at.get(x, "9999") <= d for x in previous)
                     and all(sessions.next_session(a,region)==b for a,b in zip(previous,previous[1:]+[d])))
         base = sum(len(buckets[x]) for x in previous)/20 if complete else None
         scored = [r for r in today if r["score"] is not None]
@@ -124,21 +182,22 @@ def moods(rows, dates, region, coverage=(), trusted=False):
 
 def sectors(data, region, end, strict=False):
     result = []
-    for obj in (data.get("industry") or {}, data.get("signals") or {}):
+    for obj in (data.get("industry") or {}, data.get("signals") or {}, data.get("event_batches") or {}):
         for field in ("series","indicators","impacts"):
             for r in obj.get(field,[]):
                 kind = "產業營收" if field=="series" else r.get("metric","供應鏈")
                 if kind not in INDUSTRY or not day(r.get("date")) or not industry.safe_url(r.get("url")):
                     continue
-                pub = sessions.next_session(r["date"],region)
-                at = ready(dict(r,published=r["date"],evidence={"url":r["url"]}),region)
+                timed = dict(r,published=r["date"],evidence=dict(r.get("evidence") or {},url=r["url"]))
+                pub = availability.reaction(timed,region)
+                at = ready(timed,region,check_collection=True)
                 stamp = at if strict else pub
                 if stamp and stamp<=end and (not r.get("period") or r["period"]<=r["date"]):
                     result.append(dict(r,session=stamp,known=at,kind=kind,series=field=="series"))
     return sorted(result,key=lambda r:(r["session"],r["date"]))
 
 
-def cycles(events, dates):
+def cycles(events, dates, audit=None):
     by_date = defaultdict(list)
     for row in events:
         if row["series"] and industry.quarter(row) is not None:
@@ -148,15 +207,19 @@ def cycles(events, dates):
         for r in by_date[d]:
             k = r["period"]
             old = known.get(k)
-            if old and old["date"]==r["date"] and old["value"]!=r["value"]:
+            if old and old["date"]==r["date"] and (old["value"]!=r["value"] or old.get("name")!=r.get("name")):
                 known[k]=dict(r,conflict=True)
             elif not old or r["date"]>old["date"]:
                 known[k]=r
         tail = sorted(known.values(),key=lambda r:r["period"])[-3:]
-        if len(tail)<3 or any(r.get("conflict") for r in tail):
-            continue
         stage, note = industry.cycle(tail,d)
+        if any(r.get("conflict") for r in tail):
+            stage, note = "未評估", "同季同發布日的數值矛盾，請核對版本。"
+        if audit is not None and d==dates[-1]:
+            audit.update(quarters=tail, stage=stage, reason=note)
         if stage!="未評估":
             result[d]=dict(stage=stage,note=note,value=tail[-1]["value"],url=tail[-1]["url"],
                            period=tail[-1]["period"],session=tail[-1]["session"])
+    if audit is not None:
+        audit["last"] = result[max(result)] if result else None
     return result

@@ -4,6 +4,7 @@ const importDesk=(()=>{
   const el=id=>$("imp-"+id);
   const post=(op,data={})=>request("/api/imports",{op,...data});
   const kind=()=>el("kind").value;
+  const eventType=()=>["news","industry"].includes(kind());
   const fundType=()=>["etf","fees","nav","index"].includes(kind());
   const fields=()=>schema[kind()].fields;
   const status=text=>{el("status").textContent=text;};
@@ -43,6 +44,7 @@ const importDesk=(()=>{
   function guide(){
     const rows=fields().map(f=>[f.key,f.label,f.rule,f.unit,f.example]);
     const headers=["欄位","中文名稱","需求","單位與填寫說明","範例"];
+    el("event-proof").hidden=!eventType();
     el("etf-proof").hidden=!fundType();
     el("proof").hidden=!["prices","actions","facts"].includes(kind());
     el("fields").replaceChildren(modelTable(headers,rows));
@@ -96,7 +98,7 @@ const importDesk=(()=>{
     el("stats").textContent="共 "+data.total+" 列　可新增 "+c.add+"　重複 "+c.duplicate+"　衝突 "+c.conflict+"　拒收 "+c.rejected;
     el("note").textContent="預覽前 8 列。只會另存可新增列，原始檔另行保留。"+
       (fundType()||["facts","industry","news"].includes(kind())?"其中 "+data.reference+" 列缺歷史證據，僅供參考。":"")+
-      (data.reviewed?"已標記原件核對 "+data.reviewed+" 列"+(fundType()?"，另存後重新整理研究總覽查看 ETF 試算。":"，另存後請在健檢結果按「一鍵補足資料」重驗。"):"")+
+      (data.reviewed?"已標記原件核對 "+data.reviewed+" 列"+(eventType()?"，另存後請在事件研究按「分析事件」。":fundType()?"，另存後重新整理研究總覽查看 ETF 試算。":"，另存後請在健檢結果按「一鍵補足資料」重驗。"):"")+
       (kind()==="prices"?"新日線另須核對還原價、量單位、取得時間及公司行動。":"");
     const used=fields().filter(f=>data.preview.some(p=>p.row[f.key]!==undefined));
     el("preview-table").replaceChildren(modelTable(["列","狀態",...used.map(f=>f.label)],
@@ -148,7 +150,7 @@ const importDesk=(()=>{
     el("inputs").disabled=el("kind").disabled=el("confirm").disabled=true;
     try{
       const data=await post("confirm",{...args,approval:result.approval,confirm:true});
-      invalidate();status("已另存 "+data.total+" 列 · 版本 "+data.version.slice(0,12)+(fundType()?" · 請重新整理研究總覽查看 ETF 試算。":""));
+      invalidate();status("已另存 "+data.total+" 列 · 版本 "+data.version.slice(0,12)+(eventType()?" · 請在事件研究按「分析事件」。":fundType()?" · 請重新整理研究總覽查看 ETF 試算。":""));
       await history();
     }catch(e){invalidate();el("error").textContent=e.message;}
     finally{el("inputs").disabled=el("kind").disabled=false;}

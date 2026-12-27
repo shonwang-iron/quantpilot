@@ -151,7 +151,8 @@ def available_series(rows, cutoff, market):
         stamp = day(row.get("date"))
         if not stamp or quarter(row) is None or row["period"] > stamp or not safe_url(row.get("url")):
             continue
-        effective = sessions.next_session(stamp, market)
+        effective = sessions.event_time(dict(published=stamp, published_at=row.get("published_at")),
+                                        market).get("effective_session")
         if effective and effective <= cutoff:
             valid.append(dict(row, effective=effective))
     return sorted(valid, key=lambda r: r["period"])
@@ -162,7 +163,9 @@ def recent_quarters(series, cutoff):
     ids = [quarter(r) for r in rows]
     if len(rows) != 3 or None in ids or len({bool(r.get("fiscal_period")) for r in rows}) != 1:
         return False
-    if not all(day(r.get("date")) and r["period"] <= r["date"] < cutoff and safe_url(r.get("url"))
+    if not all(day(r.get("date")) and r["period"] <= r["date"] and
+               (r["date"] < cutoff or r["date"] == cutoff and r.get("published_at") and r.get("session")==cutoff)
+               and safe_url(r.get("url"))
                for r in rows):
         return False
     periods = [date.fromisoformat(r["period"]) for r in rows]
@@ -173,6 +176,8 @@ def recent_quarters(series, cutoff):
 
 def cycle(series, cutoff):
     """Descriptive proxy only. Require three consecutive, recent industry quarters."""
+    if len(series)>=3 and len({str(r.get("name") or "").strip() for r in series[-3:]}) > 1:
+        return "未評估", "最近三季產業名稱不一致，不能拼接。"
     if not recent_quarters(series, cutoff):
         return "未評估", "需連續三季產業營收年增率，最近季末距研究日須在 150 天內。"
     a, b, c = [r["value"] for r in series[-3:]]

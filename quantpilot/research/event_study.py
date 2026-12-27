@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from math import comb, prod
 from statistics import correlation, fmean, median, pstdev
 
+from ..quant import catalog
 from . import sessions
 from .quality import day, positive
 
@@ -88,11 +89,20 @@ def window(dates, i, width, stock, market, sector, region, factors):
              volatility=pstdev(post),drawdown=drawdown(post),
              reversal=abs(before)>=10 and before*after<0,controlGap=gap,
              estimation=[fit_days[0],fit_days[-1],len(fit_days)] if fit_days else None,
-             coefficients=params,car=None)
+             coefficients=params,car=None,windowCAR=None,path=None)
     if not gap:
         a,b,c=params
         ar=[stock[d]-a-b*market[d]-c*sector.get(d,0) for d in days]
-        row.update(preCAR=sum(ar[:width]),ar0=ar[width],car=sum(ar[width+1:]),daily=ar)
+        # Chart, inspector and exports consume this path without re-accumulating a slice.
+        path = []
+        cumulative = post_event = 0.
+        for offset, (stamp, value) in enumerate(zip(days, ar), -width):
+            cumulative += value
+            if offset > 0:
+                post_event += value
+            path.append([stamp, value, cumulative, offset, post_event if offset > 0 else None])
+        row.update(preCAR=sum(ar[:width]),ar0=ar[width],car=post_event,daily=ar,
+                   windowCAR=cumulative,path=path)
     return row
 
 
@@ -130,7 +140,8 @@ def summary(rows, family):
                 up=100*fmean(r["after"]>0 for r in rows) if rows else None,
                 volatility=avg("volatility"),worst=min((r["drawdown"] for r in rows),default=None),
                 reversal=sum(r["reversal"] for r in rows),car=fmean(r["car"] for r in matched) if matched else None,
-                p=p,tests=n)
+                p=p,tests=n,testLimit=("非零事件後 CAR 不滿 10 筆，未檢定" if n<10 else
+                                        f"雙尾符號檢定，Bonferroni 校正 {family} 項，事件未必獨立"))
 
 
 def study(data,region,dates,events,sector_rows,filings,family):
@@ -159,7 +170,8 @@ def study(data,region,dates,events,sector_rows,filings,family):
                 continue
             overlap=i-width<=last
             related=release_dates[bisect_left(release_dates,result["start"]):bisect_right(release_dates,result["end"])]
-            row=dict(result,**event,overlap=overlap,filings=related)
+            identity = catalog.digest([event["session"], event["group"], event.get("title"), event.get("sources")])
+            row=dict(result,**event,eventId=identity[:20],overlap=overlap,filings=related)
             rows.append(row)
             if overlap:
                 skipped["與先前納入事件重疊"]+=1

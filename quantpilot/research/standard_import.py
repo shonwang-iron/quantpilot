@@ -161,6 +161,9 @@ def classify(root, kind, records):
                 state, why = "duplicate",f"與第 {first['line']} 列重複"
             elif not prior:
                 state, why = "add",""
+            elif (kind in ("industry", "news") and row.get("reviewed")
+                  and all(not old.get("reviewed") and comparable(kind,old)==value for _,old in prior)):
+                state, why = "add","另存已核對的事件原件"
             elif (kind in schema.FUND_TYPES and row.get("reviewed")
                   and all(not old.get("reviewed") and row.get("value", row.get("weight")) ==
                           old.get("value", old.get("weight")) for _, old in prior)):
@@ -173,7 +176,7 @@ def classify(root, kind, records):
                                                              if old.get(k)!=row.get(k)})
                 state,why = "add","補充原件證據，待健檢重驗"
             elif any(value==comparable(kind,old) for _,old in prior) and not (
-                    kind=="facts" and row.get("reviewed") and row.get("revised_at")
+                    kind in ("facts","industry") and row.get("reviewed") and row.get("revised_at")
                     and all(row["version_id"]!=old.get("version_id") for _,old in prior)):
                 state, why = "duplicate","與既有資料重複"
             else:
@@ -279,7 +282,7 @@ def trial(root, data, kind, *, profile=None):
             raise ValueError("試匯已過期、內容改變或無可新增列，請重新試匯並確認")
         return save(root,approval,conditions,accepted,changes)
     reference = sum(not (row.get("url") and row.get("available_at") and row.get("version_id")) for row in accepted)
-    if kind=="facts" or kind in schema.FUND_TYPES:
+    if kind in ("facts","industry","news") or kind in schema.FUND_TYPES:
         reference = sum(not row.get("reviewed") for row in accepted)
     return dict(reviewed=sum(bool(r.get("reviewed")) for r in accepted),approval=approval,counts={k:counts[k] for k in LABELS},total=len(records),
                 reference=reference,preview=preview,issues=issues,changes=changes[:30],headers=headers,
