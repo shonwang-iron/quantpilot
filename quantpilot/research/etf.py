@@ -12,9 +12,6 @@ LABELS = dict(zip(WEIGHTS, ("成分股品質", "分散程度", "追蹤品質", "
                               "指數編製透明度", "風險與回撤", "資金流向", "市場情緒")))
 
 
-
-
-
 def tracking(rows, cutoff, market="TW"):
     # Paired, same-currency, distribution-adjusted NAV and total-return index levels.
     if not isinstance(rows, list) or any(not isinstance(r, dict) or not day(r.get("date")) for r in rows):
@@ -25,10 +22,10 @@ def tracking(rows, cutoff, market="TW"):
     if any(r["date"] > cutoff or not positive(r.get("nav"))
            or not positive(r.get("index")) for r in ordered):
         return None
-    ordered = ordered[-253:]
     if any(not sessions.continuous(a, b, market)
            for a, b in zip(ordered, ordered[1:])):
         return None
+    ordered = ordered[-253:]
     active = [(b["nav"]/a["nav"]-b["index"]/a["index"])*100 for a, b in zip(ordered, ordered[1:])]
     first, last = ordered[0], ordered[-1]
     return dict(n=len(active), start=first["date"], end=last["date"], error=stdev(active)*sqrt(252),
@@ -36,13 +33,16 @@ def tracking(rows, cutoff, market="TW"):
 
 
 def benchmark_check(fund, inputs, cutoff, currency, market):
+    if inputs.get("tracking_gap"):
+        return None, inputs["tracking_gap"]
     if not inputs.get("tracking"):
-        return None, "缺含息淨值與基準指數配對序列"
+        return None, ("缺實際追蹤指數名稱及含息配對序列" if not fund.get("index") else "缺含息淨值與基準指數配對序列")
     if not day(inputs.get("date")) or inputs["date"] > cutoff:
         return None, "資料日期無效或晚於行情基準日"
     if not inputs.get("benchmark_currency") or not inputs.get("benchmark_basis"):
         return None, "缺指數幣別或含息口徑，不能沿用基金聲明"
-    if inputs.get("currency") != currency or inputs.get("benchmark_currency") != currency:
+    if (not currency or inputs.get("currency") != currency
+            or inputs.get("benchmark_currency") != currency):
         return None, "基金與指數必須同幣別"
     if not fund.get("index") or fund["index"] == "不適用" or inputs.get("benchmark") != fund["index"]:
         return None, "缺實際追蹤指數或指數名稱不符"
@@ -53,13 +53,22 @@ def benchmark_check(fund, inputs, cutoff, currency, market):
         return None, "需分別提供基金及含息指數的 HTTPS 來源"
     if ref.get("published") and (not day(ref["published"]) or ref["published"] > cutoff):
         return None, "含息資料發布晚於基準日或日期無效"
+    if isinstance(inputs["tracking"], list) and any(
+            isinstance(row, dict) and any(k in row and row[k] != inputs[k] for k in
+                ("currency", "benchmark_currency", "basis", "benchmark_basis", "benchmark"))
+            for row in inputs["tracking"]):
+        return None, "配對列幣別、指數或含息口徑不一致"
     stats = tracking(inputs["tracking"], inputs["date"], market)
     return (stats, f"通過 · {stats['n']} 筆同幣別含息報酬") if stats else (None, "需至少 61 筆連續、同日、正值且不重複的配對")
 
 
 def fee_info(fund, inputs, cutoff, currency, asset=None):
     profile = fund.get("profile", {})
-    for item in (profile, inputs):
+    options = []
+    local = fund.get("local_fee", {})
+    for item in (profile, local, inputs):
+        if item is local and not isinstance(item.get("evidence"), holdings.ReviewedDisclosure):
+            continue
         ref = item.get("evidence") or {}
         if item is inputs and (item.get("currency") != currency or not day(item.get("date"))
                                or item["date"] > cutoff):
@@ -72,10 +81,11 @@ def fee_info(fund, inputs, cutoff, currency, asset=None):
         effective = day(item.get("expense_effective") or ref.get("event_date"))
         if effective and effective > cutoff:
             continue
-        return value, dict(ref, effective=effective, scoreable=bool(
+        options.append((value, dict(ref, effective=effective, scoreable=bool(
             effective and day(ref.get("published")) and ref.get("official") is True and item is profile
-            and not ref.get("supplemental") and holdings.issuer_matches(asset, ref)))
-    return None, {}
+            and not ref.get("supplemental") and holdings.issuer_matches(asset, ref)))))
+    return max(options, key=lambda pair: (pair[1]["effective"] or "", pair[1]["scoreable"]),
+               default=(None, {}))
 
 
 def analyse(asset, data, rows, tech, cutoff):
@@ -89,6 +99,7 @@ def analyse(asset, data, rows, tech, cutoff):
     audit = holdings.check(asset, fund, cutoff)
     date_h, weights, full = audit["date"], audit["weights"], audit["complete"]
     total = audit["usable"]
+    add("未識別持股權重", audit["unknown"], "%", cutoff, "100% 減同日可用權重，缺持股時全數未識別")
     if weights:
         add("可識別持股權重", total, "%", date_h, "未涵蓋部位不補值")
         top = sorted(weights.values(), reverse=True)
@@ -107,13 +118,13 @@ def analyse(asset, data, rows, tech, cutoff):
         score("quality", 30+3*roe, f"30＋3 × 發行商加權 ROE {roe:g}%")
     fee, fee_ref = fee_info(fund, inputs, cutoff, asset["currency"], asset)
     if fee is not None:
-        add("年度總費用率", fee, "%", fee_ref.get("published") or (fee_ref.get("obtained") or "")[:10],
+        add("年度總費用率", fee, "%", fee_ref.get("effective") or fee_ref.get("published") or (fee_ref.get("obtained") or "")[:10],
             "官方已公布總費用率" if fee_ref["scoreable"] else "待核實或生效日不明，僅供描述")
         if fee_ref["scoreable"]:
             score("costs", 100-100*fee, f"100－100 × 總費用率 {fee:g}%")
     if profile.get("rules") and fund.get("index") and day(profile_day) and profile_day <= cutoff:
         score("rules", 100, "已揭露指數名稱及定期調整規則，只衡量揭露完整度")
-    track, reason = benchmark_check(fund, inputs, cutoff, asset["currency"], asset["market"])
+    track, reason = benchmark_check(fund, data.get("etf_tracking", inputs), cutoff, asset["currency"], asset["market"])
     if track:
         desc = f"{track['start']} 起共 {track['n']} 個日報酬，淨值與標的指數均含息"
         add("年化追蹤誤差", track["error"], "%", track["end"], desc)

@@ -53,7 +53,9 @@ def summary(folder):
     path = folder / "report.json"
     if path.is_symlink() or not (folder / "dashboard.html").is_file():
         raise ValueError("報告路徑無效")
-    return _summary(path, path.stat().st_mtime_ns)
+    from .standard_import import database
+    db = database(folder.parent.parent.resolve())
+    return _summary(path, path.stat().st_mtime_ns, db.stat().st_mtime_ns if db.exists() else None)
 
 
 def _compare(folder, key, exchange):
@@ -81,6 +83,11 @@ def portfolio_view(folder, peers, weights):
             raise ValueError(key+" 報告日期晚於本次研究")
         if not data["end"]:
             raise ValueError(key+" 未通過行情品質檢查，無法試算組合")
+        if data["asset"]["type"] == "ETF":
+            from .etf_inputs import project
+            cutoff = members[0]["end"] if members else data["end"]
+            if cutoff <= data["end"]:
+                data = project(folder.parent.parent.resolve(), data["asset"], data, cutoff)
         members.append(dict(data, key=key, stamp=path.parent.name))
     return portfolio.analyze(members, weights)
 
@@ -160,7 +167,7 @@ def _history(path, modified):
 
 
 @lru_cache(maxsize=128)
-def _summary(path, modified):
+def _summary(path, modified, import_version=None):
     """Do not keep the original multi-megabyte JSON or any user drafts in memory."""
     report = json.loads(path.read_text(encoding="utf-8"))
     asset = report["asset"]
@@ -197,7 +204,10 @@ def _summary(path, modified):
                 break
     metrics = {}
     cutoff = check["date"] or report["date"]
-    facts = availability.known(data, cutoff, asset["market"])
+    if asset["type"] == "ETF":
+        from .etf_inputs import project
+        data = project(path.parents[2].resolve(), asset, data, cutoff)
+    facts = [] if asset["type"] == "ETF" else availability.known(data, cutoff, asset["market"])
     check["factAudit"].update(lineage.audit_summary(asset, data, cutoff))
     check["timing"] = report.get("timing") or availability.windows(items, report["date"], cutoff, asset["market"])
     check["archivedScore"] = report.get("version", 1) < 4

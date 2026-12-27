@@ -358,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
                         doc = read_object(file)
                         if doc["asset"]["market"]+"-"+doc["asset"]["symbol"] != parts[3]:
                             raise ValueError("報告代號不符")
-                        return self.json(200, workspace.quant_view(doc) if parts[2] == "quant" else analytics.build(doc))
+                        return self.json(200, workspace.quant_view(doc) if parts[2] == "quant" else analytics.build(doc, self.server.root))
                     if parts[2] == "series":
                         args = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         months = int(args.get("months", ["3"])[0])

@@ -147,7 +147,7 @@ def summarize(obj, kind, cells, old, mode, end, today):
                 calendar=[[d,"修訂" if d in changed else cells[d][0],cells[d][1]] for d in sorted(cells)])
 
 
-def inspect(obj, request, now, prior=None, *, step=None):
+def inspect(obj, request, now, prior=None, *, step=None, root=None):
     kinds, mode = request.get("kinds", ["prices"]), request.get("mode", "gaps")
     if (not isinstance(kinds,list) or not 1<=len(kinds)<=len(obs.KINDS)
             or any(not isinstance(k,str) or k not in obs.KINDS for k in kinds) or len(set(kinds))!=len(kinds)
@@ -167,7 +167,13 @@ def inspect(obj, request, now, prior=None, *, step=None):
         step("驗證")
     groups = []
     for kind in kinds:
-        cells = obs.observations(obj, kind, start, end, now, index)
+        current = obj
+        # Revision comparisons and repair fingerprints must always use the original snapshots.
+        if kind == "etf" and mode != "revisions" and root is not None and obj["asset"]["type"] == "ETF":
+            from .etf_inputs import project
+            local = project(root, obj["asset"], obj["data"], min(end, obj["cutoff"]))
+            current = dict(obj, data=dict(obj["data"], etf_history=local["etf_history"]))
+        cells = obs.observations(current, kind, start, end, now, index)
         old = obs.observations(prior, kind, start, end, now, before) if prior else {}
         groups.append(summarize(obj, kind, cells, old, mode, end, today))
     # The simulation threshold concerns the full tail ending at the last observed bar.
@@ -201,4 +207,4 @@ def read_inputs(root, request):
 
 def exchange(root, request):
     obj, prior = read_inputs(root, request)
-    return inspect(obj, request, datetime.now(timezone.utc), prior)
+    return inspect(obj, request, datetime.now(timezone.utc), prior, root=root)

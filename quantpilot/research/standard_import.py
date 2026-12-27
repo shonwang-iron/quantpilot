@@ -161,6 +161,10 @@ def classify(root, kind, records):
                 state, why = "duplicate",f"與第 {first['line']} 列重複"
             elif not prior:
                 state, why = "add",""
+            elif (kind in schema.FUND_TYPES and row.get("reviewed")
+                  and all(not old.get("reviewed") and row.get("value", row.get("weight")) ==
+                          old.get("value", old.get("weight")) for _, old in prior)):
+                state, why = "add","另存已核對的基金原件"
             elif all(supplemental(kind,row,old) for _,old in prior):
                 changes = {"prices":("volume",),"actions":("payment_date",),
                            "facts":("published_at","available_at","version_id","start")}[kind]
@@ -199,6 +203,13 @@ def classify(root, kind, records):
         for ident,group in baskets.items():
             total=existing[ident]+sum(r["row"]["weight"] for r in group)
             flags={r["row"]["complete"] for r in group}
+            if any(r["row"].get("reviewed") for r in group):
+                total = sum(r["row"]["weight"] for r in group)
+                sources = {tuple(r["row"].get(k) for k in ("reviewed","file_id","version_id","url",
+                                                            "published_at","available_at","obtained")) for r in group}
+                if len(sources)>1 or total>100.000001 or (True in flags and abs(total-100)>.000001):
+                    for r in group:
+                        r["errors"]["weight"]="核對持股需同批、同文件及時間，完整揭露須合計 100%"
             if len(flags)>1 or total>100.01 or True in flags and abs(total-100)>.01:
                 for r in group:
                     r["errors"]["weight"]="同基準日揭露狀態須一致，權重合計不可超過 100%，完整揭露須合計 100%"
@@ -268,7 +279,7 @@ def trial(root, data, kind, *, profile=None):
             raise ValueError("試匯已過期、內容改變或無可新增列，請重新試匯並確認")
         return save(root,approval,conditions,accepted,changes)
     reference = sum(not (row.get("url") and row.get("available_at") and row.get("version_id")) for row in accepted)
-    if kind=="facts":
+    if kind=="facts" or kind in schema.FUND_TYPES:
         reference = sum(not row.get("reviewed") for row in accepted)
     return dict(reviewed=sum(bool(r.get("reviewed")) for r in accepted),approval=approval,counts={k:counts[k] for k in LABELS},total=len(records),
                 reference=reference,preview=preview,issues=issues,changes=changes[:30],headers=headers,

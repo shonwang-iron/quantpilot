@@ -421,8 +421,8 @@ function pointInTime(section,q){
     const box=element("details",undefined,"holding-audit");
     box.open=!h.complete;
     box.append(element("summary","ETF 持股核對 · "+h.use),
-      element("p","持股日 "+(h.date||"未知")+" · 行情日 "+h.cutoff+" · "+(h.verified?"來源已核對":"來源待核實")),
-      modelTable(["原始權重","可辨識權重","當日可用","用途"],[[num(h.raw)+"%",num(h.identified)+"%",num(h.usable)+"%",
+      element("p","持股日 "+(h.date||"未知")+" · 行情日 "+h.cutoff+" · "+(h.verified?"來源已核對":h.reviewed?"本機原件核對，僅供試算":"來源待核實")),
+      modelTable(["原始權重","可辨識權重","當日可用","未識別","用途"],[[num(h.raw)+"%",num(h.identified)+"%",num(h.usable)+"%",num(h.unknown)+"%",
         h.complete?"持股曝險及集中度":h.usable?"僅列已知曝險，不放大權重":"不計入持股分析"]]));
     if(h.reason)box.append(element("p",h.reason,"quality-warn"));
     section.append(box);

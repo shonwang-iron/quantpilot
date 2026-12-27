@@ -252,7 +252,7 @@ function exposureView(root,x){
   root.append(summary);
   for(const s of x.sources){
     const line=element("div");
-    datedSource(line,s.ref,s.key+" · "+(s.reason||"持股可辨識 "+num(s.coverage)+"%"));
+    datedSource(line,s.ref,s.key+" · "+(s.reason||"持股可辨識 "+num(s.coverage)+"%")+" · 未識別 "+num(s.unknown??100)+"%");
     root.append(line);
   }
   if(!x.rows.length){qNote(root,"無可驗證的穿透部位，請更新持股或確認標的類型。");return;}

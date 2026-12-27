@@ -356,6 +356,12 @@
           <button id="imp-guide" class="secondary">下載欄位說明</button>
           <button id="imp-gaps" class="secondary" disabled>下載缺口 CSV</button>
         </div>
+        <details class="dh-category" id="imp-etf-proof" hidden>
+          <summary>如何用原件試算 ETF 曝險、費率與追蹤誤差？</summary>
+          <p>四類都以 ETF 代號匯入。核對原件後逐列填 reviewed 為「是」，提供 HTTPS 原始網址、文件識別碼、版本、發布及取得時間。持股、費率、淨值限對應發行商。指數來源由你核對。</p>
+          <p>同日持股放在同一批，僅完整揭露且可辨識權重合計 100% 才計算集中度。費率以生效日為準，指標填「年度總費用率」，單位填 %。有歷史可用證據才填 available_at，否則依取得日判斷。</p>
+          <p>淨值與指數各匯入至少 61 個連續交易日。每列 benchmark 須符合快照追蹤指數，兩邊都填相同幣別和「含息」。缺日、點數或價格口徑會停算。確認另存後重新整理研究總覽，原報告與評分不變。</p>
+        </details>
         <details class="dh-category" id="imp-proof" hidden>
           <summary>如何讓補件用於回測？</summary>
           <p>先比對原件與標的，再於每個核對完成的資料列填寫 reviewed 為「是」，並提供來源、官方 HTTPS 網址、文件識別碼、版本及含時區的取得時間。系統離線檢查格式、網域和資料一致性，原件內容由你確認。</p>

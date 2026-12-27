@@ -241,7 +241,7 @@ function researchBoard(item,d){
     fact("列入核對的資料來源",d.quality.sources.length,"項",d.date,snapshotName));
   part(history,"history","技術走勢與下行風險");
   if(d.type!=="指數"){
-    const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d));
+    const profile=element("div",undefined,"profile-grid");profile.append(...assetCharts(d,item.key));
     const r=d.growth.filter(row=>Number.isFinite(row.value)&&row.source&&row.unit&&row.period)
       .sort((a,b)=>String(b.period).localeCompare(String(a.period)))[0];
     part(profile,"profile",d.type==="ETF"?"基金結構":"公司基本面",

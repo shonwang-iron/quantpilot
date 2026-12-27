@@ -141,7 +141,7 @@ async function verifyInputs(){
   await until("!q('#imp-confirm').disabled");
   assert.match(await ev("q('#imp-note').textContent"),/原件核對 1 列/);
   await ev("q('#imp-confirm').click()");
-  await until("q('#imp-history').options.length===1");
+  await until("q('#imp-history').options.length===5");
   await ev("q('#imp-card').open=false;q('.repair-local').click()");
   await until("q('.repair-open')");
   assert.match(await ev("q('.repair-result').textContent"),/股息缺入帳日1 → 0 日/);
@@ -149,6 +149,17 @@ async function verifyInputs(){
   await ev("q('.input-evidence summary').click()");
   assert.match(await ev("q('.input-evidence').innerText"),/2025-08-13T10:00:00/);
   await ev("q('.input-evidence summary').click()");
+  await ev("q('#imp-kind').value='nav';q('#imp-kind').onchange()");
+  await until("!q('#imp-etf-proof').hidden");
+  await ev("location.hash='overview?key=TW-0050'");
+  await until("q('.etf-history select')?.options.length===2");
+  assert.equal(await ev(`q('.profile-grid a[href^="#data"]').hash`),"#data?key=TW-0050");
+  await ev("q('.etf-history').open=true");
+  await until("q('.etf-rows')");
+  assert.match(await ev("q('.etf-history').innerText"),/部分揭露.*未識別 55/);
+  await ev("q('.etf-history select').selectedIndex=1;q('.etf-history select').onchange()");
+  assert.match(await ev("q('.etf-history').innerText"),/完整揭露.*未識別 0/);
+  assert.match(await ev("q('#overview').textContent"),/生效 2026-06-30.*60 筆同幣別含息日報酬/s);
   await layout();
 }
 async function layout(){

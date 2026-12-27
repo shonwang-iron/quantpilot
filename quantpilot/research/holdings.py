@@ -22,6 +22,10 @@ def issuer_matches(asset, ref):
     return bool(identity and host and (host == identity["domain"] or host.endswith("."+identity["domain"])))
 
 
+class ReviewedDisclosure(dict):
+    """Transient local evidence. Serialized report fields cannot grant this status."""
+
+
 def check(asset, fund, cutoff):
     ref = fund.get("holdings_evidence") or {}
     stamp = day(ref.get("event_date") or ref.get("published"))
@@ -46,7 +50,8 @@ def check(asset, fund, cutoff):
         codes.add(code)
         if (not positive(weight) or not re.fullmatch(r"[0-9]{4,6}[A-Z]?" if region == "TW" else
                                                      r"[A-Z][A-Z0-9.-]{0,14}", code)
-                or code in {"USD", "TWD", "CASH", (asset or {}).get("symbol")}
+                or re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", code)  # ISIN requires a ticker mapping.
+                or code in {"USD", "TWD", "CASH", "OTHER", "UNKNOWN", "N.A.", (asset or {}).get("symbol")}
                 or row.get("market", region) != region):
             continue
         rows.append(dict(row, symbol=code))
@@ -59,17 +64,20 @@ def check(asset, fund, cutoff):
         issues.append("持股代號重複")
     if raw > 100.000001:
         issues.append("持股合計超過 100%")
-    if not verified:
+    reviewed = issuer and isinstance(ref, ReviewedDisclosure)
+    if not (verified or reviewed):
         issues.append("補充持股尚待官方核實" if issuer else "請核對基金發行商及持股來源")
-    if not stamp or stamp != cutoff or not day(ref.get("published")) or ref["published"] > cutoff:
+    if (not stamp or stamp != cutoff or not day(ref.get("published")) or ref["published"] > cutoff
+            or (reviewed and ref["available"] > cutoff)):
         issues.append("需取得與組合基準日相同且當時已發布的持股")
     if not rows:
         issues.append("缺少可辨識持股")
     identified = sum(r["weight"] for r in rows)
     weights = {} if issues else {r["symbol"]: r["weight"] for r in rows}
-    complete = bool(weights and len(rows) == len(items) and abs(100-identified) <= .000001)
+    complete = bool(weights and ref.get("complete") is not False and len(rows) == len(items) and abs(100-identified) <= .000001)
     return dict(date=stamp, cutoff=cutoff, published=ref.get("published"), raw=raw, count=len(items),
                 identified=identified, usable=sum(weights.values()), verified=verified, complete=complete,
+                unknown=max(0, 100-sum(weights.values())), reviewed=reviewed,
                 reason="。".join(issues), weights=weights,
                 use="停用" if issues else "完整持股" if complete else "部分揭露，僅計已知曝險")
 

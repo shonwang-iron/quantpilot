@@ -4,7 +4,9 @@ import math
 import re
 from urllib.parse import urlsplit
 
-from . import availability, industry, sessions
+from . import availability, holdings, industry, sessions
+
+FUND_TYPES = ('etf', 'fees', 'nav', 'index')
 
 KINDS = dict(prices="日線", actions="公司行動", facts="財報", etf="ETF 持股", fees="ETF 費率",
              nav="基金淨值", index="指數", industry="產業序列", news="新聞與事件")
@@ -13,10 +15,10 @@ SCHEMAS = {
     "prices":"date product open high low close currency basis volume volume_unit adjusted factor action_check reviewed",
     "actions":"date kind amount currency ratio payment_date reinvest reviewed",
     "facts":"period start metric value unit published_at available_at revised_at reviewed",
-    "etf":"date component weight published_at complete available_at",
-    "fees":"date metric value unit",
-    "nav":"date value currency return_basis",
-    "index":"date value currency return_basis",
+    "etf":"date component weight published_at complete available_at sector component_name reviewed",
+    "fees":"date metric value unit published_at available_at reviewed",
+    "nav":"date value currency return_basis benchmark published_at available_at reviewed",
+    "index":"date value currency return_basis benchmark published_at available_at reviewed",
     "industry":"industry period metric value unit published_at available_at revised_at",
     "news":"published published_at available_at event_date title summary text tags review",
 }
@@ -59,6 +61,9 @@ FIELDS = {
     "published_at":("發布時間","必填","含時區，持股填揭露時間","2025-08-01T16:00:00+08:00","揭露時間|disclosed_at"),
     "available_at":("可用時間","選填","有歷史證據才填，含時區","2025-08-01T16:05:00+08:00","歷史可得時間|historical_available_at"),
     "revised_at":("修訂時間","選填","修訂須填版本與含時區時間","2025-08-02T12:00:00+08:00","revision_at"),
+    "benchmark":("追蹤指數","條件必填","ETF 含息配對需和快照指數名稱相同","示例指數","benchmark_name"),
+    "sector":("成分產業","選填","成分股所屬產業","半導體",""),
+    "component_name":("成分名稱","選填","成分股名稱","示例公司",""),
     "component":("成分識別碼","必填","文字代號或 ISIN","2330","成分股代號|holding"),
     "weight":("權重","必填","%，0 至 100","12.3","權重(%)|weight_pct"),
     "complete":("完整揭露","必填","是或否","否","是否完整揭露"),
@@ -78,6 +83,14 @@ def fields(kind):
     result = []
     for key in (COMMON+" "+SCHEMAS[kind]).split():
         label, rule, unit, example, other = FIELDS[key]
+        if kind in ("nav","index","fees") and key == "published_at":
+            rule, unit = "條件必填", "核對原件需填，含時區"
+        if kind == "fees" and key == "date":
+            label = "生效日"
+        if kind == "fees" and key == "metric":
+            example = "年度總費用率"
+        if kind in FUND_TYPES and key == "reviewed":
+            unit = "是或否。須核對來源網址、文件編號、版本、發布及取得時間"
         if kind == "prices" and key == "date":
             label = "交易日"
         if kind == "actions" and key == "currency":
@@ -173,7 +186,7 @@ def normalize(kind, raw, now):
                     error("published","發布日與發布時間的市場當地日期不符")
             else:
                 require("published")
-        if "published_at" in times and local(times["published_at"]) < (period or row.get("date","")):
+        if kind!="fees" and "published_at" in times and local(times["published_at"]) < (period or row.get("date","")):
             error("published_at","發布時間不得早於報告期末或基準日")
         if "available_at" in times and local(times["available_at"]) < row.get("published",""):
             error("available_at","可用時間不得早於發布日")
@@ -268,7 +281,13 @@ def normalize(kind, raw, now):
     if row.get("reviewed") and market in ("TW","US"):
         for k in ("url","file_id","version_id","obtained"):
             require(k)
-        if row.get("url") and "url" not in errors and not primary_link(row):
+        if kind in FUND_TYPES:
+            require("published_at")
+            if kind in ("nav", "index"):
+                require("benchmark")
+            if kind != "index" and not holdings.issuer_matches(dict(row, type="ETF", symbol=row.get("symbol","")), row):
+                error("url","持股、費率與淨值需使用對應發行商原始網址")
+        elif row.get("url") and "url" not in errors and not primary_link(row):
             error("url","原件須來自同市場交易所、公開資訊觀測站、SEC 或支援的公司官網")
         if kind=="facts":
             require("available_at")

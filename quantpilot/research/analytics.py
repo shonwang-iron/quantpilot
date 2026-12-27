@@ -106,6 +106,13 @@ def fund_view(asset, data, saved, rows, cutoff):
     current = capital.fund_snapshot(data, cutoff, asset)
     history = saved or capital.fund_history([], current)
     positions = [r for r in history.get("positions", []) if r.get("verified") and r["date"] < cutoff]
+    known = {p["date"] for p in positions}
+    for point in data.get("etf_history", []):
+        if point["date"] >= cutoff or point["date"] in known or not point["usable"]:
+            continue
+        past = dict(fund, holdings=point["items"], holdings_evidence=point["ref"])
+        positions.append(capital.fund_snapshot(dict(fund=past), point["date"], asset)["positions"])
+    positions.sort(key=lambda p: p["date"])
     if "positions" in current:
         positions.append(current["positions"])
     prices = {r["date"]: r["close"] for r in rows}
@@ -124,12 +131,12 @@ def fund_view(asset, data, saved, rows, cutoff):
                 regions[r["region"]] += r["weight"]
     aligned = (inputs.get("currency") == asset["currency"] and day(inputs.get("date"))
                and inputs["date"] <= cutoff)
-    stats, reason = etf.benchmark_check(fund, inputs, min(cutoff, rows[-1]["date"]) if rows else cutoff,
-                                        asset["currency"], asset["market"])
+    paired = data.get("etf_tracking", inputs)
+    stats, reason = etf.benchmark_check(fund, paired, cutoff, asset["currency"], asset["market"])
     fee, fee_ref = etf.fee_info(fund, inputs, cutoff, asset["currency"], asset)
     series = []
     if stats:
-        tracking = sorted(inputs["tracking"], key=lambda r: r["date"])
+        tracking = sorted(paired["tracking"], key=lambda r: r["date"])
         tracking = tracking[-253:]
         for i, point in enumerate(tracking):
             nav, index = [100*(point[k]/tracking[0][k]-1) for k in ("nav", "index")]
@@ -148,20 +155,24 @@ def fund_view(asset, data, saved, rows, cutoff):
                 a, b = dates[0], dates[-1]
                 peers.append(dict(name=name, start=a, end=b, n=len(dates), own=100*(base[b]/base[a]-1),
                                   other=100*(values[b]/values[a]-1)))
-    return dict(positions=positions, benchmarkUrl=inputs.get("benchmark_url") if stats else None,
+    return dict(positions=positions, trackingRef=paired.get("evidence") if stats else None,
+                benchmarkUrl=paired.get("benchmark_url") if stats else None,
                 regions=dict(regions), holdingRef=fund.get("holdings_evidence"), activity=activity,
                 stats=stats, tracking=series, peers=peers, ref=inputs.get("evidence") if aligned else None,
                 fee=fee, feeRef=fee_ref, trackingReason=reason,
                 earnings=constituent_growth(data, cutoff, asset) if rows else None)
 
 
-def build(report):
+def build(report, root=None):
     asset = report["asset"]
     data = report.get("research", {}).get("data", {})
     cutoff = report["date"]
     prices, _, check = assess(asset, data, report.get("errors", []), date.fromisoformat(cutoff))
     rows = market.history_only(prices, check)
     cutoff = check["date"] or cutoff
+    if root is not None and asset["type"] == "ETF":
+        from .etf_inputs import project
+        data = project(root, asset, data, cutoff)
     sector = report.get("industry") or industry.analyse(asset, data, {}, cutoff)
     sector = dict(sector, series=industry.available_series(sector.get("series", []), cutoff, asset["market"]))
     series = indicators(sector, data.get("macro", {}), cutoff)

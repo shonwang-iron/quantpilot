@@ -135,14 +135,16 @@ def fund_profile(data, rows, cutoff, currency, region="TW", asset=None):
     premium = None
     if rows and flow.get("evidence", {}).get("published") == rows[-1]["date"] and positive(flow.get("nav")):
         premium = 100*(rows[-1]["close"]/flow["nav"]-1)
-    tracking, reason = etf.benchmark_check(fund, inputs, min(cutoff, rows[-1]["date"]) if rows else cutoff,
-                                            currency, region)
+    paired = data.get("etf_tracking", inputs)
+    tracking, reason = etf.benchmark_check(fund, paired, cutoff, currency, region)
     fee, fee_ref = etf.fee_info(fund, inputs, cutoff, currency, asset)
     return dict(index=index, holdings=reference(hold) if available else {}, weight=sum(holdings.values()) if holdings else None,
                 top=[[k, names.get(k), holdings[k]] for k in top], sectors=dict(sectors), premium=premium,
                 flow=reference(flow.get("evidence", {})), profile=fund.get("profile", {}),
                 fee=fee, feeRef=fee_ref, trackingReason=reason,
-                inputs=reference(inputs.get("evidence", {})), tracking=tracking)
+                inputs=reference(paired.get("evidence", {})), tracking=tracking,
+                benchmarkUrl=paired.get("benchmark_url"), history=data.get("etf_history", []),
+                audit=fund["audit"], localNotes=data.get("etf_notes", []))
 
 
 def profile(asset, data, facts, rows, cutoff):

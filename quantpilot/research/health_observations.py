@@ -130,6 +130,12 @@ def disclosure_cells(obj, start, end):
     dates = coverage(data, "etf").get("disclosures", [])
     cells = {d:(GAP, "缺指定揭露日的持股", None) for d in dates
              if quality.day(d) and start <= d <= min(end, cutoff)}
+    for point in data.get("etf_history", []):
+        d = point["date"]
+        if start <= d <= min(end, cutoff) and isinstance(point["ref"], holdings.ReviewedDisclosure):
+            state = (OLD if d < min(end, cutoff) else OK) if point["complete"] else UNKNOWN
+            note = point["reason"] or f"未識別權重 {point['unknown']:.2f}%"
+            cells[d] = state, "本機核對 · "+note, None
     if stamp and start <= stamp <= min(end, cutoff):
         audit = holdings.check(obj["asset"], fund, stamp)
         state = OK if audit["complete"] else UNKNOWN
@@ -138,7 +144,8 @@ def disclosure_cells(obj, start, end):
         if state == OK and stamp < min(end, cutoff):
             state = OLD
         values = sorted(str((r.get("symbol"), r.get("weight"))) for r in fund.get("holdings", []))
-        cells[stamp] = state, audit["reason"] or ("非期末揭露" if state==OLD else audit["use"]), values
+        if audit["weights"] or stamp not in cells or cells[stamp][0] == GAP:
+            cells[stamp] = state, audit["reason"] or ("非期末揭露" if state==OLD else audit["use"]), values
     return cells
 
 
