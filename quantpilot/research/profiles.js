@@ -94,7 +94,33 @@ function valuationCharts(d){
   }
   picker.onchange=draw;card.append(picker,body);draw();return card;
 }
-function assetCharts(d){
+function etfHistory(card,history){
+  if(!history?.length)return;
+  const box=element("details",undefined,"etf-history"),controls=element("div",undefined,"row chart-controls");
+  const picker=element("select"),body=element("div");
+  picker.setAttribute("aria-label","持股基準日");
+  body.setAttribute("aria-live","polite");
+  for(const h of history)picker.add(new Option(h.date,h.date));
+  controls.append(element("span","持股基準日"),picker);
+  box.append(element("summary","本機持股歷史 · "+history.length+" 期"),controls,body);
+  const draw=()=>{
+    const h=history[picker.selectedIndex],ref=h.ref;
+    body.replaceChildren(element("strong",(h.reason?"僅供查閱":h.complete?"完整揭露":"部分揭露")+
+      " · 可用 "+num(h.usable)+"% · 未識別 "+num(h.unknown)+"%"),
+      element("p","發布 "+ref.published+" · 可用 "+ref.available+" · 文件 "+ref.file_id+" ／ "+ref.version_id,"muted"));
+    if(h.reason)body.append(element("p",h.reason,"quality-warn"));
+    const rows=[...h.items].sort((a,b)=>b.weight-a.weight);
+    const table=element("div",undefined,"etf-rows");
+    table.tabIndex=0;
+    table.append(modelTable(["成分","名稱","產業","原始權重"],rows.map(r=>[r.symbol,r.name||"—",r.sector||"—",num(r.weight)+"%"])));
+    body.append(table);
+    citationRow(body,[ref]);
+  };
+  picker.onchange=draw;
+  box.ontoggle=()=>{if(box.open&&!body.childElementCount)draw();};
+  card.append(box);
+}
+function assetCharts(d,key){
   if(d.type==="指數"){
     const p=d.profile,card=profileCard("指數估值","Index valuation");
     card.append(element("p","同日 PE "+num(p.pe)+" 倍　PB "+num(p.pb)+" 倍 · "+(d.quoteDate||"日期未知")),
@@ -104,12 +130,17 @@ function assetCharts(d){
   }
   if(d.type!=="ETF")return [companyCharts(d),valuationCharts(d)];
   const p=d.profile,card=profileCard("已揭露前十大持股","ETF holdings"),sector=profileCard("產業與追蹤品質","Exposure & tracking");
-  card.append(element("strong",(p.holdings.published||"日期未知")+" · 已識別權重 "+num(p.weight)+"%"));
+  const audit=p.audit||{};
+  card.append(element("strong",(audit.cutoff||d.quoteDate||"日期未知")+" · 已識別 "+num(audit.usable??0)+"% · 未識別 "+num(audit.unknown??100)+"%"));
+  if(audit.reason)card.append(element("p",(audit.date?"持股基準日 "+audit.date+" · ":"")+audit.reason,"quality-warn"));
+  else card.append(element("small",audit.use+" · "+(audit.verified?"發行商資料":"本機核對")));
   if(p.top.length){
     card.append(modelTable(["代號","名稱","權重"],p.top.map(([code,name,w])=>[code,name,num(w)+"%"])));
     card.append(element("small","按已揭露權重排序，未揭露部位不重分配。"));
   }else card.append(element("p","無具日期的可用持股。","quality-warn"));
   citationRow(card,[p.holdings]);
+  etfHistory(card,p.history);
+  for(const note of p.localNotes||[])card.append(element("p",note,"muted"));
   const groups=Object.entries(p.sectors).sort((a,b)=>b[1]-a[1]);
   sector.append(element("strong",p.index||"缺追蹤指數"));
   if(groups.length){
@@ -122,11 +153,17 @@ function assetCharts(d){
   }else sector.append(element("small","缺產業分類或持股日期。"));
   if(groups.length)chartBrief(sector,"基金產業權重",{latest:groups[0][0]+" "+num(groups[0][1])+"%",asof:p.holdings.published,source:p.holdings.source});
   const t=p.tracking;
-  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+(p.feeRef?.scoreable?p.feeRef.effective:"待核實或生效日未知，僅供描述"):"N/A")+
-    "　收盤折溢價 "+(Number.isFinite(p.premium)?pct(p.premium)+" · "+d.quoteDate:"N/A")),
-    element("p",t?t.start+" ～ "+t.end+" · 年化追蹤誤差 "+num(t.error)+"% · 累積差距 "+num(t.difference)+" 百分點":
+  sector.append(element("p","年度總費用率 "+(Number.isFinite(p.fee)?num(p.fee)+"% · "+(p.feeRef?.effective?"生效 "+p.feeRef.effective:"生效日未知")+(p.feeRef?.scoreable?"":"，僅供描述"):"N/A")),
+    element("p","收盤折溢價 "+(Number.isFinite(p.premium)?pct(p.premium)+" · "+d.quoteDate:"N/A")),
+    element("p",t?t.start+" ～ "+t.end+" · "+t.n+" 筆同幣別含息日報酬 · 年化追蹤誤差 "+num(t.error)+"% · 累積差距 "+num(t.difference)+" 百分點":
       "追蹤誤差 N/A · "+p.trackingReason,"muted"));
-  citationRow(sector,[p.holdings,p.flow,p.inputs,p.profile?.evidence]);
+  citationRow(sector,[p.holdings,p.flow,p.inputs,p.feeRef,p.profile?.evidence,
+    p.benchmarkUrl&&{url:p.benchmarkUrl,source:"追蹤指數來源"}]);
+  if(!t||!audit.complete||!p.feeRef?.effective){
+    const link=element("a","前往資料管理中心補充 ETF 資料 →");
+    link.href="#data?key="+encodeURIComponent(key);
+    const action=element("p");action.append(link);sector.append(action);
+  }
   return [card,sector];
 }
 function relativeView(item,d,refresh){

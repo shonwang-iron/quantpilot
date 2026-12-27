@@ -101,8 +101,17 @@ def chart_server():
         case.replay(dict(case.cfg, strategies=["hold", "ma"], mode="split", train=35, window=10, reserve=10))
         path = case.fixture("TW-0050", benchmark(case.rows, .24))
         doc = json.loads(path.read_text(encoding="utf8"))
-        doc["asset"]["name"] = "測試用產業代理"
+        from tests.test_etf_inputs import TARGET, evidence, levels, save
+        asset = doc["asset"]
+        asset["name"] = "元大測試用產業代理"
+        doc["research"]["data"]["fund"] = dict(index=TARGET)
         path.write_text(json.dumps(doc), encoding="utf8")
+        component = dict(component="2330", component_name="合成成分", sector="測試產業")
+        save(case.root, "etf", [evidence(asset, "2026-06-29", **component, weight=100, complete=True),
+                                evidence(asset, **component, weight=45, complete=False)])
+        save(case.root, "fees", [evidence(asset, metric="年度總費用率", value=.2, unit="%")])
+        save(case.root, "nav", levels(asset))
+        save(case.root, "index", [dict(r, url="https://example.org/index") for r in levels(asset)])
         # Separate asset to exercise missing volume, payment and publication even without a bar gap.
         path = case.root / "TW-2454" / case.stamp
         path.mkdir(parents=True)

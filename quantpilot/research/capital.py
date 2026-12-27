@@ -110,7 +110,7 @@ def fund_snapshot(data, cutoff, asset=None):
     audit = holdings.check(asset, fund, cutoff)
     weights, total = audit["weights"], audit["usable"]
     if weights:
-        result["positions"] = dict(date=audit["date"], coverage=total, verified=True,
+        result["positions"] = dict(date=audit["date"], coverage=total, verified=audit["verified"],
             top=sum(sorted(weights.values(), reverse=True)[:10]),
             hhi=sum((w/total)**2 for w in weights.values()) if audit["complete"] else None, ref=hold)
     flow = fund.get("flow", {})

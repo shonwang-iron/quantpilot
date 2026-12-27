@@ -14,7 +14,7 @@ def health(root, row, options, step):
     packet, prior = data_health.read_inputs(root, request)
     fingerprint = catalog.digest([packet, prior])
     now = datetime.now(timezone.utc)
-    result = data_health.inspect(packet, request, now, prior, step=step)
+    result = data_health.inspect(packet, request, now, prior, step=step, root=root)
     plan = gap_repair.scope(packet, result, now)
     if plan:
         inputs = verified_inputs.audit(packet,plan)

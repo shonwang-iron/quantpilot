@@ -319,19 +319,20 @@ function fundTrends(root,a,d){
     signalPlot(plot,title,rows,keys,labels,keys[0]==="amount");
     if(rows.length)plot.append(element("small",rows[0].date+" 至 "+rows.at(-1).date+" · "+rows.length+" 個觀測日，按觀測順序排列。"+(rows.length===1?"單一觀測無法判斷趨勢。":""),"muted"));
   });
-  root.append(element("p","歷史依本機快照累積。前十大限已揭露部位，僅完整持股計算 HHI。規模以流通單位乘淨值估算，申贖為單位變化乘淨值，分割可能造成偏差。折溢價只採同日淨值與收盤。","muted"));
+  root.append(element("p","歷史依本機快照及核對批次累積。前十大限已揭露部位，僅完整持股計算 HHI。規模以流通單位乘淨值估算，申贖為單位變化乘淨值，分割可能造成偏差。折溢價只採同日淨值與收盤。","muted"));
   if(f.stats)kv(root,d.profile?.index||"追蹤指數","含息差距 "+num(f.stats.difference)+" 個百分點 · 年化追蹤誤差 "+num(f.stats.error)+"%");
   else root.append(element("p","追蹤品質 · "+f.trackingReason,"muted"));
   root.append(element("h3","同類費用與含息績效"));
   const fees=a.series.filter(s=>["年費率","經理費率"].includes(s.metric)).map(s=>s.points.at(-1));
   if(fees.length){
-    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.feeRef?.scoreable?f.feeRef.effective:"待核實，僅供描述"],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
+    root.append(modelTable(["基金","費用口徑","數值","資料期"],[[d.name,"年費率",pct(f.fee),f.feeRef?.effective||"生效日未知"],...fees.map(r=>[r.name,r.metric,pct(r.value),r.period])]));
     for(const r of fees)datedSource(root,{...r,published:r.date},r.name+" · "+r.note);
   }else root.append(element("p","同類年費率待補充。本基金 "+pct(f.fee),"muted"));
   if(f.peers.length)root.append(modelTable(["同類標的","起日","迄日","共同觀測日","本基金含息","同類含息"],
     f.peers.map(p=>[p.name,p.start,p.end,p.n,pct(p.own),pct(p.other)])));
   else root.append(element("p","同類績效需要至少兩個共同日期的同幣別含息序列。","muted"));
   if(f.feeRef?.url)datedSource(root,f.feeRef,"總費用率 · "+(f.feeRef.scoreable?"可評分 · ":"僅供描述 · ")+(f.feeRef.published||"僅記錄取得日 "+f.feeRef.obtained?.slice(0,10)));
+  if(f.trackingRef)datedSource(root,f.trackingRef,"基金含息淨值");
   if(f.benchmarkUrl)root.append(referenceLink(f.benchmarkUrl,"含息基準資料來源 ↗"));
   if(f.ref)datedSource(root,f.ref,"同類標的由使用者指定，請核對費用口徑、幣別與比較基準");
 }

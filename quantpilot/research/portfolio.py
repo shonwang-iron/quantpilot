@@ -81,6 +81,7 @@ def lookthrough(members, weights):
         positions, reason = disclosed(asset, fund, cutoff)
         ref = fund.get("holdings_evidence") or {}
         sources.append(dict(key=key, ref=ref, coverage=sum(positions.values()), reason=reason,
+                            unknown=max(0, 100-sum(positions.values())),
                             date=ref.get("event_date") or ref.get("published")))
         for symbol, share in positions.items():
             parts[asset["market"]+"-"+symbol][key] = weight*share/100
