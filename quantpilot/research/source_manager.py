@@ -69,7 +69,8 @@ class SourceManager:
             old=item["config"]
             if any(old.get(k)!=cfg[k] for k in cfg if k not in ("priority","frequency","purpose","interval")):
                 item.update(enabled=False,status="待測試",headers=[],mapping={},lastSuccess=None,
-                            attempts=0,successes=0)
+                            attempts=0,successes=0,fetches=0,received=0,lastReceived=None,
+                            lastAttempt=None,observed=None,formatChange=None)
             item.update(config=cfg,revision=uuid.uuid4().hex)
             sources[ident]=item
         elif op=="disable":
@@ -108,11 +109,17 @@ class SourceManager:
             self.save(state)
         self.sample=None
         item["attempts"]+=1
+        # Older counters measured validation, not file retrieval. Never backfill them.
+        item["fetches"]=item.get("fetches",0)+1
+        item["lastAttempt"]=catalog.now()
         try:
             if online:
                 name,text=profiles.download(cfg,data)
             else:
                 name,text=data.get("name"),data.get("content")
+            if isinstance(text,str) and text.strip():
+                item["received"]=item.get("received",0)+1
+                item["lastReceived"]=catalog.now()
             defaults=dict(market=cfg["market"],source=cfg["name"])
             if cfg["symbol"]:
                 defaults["symbol"]=cfg["symbol"]
@@ -133,6 +140,11 @@ class SourceManager:
                     mapping[h]=""
                 seen.add(v)
             drift=bool(item["headers"] and set(headers)!=set(item["headers"]))
+            item["observed"]=headers
+            if drift:
+                item["formatChange"]=dict(at=item["lastAttempt"],
+                     added=sorted(set(headers)-set(item["headers"])),
+                     removed=sorted(set(item["headers"])-set(headers)))
             self.sample=dict(id=item["id"],revision=item["revision"],expires=time.monotonic()+600,
                              args=args,headers=headers,examples=cols["examples"],drift=drift)
             return self.preview(state,item,mapping)
@@ -153,7 +165,7 @@ class SourceManager:
     def check(self,item,mapping):
         cfg=item["config"]
         args=dict(self.sample["args"],op="preview",mapping=mapping)
-        return standard_import.trial(self.root,args,cfg["kind"],profile=cfg)
+        return standard_import.trial(self.root,args,cfg["kind"],profile=dict(cfg,id=item["id"]))
 
     def preview(self,state,item,mapping):
         sample=self.sample
@@ -212,6 +224,6 @@ class SourceManager:
         if not item["enabled"] or item["mapping"]!=sample["mapping"]:
             raise ValueError("請先確認並啟用目前對應")
         args=dict(sample["args"],op="confirm",mapping=sample["mapping"],confirm=True,approval=sample["approval"])
-        saved=standard_import.trial(self.root,args,cfg["kind"],profile=cfg)
+        saved=standard_import.trial(self.root,args,cfg["kind"],profile=dict(cfg,id=item["id"]))
         self.sample=None
         return dict(self.view(state),id=item["id"],saved=saved)

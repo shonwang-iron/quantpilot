@@ -275,7 +275,7 @@ def trial(root, data, kind, *, profile=None):
             preview.append(dict(line=line,state=LABELS[state],row=row))
     conditions = dict(format=SCHEMA,kind=kind,name=name,content=text,defaults=defaults,mapping=mapping)
     if profile:
-        conditions["sourceProfile"]={k:profile[k] for k in ("type","name","purpose","market","timezone")}
+        conditions["sourceProfile"]={k:profile[k] for k in ("id","type","name","purpose","market","timezone") if k in profile}
     approval = catalog.digest([conditions,accepted,changes,issues])
     if data["op"]=="confirm":
         if data.get("confirm") is not True or data.get("approval")!=approval or not accepted:

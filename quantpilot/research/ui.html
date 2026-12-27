@@ -429,6 +429,19 @@
           </div>
         </details>
       </details>
+      <details id="mt-card" class="card">
+        <summary>來源健康度與資料維護</summary>
+        <div class="row">
+          <button id="mt-refresh" type="button">重新盤點</button>
+          <button id="mt-verify" type="button" class="secondary">驗證目錄備份</button>
+          <button id="mt-preview" type="button" class="secondary">清理預覽</button>
+          <span id="mt-status" role="status"></span>
+        </div>
+        <p id="mt-error" role="alert" class="quality-block"></p>
+        <div id="mt-review"></div>
+        <div id="mt-summary"></div>
+        <div id="mt-body"></div>
+      </details>
       <details id="src-card" class="card">
         <summary>資料來源管理　<span class="muted">本機檔案、公開 API、資料網址與 RSS／Atom</span></summary>
         <p class="muted">預設離線。來源按市場、資料類型及優先序排列，數字越小越優先。切換備援只改順序，不會自動下載或排程。自訂來源設定不隨完整 ZIP 轉移。</p>
@@ -451,7 +464,7 @@
               <label>市場<select id="src-market"><option>TW</option><option>US</option></select></label>
               <label>代號（選填）<input id="src-symbol" placeholder="0050 或 NVDA"></label>
               <label>優先序<input id="src-priority" type="number" min="1" max="999" value="10"></label>
-              <label>更新頻率（僅註記）<select id="src-frequency"><option>手動</option><option>每日</option><option>每週</option><option>每月</option><option>每季</option></select></label>
+              <label>更新頻率（僅供過期提示）<select id="src-frequency"><option>手動</option><option>每日</option><option>每週</option><option>每月</option><option>每季</option></select></label>
             </div>
             <div id="src-web" hidden>
               <div class="imp-grid">
@@ -948,6 +961,8 @@
         file = "tasks.js";
         await load(file, "__SRI_TASKS__");
         if (typeof taskCenter !== "object") throw new Error();
+        file = "maintenance.js";
+        await load(file, "__SRI_MAINTENANCE__");
         file = "datahealth.js";
         await load(file, "__SRI_DATAHEALTH__");
         if (typeof dataHealth !== "object") throw new Error();

@@ -650,6 +650,24 @@ main:has(#dashboard:not([hidden])) #context-label{margin:4px 0 8px}
 #dh-types{gap:18px;margin:14px 0}
 #dh-types label{display:flex;align-items:center;gap:5px;cursor:pointer}
 #dh-types input{accent-color:var(--accent)}
+#mt-card{min-width:0;overflow-wrap:anywhere}
+#mt-card summary{cursor:pointer;color:var(--accent);font-weight:650}
+#mt-card .row{gap:10px;margin:14px 0;flex-wrap:wrap}
+#mt-card button[aria-pressed=true]{color:var(--card);background:var(--accent)}
+#mt-card details{background:var(--tint);margin:7px 0;border:1px solid var(--line);padding:10px 14px;border-radius:9px}
+#mt-card details details{background:var(--card)}
+#mt-card .mt-alert{border-left:4px solid var(--warn)}
+#mt-card .mt-alert>summary{color:var(--warn)}
+#mt-card p,#mt-card small{font-size:.9rem;line-height:1.65;margin:8px 0}
+#mt-card pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:290px;overflow:auto}
+#mt-card .mt-source{border-top:1px solid var(--line);padding:10px 0}
+#mt-card .mt-source small{display:block}
+#mt-card a,#mt-card button{margin-right:6px}
+#mt-card .mt-version{padding:12px 0}
+#mt-card .scroll{max-height:360px}
+#mt-card td{max-width:340px;min-width:90px;white-space:normal;overflow-wrap:anywhere}
+#mt-card th{position:sticky;top:0}
+#mt-review:not(:empty){border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
 #src-card{min-width:0}
 #src-card>summary{cursor:pointer;font-weight:700;color:var(--accent)}
 #src-card .row{gap:10px;flex-wrap:wrap;margin:14px 0}
