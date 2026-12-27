@@ -191,6 +191,7 @@
           <p id="bt-cost" class="muted"></p>
           <div class="row bt-actions"><button type="button" id="bt-check" class="secondary">檢查資料</button>
             <button type="button" class="secondary" id="bt-health">依此策略健檢</button>
+            <button type="button" class="secondary" id="bt-repair">檢查策略補件</button>
             <button type="submit" id="bt-run">開始回測</button>
             <button type="button" id="bt-repeat" class="secondary" hidden>原設定重算</button>
             <button type="button" id="bt-cancel" class="secondary" hidden>取消回測</button>
@@ -676,6 +677,9 @@
         file = "transfer.js";
         await load(file, "__SRI_TRANSFER__");
         if (typeof transferDesk !== "object") throw new Error();
+        file = "repair.js";
+        await load(file, "__SRI_REPAIR__");
+        if (typeof gapRepair !== "object") throw new Error();
         file = "tasks.js";
         await load(file, "__SRI_TASKS__");
         if (typeof taskCenter !== "object") throw new Error();

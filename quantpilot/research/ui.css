@@ -522,6 +522,13 @@ html:has(#guide[open]){overflow:hidden}
 #dh-types{gap:18px;margin:14px 0}
 #dh-types label{display:flex;align-items:center;gap:5px;cursor:pointer}
 #dh-types input{accent-color:var(--accent)}
+.repair-panel{background:var(--tint);padding:16px 20px;border-left:4px solid var(--accent);border-radius:8px;margin:12px 0}
+.repair-panel summary{cursor:pointer;color:var(--accent);font-weight:600}
+.repair-panel .row,.repair-result .row{flex-wrap:wrap;margin:10px 0;gap:10px}
+.repair-result h3{margin:16px 0 6px}
+.repair-result .scroll{max-height:320px;overflow:auto}
+.repair-result td{max-width:34ch;overflow-wrap:anywhere;white-space:normal}
+.repair-result p{overflow-wrap:anywhere}
 #task-center .row{flex-wrap:wrap;gap:10px;margin:10px 0}
 #task-title{margin-right:auto}
 #task-id{user-select:all;color:var(--muted)}

@@ -224,9 +224,9 @@ def reference(obj, rows):
     return dict(name=name, code=code, url=inp["url"], values=[100*(levels[r["date"]]/base-1) for r in rows])
 
 
-def plans(root, config):
+def plans(root, config, *, candidate=None):
     parameters(config)
-    obj = packet(root, config)
+    obj = packet(root, config) if candidate is None else candidate
     if config.get("fingerprint") and config["fingerprint"] != catalog.digest(obj):
         raise ValueError("資料已更新，請重新載入行情範圍")
     config = validation.options(config)

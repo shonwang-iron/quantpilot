@@ -8,12 +8,15 @@ import zlib
 from . import archive, digest, encode, execution, path
 
 
-def remember(root, packet):
+def remember(root, packet, *, verify=False):
     key, stamp = packet["key"], packet["stamp"]
     with execution(root, {"task": "freeze", "key": key, "stamp": stamp}) as (con, run):
         version = archive(con, encode(packet).encode())
         con.execute("INSERT OR IGNORE INTO frozen_inputs VALUES (?,?,?,?,?)",
                     (version, key, stamp, run, datetime.now(timezone.utc).isoformat()))
+        if verify:
+            # Verify before the transaction commits so a bad object cannot become a version.
+            read(con, version)
     return version
 
 

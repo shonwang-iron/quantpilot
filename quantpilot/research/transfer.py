@@ -176,5 +176,11 @@ def exchange(root, request):
     result = {k:[r for r in rows[k] if start<=(date_of(k,r,region) or "")<=end] for k in kinds}
     payload = dict(format="quantpilot.exchange.v1",restorable=False,notice="區間交換檔，不可用於完整復原",
                    key=key,stamp=stamp,start=start,end=end,currency=asset["currency"],data=result)
+    if "prices" in kinds:
+        ref = market.evidence(data)
+        payload["priceEvidence"] = {k:ref.get(k) for k in ("source", "url", "obtained")}
+        if isinstance(ref.get("actions"), list):
+            payload["priceEvidence"]["actions"] = [a for a in ref["actions"]
+                                                  if not quality.day(a.get("date")) or start <= a["date"] <= end]
     transfer_catalog.check_text(catalog.encode(payload))
     return payload

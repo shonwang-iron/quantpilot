@@ -56,7 +56,7 @@ const btPage=(()=>{
   function lock(busy){
     waiting=busy;
     el("fields").disabled=busy;
-    for(const id of ["check","run","repeat"])el(id).disabled=busy||(id!=="repeat"&&!desc);
+    for(const id of ["check","run","repeat","health","repair"])el(id).disabled=busy||(id!=="repeat"&&!desc);
     el("open").disabled=busy||!el("library").value;
     el("cancel").hidden=!job;el("progress").hidden=!job;
   }
@@ -225,9 +225,9 @@ const btPage=(()=>{
       if(item)researchContext.select(item,{version,run:""});
       describe(version);
     };
-    el("health").onclick=()=>attempt(()=>{
+    for(const id of ["health","repair"])el(id).onclick=()=>attempt(()=>{
       if(!desc||el("version").value)throw Error("資料健檢採最新研究，請先切換至最新快照。");
-      dataHealth.fromStrategy(conditions());
+      dataHealth.fromStrategy(conditions(),id==="repair");
     });
     el("check").onclick=()=>attempt(async()=>{
       if(!el("form").reportValidity())return;
@@ -272,7 +272,7 @@ const btPage=(()=>{
       if(changed||!desc){
         signature=identity;
         if(ctx.run)return open(ctx.run,false,ctx);
-        await describe(ctx.version);
+        await describe(ctx.version,gapRepair.take(ctx.version));
       }
       await library();
     });

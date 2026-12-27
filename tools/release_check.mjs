@@ -205,6 +205,33 @@ try {
   await until("window.savedFile?.type==='application/json'");
   assert.equal(await ev("savedFile.text().then(s=>JSON.parse(s).items.length)"),2);
   await layout();
+  // Start with the original strategy dates and use a user-selected synthetic bar only.
+  await ev("location.hash='backtest?key=TW-2330'");
+  await until("!q('#backtest').hidden&&!q('#bt-repair').disabled&&q('#bt-asset').value==='TW-2330'");
+  await ev("q('#bt-start').value='2025-07-31';q('#bt-end').value='2025-08-04';q('#bt-repair').click()");
+  await until("!q('#data').hidden&&q('.repair-local')&&q('#dh-results').innerText.includes('帶入策略')");
+  await ev("q('.repair-local').click()");
+  await until("q('.repair-result')&&q('.repair-template')");
+  assert.match(await ev("q('.repair-result').innerText"),/查無可核對日線/);
+  await ev("window.savedFile=null;q('.repair-template').click()");
+  await until("window.savedFile?.type==='application/json'");
+  await ev("q('.repair-return').click()");
+  await until("q('.repair-local')&&!q('#dh-run').disabled");
+  await ev(`savedFile.text().then(s=>{
+    const doc=JSON.parse(s), files=new DataTransfer();
+    Object.assign(doc.data.prices[0],{open:100,close:100,high:101,low:99,adjusted:100,volume:10});
+    doc.priceEvidence={source:"測試",url:"https://example.org",obtained:"2025-08-01T12:00:00Z",actions:[]};
+    files.items.add(new File([JSON.stringify(doc)],"test.json",{type:"application/json"}));
+    q('.repair-panel input').files=files.files;q('.repair-local').click();
+  })`);
+  await until("q('.repair-open')");
+  assert.match(await ev("q('.repair-result').innerText"),/缺漏 1 日 → 0 日/);
+  await layout();
+  await ev("q('.repair-open').click()");
+  await until("!q('#backtest').hidden&&!q('#bt-check').disabled&&q('#bt-version').value.length===64");
+  assert.equal(await ev("q('#bt-start').value"),"2025-07-31");
+  await ev("location.hash='data?key=TW-2330'");
+  await until("!q('#data').hidden&&!q('#tr-controls').disabled");
   await ev("q('#tr-include').click();q('#tr-export').click()");
   await until("window.savedFile?.type==='application/zip'");
   await ev(`const dt=new DataTransfer();
