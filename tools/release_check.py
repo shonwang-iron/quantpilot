@@ -1,5 +1,6 @@
 """Run from the repository root with python -m tools.release_check [offline|browser|live]."""
 import argparse
+from contextlib import contextmanager
 from datetime import date
 import json
 from importlib import metadata
@@ -87,6 +88,32 @@ def live():
     return dict(ok=all(item["ok"] for item in checks), providers=checks)
 
 
+@contextmanager
+def chart_server():
+    """Keep full chart fixtures independent of the legacy and migration checks."""
+    from quantpilot.research.ui import Server
+    from tests.test_event_studies import ResearchTests, benchmark
+    case = ResearchTests()
+    try:
+        case.setUp()
+        case.save()
+        case.replay(dict(case.cfg, strategies=["hold", "ma"], mode="split", train=35, window=10, reserve=10))
+        path = case.fixture("TW-0050", benchmark(case.rows, .24))
+        doc = json.loads(path.read_text(encoding="utf8"))
+        doc["asset"]["name"] = "測試用產業代理"
+        path.write_text(json.dumps(doc), encoding="utf8")
+        with Server(("127.0.0.1", 0), case.root) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield server.server_port
+            finally:
+                server.shutdown()
+                thread.join()
+    finally:
+        case.doCleanups()
+
+
 def browser(executable):
     from quantpilot.research.ui import Server
     from tests.test_research_history import TW, US, document
@@ -106,13 +133,14 @@ def browser(executable):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                return browser_check(executable, profile, server.server_port)
+                with chart_server() as charts:
+                    return browser_check(executable, profile, server.server_port, charts)
             finally:
                 server.shutdown()
                 thread.join()
 
 
-def browser_check(executable, profile, port):
+def browser_check(executable, profile, port, charts):
     args = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
             "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
             "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank"]
@@ -125,7 +153,7 @@ def browser_check(executable, profile, port):
                 break
             time.sleep(.1)
         debug = int(active.read_text().splitlines()[0])
-        result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port)],
+        result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts)],
                                 check=True, stdout=subprocess.PIPE, timeout=120)
         return json.loads(result.stdout)
     finally:

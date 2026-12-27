@@ -1,6 +1,6 @@
 // Local, disposable Chromium profile. No user browser session or external requests.
 import assert from "node:assert/strict";
-const [debug,port]=process.argv.slice(2);
+const [debug,port,chartPort]=process.argv.slice(2);
 const url="http://127.0.0.1:"+port;
 
 const wait=ms=>new Promise(r=>setTimeout(r,ms)), errs=[];
@@ -22,6 +22,102 @@ async function until(expr){
  throw Error(expr);
 }
 
+// Exercise real chart endpoints on an isolated, fully populated synthetic research root.
+async function verifyCharts(){
+  await call("Page.navigate",{url:"http://127.0.0.1:"+chartPort+"/#dashboard?key=TW-2330"});
+  await until("document.querySelectorAll('#db-list button').length===19");
+  await ev(`window.q=s=>document.querySelector(s);
+    const create=URL.createObjectURL;
+    URL.createObjectURL=function(blob){window.downloaded=blob;return create.call(this,blob)};
+    HTMLAnchorElement.prototype.click=function(){if(!this.download)HTMLElement.prototype.click.call(this)};
+    window.downloadChart=async type=>{
+      window.downloaded=null;
+      q('#db-result [data-export="'+type+'"]').click();
+      return downloaded.text();
+    };
+    true`);
+  for(let id=1;id<=19;id++){
+    await ev(`q('#db-list button[data-id="${id}"]').click()`);
+    await until("q('#db-result article')||q('#db-result .quality-warn')");
+    assert.equal(await ev("q('#db-result article')?.dataset.chart"),String(id),"chart "+id);
+    if(await ev("q('#db-end')?.options.length>3")){
+      await ev("q('#db-start').value='1';q('#db-start').onchange();q('#db-end').value='3';q('#db-end').onchange()");
+    }
+    assert.equal(await ev(`q('.db-frame').getBoundingClientRect().right<=q('.db-data').getBoundingClientRect().left
+      && q('.db-data td').offsetHeight<55`),true,"desktop table "+id);
+    const checks=await ev(`(async()=>{
+      const data=JSON.parse(await downloadChart("json"));
+      const csv=await downloadChart("csv"),html=await downloadChart("html");
+      const copy=new DOMParser().parseFromString(html,"text/html");
+      const rows=root=>Array.from(root.querySelectorAll('.db-data tr')).slice(1).map(tr=>tr.textContent);
+      const live=rows(document),saved=rows(copy),slider=q('.db-inspect');
+      const lines=csv.split(String.fromCharCode(13,10));
+      const quote=v=>'"'+String(v??"").replaceAll('"','""')+'"';
+      if(lines.length!==data.rows.length+1||!data.rows.every((row,i)=>
+        lines[i+1].startsWith(row.map(quote).join(",")+",")))return [];
+      if(data.rebase){
+        if(data.rows[0][1]!==0||!data.rows.every(r=>r[1]===100*(r[3]/data.rows[0][3]-1)))return [];
+      }
+      if(data.event&&data.marker!==-1)return [];
+      slider.value=0;slider.dispatchEvent(new Event("input"));
+      const first=q('.db-data [aria-current=true]')?.rowIndex===1;
+      q('.db-data tr:last-child').click();
+      const last=+slider.value===live.length-1;
+      return [data.id, Object.keys(data.description).length,live.length===data.rows.length,
+        JSON.stringify(live)===JSON.stringify(saved),csv.includes(data.range),copy.body.textContent.includes(data.range),
+        first,last,data.rows.every((r,i)=>live[i].startsWith(String(r[0]))),
+        !data.timed||!q('#db-end')||data.rows.length===(+q('#db-end').value- +q('#db-start').value+1)];
+    })()`);
+    assert.deepEqual(checks,[id,11,true,true,true,true,true,true,true,true],"table and exports "+id);
+    if(id===8||id===9)assert.equal(await ev("document.querySelectorAll('#db-result [data-scale]').length"),2);
+    if(id===8){
+      await until("q('#section-fact').textContent.includes('TW-2330') && q('#section-fact').textContent.includes('3 筆')");
+      await ev("q('.db-inspect').focus()");
+      for(const type of ["keyDown","keyUp"])await call("Input.dispatchKeyEvent",{type,key:"ArrowLeft",code:"ArrowLeft",windowsVirtualKeyCode:37});
+      assert.equal(await ev("q('.db-data [aria-current=true]').rowIndex"),2);
+      const {x,y}=await ev(`(()=>{const p=new DOMPoint(75,80).matrixTransform(q('.db-frame svg').getScreenCTM());return {x:p.x,y:p.y}})()`);
+      await call("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
+      await until("q('.db-data [aria-current=true]').rowIndex===1");
+    }
+    await layout();
+  }
+  const choose=async(name,value)=>{
+    await ev(`q('#db-${name}').value='${value}';q('#db-${name}').onchange()`);
+    await until("q('#db-result article')||q('#db-result .quality-warn')");
+  };
+  await choose("chart","10");
+  await choose("window","20");
+  await choose("heat","200");
+  await choose("proxy","TW-0050");
+  const event=await ev("downloadChart('json').then(JSON.parse)");
+  assert.deepEqual([event.event.proxy.key,event.event.width,event.event.heat,event.rows.length],["TW-0050",20,200,41]);
+  await ev("q('#db-link').click()");
+  await until("q('#ev-results .db-data') && !q('#ev-run').disabled");
+  assert.deepEqual(await ev("['proxy','width','heat'].map(k=>q('#ev-'+k).value)"),["TW-0050","20","200"]);
+  await ev("q('#ev-width').value='5';q('#ev-width').onchange();location.hash='dashboard'");
+  await until("!q('#dashboard').hidden && q('#db-window')?.value==='5' && !!q('#db-result article')");
+  assert.equal(await ev("q('#db-proxy').value"),"TW-0050");
+  await choose("chart","11");
+  await choose("term","sessions-20");
+  await choose("basis","close");
+  await ev("q('#db-model').selectedIndex=0;q('#db-model').onchange()");
+  await until("!!q('#db-result article')");
+  const model=await ev("q('#db-model').value");
+  await ev("q('#db-link').click()");
+  await until("!q('#tracking').hidden && !q('#ft-preview').disabled && q('#ft-study .ft-stats [aria-pressed=true]')");
+  assert.equal(await ev("q('#ft-study .ft-stats button').getAttribute('aria-pressed')"),"true");
+  assert.deepEqual(await ev("[q('#ft-term').value,q('#ft-basis').value]"),["sessions-20","close"]);
+  await ev("location.hash='dashboard'");
+  await until("!q('#dashboard').hidden && !!q('#db-result article')");
+  assert.equal(await ev("q('#db-model').value"),model);
+  await choose("chart","2");
+  await choose("strategy","ma");
+  await ev("q('#db-link').click()");
+  await until("!q('#backtest').hidden && !!q('#bt-result-strategy')");
+  assert.equal(await ev("q('#bt-result-strategy').selectedOptions[0].dataset.strategy"),"ma");
+  await ev("q('#bt-result-strategy').selectedIndex=0;q('#bt-result-strategy').onchange();location.hash='dashboard'");
+  await until("!q('#dashboard').hidden && q('#db-strategy')?.value==='hold' && !!q('#db-result article')");
+}
 async function layout(){
   const errors=await ev(`["html","#guide[open]","#release-panel:not([hidden])"].filter(selector=>{
     const el=document.querySelector(selector);
@@ -41,6 +137,7 @@ try {
   await call("Runtime.enable");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  await verifyCharts();
   await call("Page.navigate",{url:url+"/#overview"});
   await until("document.querySelectorAll('#instrument option').length===4&&!document.querySelector('#version').disabled");
   await ev("window.q=s=>document.querySelector(s);true");
@@ -118,6 +215,8 @@ try {
   await until("q('.overview-head')?.textContent.includes('TW-2330') && q('#section-jump').value==='summary' && scrollY<300");
   await ev("q('#instrument').value='TW-0050';q('#instrument').onchange()");
   await until("q('.overview-head')?.textContent.includes('TW-0050') && q('#section-jump').value==='history' && scrollY>300");
+  // Wait for the restored chart's local request before jumping past it.
+  await until("!!q('#overview .history-ref')");
   await ev("q('#section-jump').value='industry';q('#section-jump').dispatchEvent(new Event('change'))");
   await until("q('.board-fold').open && q('.board-fold').children.length>1 && q('#section-jump').value==='industry'");
   await ev("q('.board-fold summary').click()");
@@ -460,7 +559,7 @@ try {
   await until("document.querySelector('#tr-root')?.textContent.includes('原環境')");
   await layout();
   assert.deepEqual(errs,[]);
-  console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys}));
+  console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys,chartViews:19}));
 } catch(e) {
   console.error(e.stack,errs);
   if(ws?.readyState===1)console.error(await ev("[location.hash,document.activeElement?.id,document.querySelector('#menu-toggle')?.ariaExpanded,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));

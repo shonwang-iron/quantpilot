@@ -52,15 +52,10 @@ const eventPage=(()=>{
     const box=panel("訊號與股價"),choices=[["近 90 日",90],["近 250 日",250],["全部",0]];
     box.append(info("股價用期初以來漲跌幅，游標顯示原始收盤。情緒曲線採近 7 個交易日的可分類樣本，事件篩選則用單日。"));
     analysisPicker(box,"圖表區間",choices,(slot,n)=>{
-      const rows=doc.trace.slice(-n).filter(r=>r.price>0);if(!rows.length)return;
-      const start=rows[0].price;
-      for(const [k,name,unit] of [["rolling","情緒與股價","情緒指數"],["cycle","產業景氣與股價","產業營收年增率 %"]]){
-        if(!rows.some(r=>r[k]!=null)){
-          slot.append(info(name+"缺少合格樣本。"+(k==="cycle"?"請補充連續三季產業營收年增率。":"需至少五筆已分類新聞。")));continue;
-        }
-        const values=rows.map(r=>({date:r.date,price:100*(r.price/start-1),value:r[k],
-          note:"收盤 "+num(r.price)+" "+doc.currency+" "+(k==="cycle"?r.stage||"":"")}));
-        signalPlot(slot,name,values,["price","value"],["股價變化 %",unit]);
+      for(const id of [8,9]){
+        try{
+          chartReader.event(slot,doc,id,chartData.comparison(id,doc,doc.trace.slice(-n)));
+        }catch(error){slot.append(info(chartData.titles[id]+" · "+error.message));}
       }
     });
     box.append(fold("產業事件與時點",modelTable(["首次反應","可用日","類別","觀測期","數值","單位","來源"],
@@ -87,21 +82,29 @@ const eventPage=(()=>{
     if(view.lag.length)box.append(fold("領先與落後相關 · ±"+view.width+" 日",
       info("同一指標與事件前、當日及事件後報酬的 Pearson 相關。排除重疊，多指標同日不混算。少於 10 筆或無變異留空，僅供探索。"),
       modelTable(["指標","筆數","前期","當日","後期"],view.lag.map(r=>[r.measure,r.n,num(r.before),num(r.day),num(r.after)]))));
-    const list=view.rows.filter(r=>r.daily);
+    const list=view.rows.filter(r=>r.daily?.length);
+    const keys=list.map((_,i)=>chartData.eventKey(list,i));
     if(list.length)analysisPicker(box,"事件前後異常報酬",list.map(r=>[r.session+" · "+r.group+(r.overlap?"（重疊）":""),r]),(slot,r)=>{
-      const idx=doc.trace.findIndex(b=>b.date===r.session);let sum=0;
-      const ar=r.daily.map((v,i)=>({date:doc.trace[idx+i-view.width]?.date||String(i-view.width),ar:v,car:sum+=v,note:"事件相對日 "+(i-view.width)}));
-      signalPlot(slot,"事件前後異常報酬",ar,["ar","car"],["AR 百分點","全窗累積 CAR 百分點"]);
+      if(pageKey()==="events"&&researchContext.value.key===doc.key)
+        researchContext.select(researchContext.current(),{event:keys[list.indexOf(r)]});
+      chartReader.event(slot,doc,10,chartData.abnormal(doc,view,r));
       slot.append(info("估計期 "+r.estimation.join(" · ")+" 筆 · 第 0 日 AR "+num(r.ar0)+" · 事件後 CAR "+num(r.car)+" 個百分點"));
-    });
+    },keys.indexOf(researchContext.value.event));
     box.append(fold("逐筆事件與控制缺口",modelTable(["日期","群組","標題","重疊","前期","當日","後期","波動","回撤","CAR","同期財報","控制缺口"],
       view.rows.map(r=>[r.session,r.group,r.title,r.overlap?"是":"否",pct(r.before),pct(r.day),pct(r.after),pct(r.volatility),pct(r.drawdown),num(r.car),r.filings.join("、"),r.controlGap]))));
     root.append(box);charts(root);review(root);
   }
+  function rememberWindow(){
+    if(pageKey()!=="events"||researchContext.value.key!==field("key").value)return;
+    researchContext.select(researchContext.current(),{
+      kind:field("kind").value,threshold:field("threshold").value,heat:field("heat").value,
+      window:field("width").value,proxy:field("proxy").value
+    });
+  }
   function proxies(){
     const key=field("key").value;
     setOptions(field("proxy"),[["","僅大盤"],...latestItems().filter(i=>i.key!==key&&i.key.slice(0,2)===key.slice(0,2)&&["股票","ETF"].includes(i.latest.type))
-      .map(i=>[i.key,"大盤＋"+symbolName(i)])],field("proxy").value);
+      .map(i=>[i.key,"大盤＋"+symbolName(i)])],researchContext.value.proxy||"");
   }
   async function run(op="view",extra={}){
     if(busy)return;
@@ -114,6 +117,7 @@ const eventPage=(()=>{
     try{
       if(!pick("key"))throw Error("請先建立股票或 ETF 快照。");
       const {key,stamp}=pick("key"),proxy=pick("proxy");
+      rememberWindow();
       const response=await request("/api/events",{op,key,stamp,proxy:proxy?{key:proxy.key,stamp:proxy.stamp}:null,
         kind:field("kind").value,threshold:+field("threshold").value,heat:+field("heat").value,
         fingerprint:doc?.fingerprint,confirm:op!=="view",...extra});
@@ -146,7 +150,7 @@ const eventPage=(()=>{
       started=true;
       field("key").onchange=()=>{researchContext.choose(field("key").value);proxies();run();};
       for(const id of ["kind","threshold","heat","proxy"])field(id).onchange=()=>run();
-      field("width").onchange=render;field("run").onclick=()=>run();
+      field("width").onchange=()=>{rememberWindow();render();};field("run").onclick=()=>run();
       field("save").onclick=()=>{
         try{
           const content=JSON.parse(field("content").value);
@@ -161,6 +165,16 @@ const eventPage=(()=>{
     }
     const key=$("instrument").value;
     setOptions(field("key"),latestItems().filter(i=>["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)]),key);
-    proxies();await run();
+    const ctx=researchContext.value;
+    for(const k of ["kind","width","threshold","heat"]){
+      const value=ctx[k==="width"?"window":k];
+      field(k).value=value||field(k).options[0].value;
+      if(!field(k).value)field(k).selectedIndex=0;
+    }
+    proxies();
+    if(ctx.proxy&&field("proxy").value!==ctx.proxy){
+      doc=null;render();field("status").textContent="指定產業代理無法使用，請重新選擇報酬控制後分析。";return;
+    }
+    await run();
   };
 })();

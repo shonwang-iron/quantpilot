@@ -32,29 +32,47 @@ const validationUI=(()=>{
     if(!c.strategies.includes("factorAI"))delete c.factorFloor;
     c.mode=field("mode").value;c.objective=field("objective").disabled?"total":field("objective").value;c.sensitivity=field("sensitivity").checked;
   }
-  function heat(headers,rows){
-    const table=modelTable(headers,rows.map(r=>[r[0],...r.slice(1).map(btNum)]));
+  function marketLegend(key){
+    return key.startsWith("TW-")?"台股紅漲、綠跌":"美股綠漲、紅跌";
+  }
+  function direction(key,v){
+    if(!v)return "neutral";
+    return (v>0)===key.startsWith("TW-")?"red":"green";
+  }
+  function marketColor(key,v){
+    return {red:"#d45656",green:"#159a91",neutral:"#8190a2"}[direction(key,v)];
+  }
+  const signed=v=>(v>0?"+":"")+btNum(v);
+  function heat(headers,rows,key){
+    const table=modelTable(headers,rows.map(r=>[r[0],...r.slice(1).map(signed)]));
     const max=Math.max(.001,...rows.flatMap(r=>r.slice(1).map(v=>Math.abs(v||0))));
     table.querySelectorAll("tr").forEach((tr,i)=>{
       if(!i)return;
+      tr.dataset.row=i-1;
       [...tr.cells].slice(1).forEach((cell,j)=>{
         const v=rows[i-1][j+1];
-        if(v==null)return;
-        cell.style.backgroundColor="rgba("+(v<0?"214,77,64":"21,164,139")+","+(0.06+.34*Math.abs(v)/max)+")";
-        cell.title=rows[i-1][0]+" · "+headers[j+1]+" · "+v.toFixed(4)+(headers[j+1].includes("百分點")?" 百分點":"%");
+        if(!Number.isFinite(v)||!v)return;
+        cell.style.backgroundColor="rgba("+(direction(key,v)==="red"?"214,77,64":"21,164,139")+","+(0.06+.34*Math.abs(v)/max)+")";
+        cell.title=rows[i-1][0]+" · "+headers[j+1]+" · "+(v>0?"+":"")+v.toFixed(4)+(headers[j+1].includes("百分點")?" 百分點":"%");
       });
     });
     return table;
   }
-  function bars(data){
+  function bars(data,key){
     const box=element("div",undefined,"bt-histogram");
     const min=Math.min(...data), span=Math.max(...data)-min;
     const n=span?10:1, step=span/n, counts=Array(n).fill(0);
-    for(const v of data)counts[span?Math.min(n-1,Math.floor((v-min)/step)):0]++;
+    const bins=data.map(v=>span?Math.min(n-1,Math.floor((v-min)/step)):0);
+    bins.forEach(i=>counts[i]++);
+    box.bins=bins;
     counts.forEach((count,i)=>{
       const line=element("div",undefined,"bt-bin"), bar=element("span");
-      const range=btNum(min+step*i)+(span?" ～ "+btNum(min+step*(i+1)):"")+"%";
-      bar.style.cssText="display:inline-block;min-height:12px;background:#179990;width:"+100*count/Math.max(...counts)+"%";
+      const a=min+step*i,b=min+step*(i+1);
+      const range=signed(a)+(span?" ～ "+signed(b):"")+"%";
+      const sign=a>=0?b:b<=0?a:0;
+      const color=marketColor(key,sign);
+      if(count)line.dataset.row=bins.indexOf(i);
+      bar.style.cssText="display:inline-block;min-height:12px;background:"+color+";width:"+100*count/Math.max(...counts)+"%";
       const track=element("div");track.append(bar);
       line.append(element("small",range),track,element("strong",count+" 日"));line.title=range+" · "+count+" 日";
       box.append(line);
@@ -82,9 +100,9 @@ const validationUI=(()=>{
     root.append(m);
     const years=Object.keys(r.periods).filter(d=>d.length===4).sort();
     const months=Array.from({length:12},(_,i)=>String(i+1).padStart(2,"0"));
-    chart("月／年報酬熱圖",heat(["年度",...months,"全年"],years.map(y=>[y,...months.map(v=>r.periods[y+"-"+v]),r.periods[y]])),
-      "時間加權報酬 % · 青綠為正、紅色為負。首末年月僅計可見期間。");
-    chart("日報酬分布",bars(r.daily),"日報酬率 % 與交易日數 · 左閉右開，最右端包含最大值。");
+    chart("月／年報酬熱圖",heat(["年度",...months,"全年"],years.map(y=>[y,...months.map(v=>r.periods[y+"-"+v]),r.periods[y]]),cfg.key),
+      "時間加權報酬 % · "+marketLegend(cfg.key)+"。首末年月僅計可見期間。");
+    chart("日報酬分布",bars(r.daily,cfg.key),"日報酬率 % 與交易日數 · "+marketLegend(cfg.key)+"，跨零灰色 · 左閉右開，最右端包含最大值。");
     if(!exp){
       root.append(element("p","如需參數敏感度與樣本內外比較，請在上方開啟成本壓力或切分驗證。","muted"));return root;
     }
@@ -93,7 +111,7 @@ const validationUI=(()=>{
     const labels=[...new Set(groups.map(t=>params(t.params)))];
     const rows=[...new Set(groups.map(t=>t.fold))].map(k=>[k===null?"探索":k?"第 "+k+" 折":"最終訓練",
       ...labels.map(p=>groups.find(t=>t.fold===k&&params(t.params)===p)?.total)]);
-    chart("參數敏感度熱圖",heat(["區間",...labels],rows),"各候選的訓練或探索報酬 %。選參主指標為 "+label[exp.objective]+"，缺值見試驗紀錄。");
+    chart("參數敏感度熱圖",heat(["區間",...labels],rows,cfg.key),marketLegend(cfg.key)+" · 各候選的訓練或探索報酬 %。選參主指標為 "+label[exp.objective]+"，缺值見試驗紀錄。");
     if(!plan)root.append(element("p","已開啟探索敏感度。若要比較樣本內外，請改選切分驗證並保留新的未見期間。","muted"));
     const stress=trials.filter(t=>t.fold===null&&t.phase!=="敏感度");
     table("成本與出場壓力測試",["情境","條件","報酬","回撤","總成本","雙觸次數"],
@@ -108,8 +126,8 @@ const validationUI=(()=>{
       root.append(detail);
       const compare=exp.comparisons.filter(c=>c.strategy===r.strategy&&c.fold);
       const tests=exp.tests.find(t=>t.strategy===r.strategy);
-      const plot=heat(["折次","樣本內","樣本外","樣本外基準差"],compare.map(c=>["第 "+c.fold+" 折",c.train?.total,c.test?.total,c.test?.excess]));
-      chart("樣本內外比較",plot,"每折獨立重置本金。報酬單位 %，基準差為百分點。期間長度可能不同。");
+      const plot=heat(["折次","樣本內","樣本外","樣本外基準差"],compare.map(c=>["第 "+c.fold+" 折",c.train?.total,c.test?.total,c.test?.excess]),cfg.key);
+      chart("樣本內外比較",plot,marketLegend(cfg.key)+" · 每折獨立重置本金。報酬單位 %，基準差為百分點。期間長度可能不同。");
       root.append(element("p",tests.wins+"／"+tests.folds+" 個非平手驗證窗優於基準 · "+
         exp.candidateCount+" 組候選 · 單尾符號檢定經 Bonferroni 校正 p 值 "+
         (tests.adjusted==null?"樣本不足":tests.adjusted.toPrecision(3))+"。折間可能相依，僅供探索。","muted"));
@@ -157,5 +175,5 @@ const validationUI=(()=>{
     });
     action.id="bt-release";root.append(action,msg);return root;
   }
-  return {read,restore,update,render,holdout,heat,bars,params};
+  return {read,restore,update,render,holdout,heat,bars,params,marketLegend,direction,marketColor};
 })();

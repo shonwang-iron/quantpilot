@@ -340,6 +340,11 @@ const btPage=(()=>{
         if(ctx.run)return open(ctx.run,false,ctx);
         await describe(ctx.version,gapRepair.take(ctx.version));
       }
+      const picker=el("result-strategy");
+      if(picker&&ctx.run&&ctx.strategy){
+        const choice=[...picker.options].find(o=>o.dataset.strategy===ctx.strategy);
+        if(choice&&!choice.selected){picker.value=choice.value;picker.onchange();}
+      }
       await library();
     });
   };
@@ -383,13 +388,15 @@ function btPlot(report,r,mode,lo,hi,focus,width=940){
   for(let j=0;j<=4;j++){
     const v=low+(high-low)*j/4;
     node("path",{d:"M"+L+" "+y(v)+"H"+R,stroke:"currentColor",opacity:.13});
-    label(L-7,y(v)+4,Math.abs(v)>=100000?num(v/10000)+"萬":btNum(v),"end");
+    const sign=(mode===2||mode===4)&&v>0?"+":"";
+    label(L-7,y(v)+4,sign+(Math.abs(v)>=100000?num(v/10000)+"萬":btNum(v)),"end");
   }
   if(mode===0){
     const w=Math.max(1,dx*.58);
     visible.forEach((b,j)=>{
-      const center=x(lo+j), up=b.close>=b.open;
-      const color=up===(report.config.key.startsWith("TW-"))?"#d45656":"#159a91";
+      const center=x(lo+j);
+      const sign=b.open&&b.high&&b.low?b.close-b.open:0;
+      const color=validationUI.marketColor(report.config.key,sign);
       if(!b.open||!b.high||!b.low){node("circle",{cx:center,cy:y(b.close),r:2,fill:color});return;}
       node("path",{d:"M"+center+" "+y(b.low)+"V"+y(b.high),stroke:color});
       node("rect",{x:center-w/2,y:y(Math.max(b.open,b.close)),width:w,height:Math.max(1,Math.abs(y(b.open)-y(b.close))),fill:color});
@@ -493,7 +500,11 @@ function btResults(doc,save,reopen){
   const unit=base.asset.currency, last=bars.length-1, pct=n=>btNum(n)+"%";
   const info=panel(cfg.key+" · 策略比較"), controls=element("div",undefined,"row");
   const picker=element("select");picker.setAttribute("aria-label","查看策略明細");
-  setOptions(picker,doc.results.map((s,i)=>[String(i),s.name]),"0");
+  picker.id="bt-result-strategy";
+  const ctx=researchContext.value;
+  const index=ctx.run===doc.run?doc.results.findIndex(r=>r.strategy===ctx.strategy):-1;
+  setOptions(picker,doc.results.map((s,i)=>[String(i),s.name]),String(Math.max(0,index)));
+  [...picker.options].forEach((o,i)=>o.dataset.strategy=doc.results[i].strategy);
   const title=element("input");title.placeholder="研究名稱";title.maxLength=80;title.value=doc.title||"";
   title.setAttribute("aria-label","回測研究名稱");
   const feedback=element("span",undefined,"muted");
@@ -601,7 +612,10 @@ function btResults(doc,save,reopen){
     }
     redraw();
   }
-  picker.onchange=refresh;
+  picker.onchange=()=>{
+    if(researchContext.value.run===doc.run)researchContext.select(researchContext.current(),{strategy:doc.results[+picker.value].strategy});
+    refresh();
+  };
   analysis.append(tools,plots,tables);
   root.replaceChildren(info,...(doc.ranking?[hybridUI.ranking(doc)]:[]),analysis);refresh();
   const observer=new ResizeObserver(()=>{if(chart.isConnected&&chart.clientWidth)redraw();});

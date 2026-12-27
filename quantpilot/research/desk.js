@@ -116,7 +116,8 @@ const deskNavigation=(()=>{
 })();
 const researchContext = (()=>{
   let active={};
-  const fields=["key","stamp","run","version","basis","study"];
+  const fields=["key","stamp","run","version","basis","study","strategy","term","extra","model",
+    "kind","threshold","heat","window","proxy","event"];
   const current=()=>reportItems.find(i=>i.key===active.key&&i.stamp===active.stamp);
   function href(page,ctx=active){
     const query=new URLSearchParams();

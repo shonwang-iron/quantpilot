@@ -50,13 +50,42 @@ function read(path,params){
     assert(d.source&&d.asof&&d.scope&&d.title&&d.rows.length,d.title);
     assert(d.rows.every(r=>r.length===d.headers.length),d.title);
     if(i===7)assert.equal(d.rows[0][0],report.bars[1].date);
-    if(i===10)assert.equal(d.rows[d.marker][3],0);
+    if(i===8||i===9){
+      const section=chartData.slice(d,1,4);
+      assert.equal(section.rows[0][1],0);
+      assert.equal(section.rows.at(-1)[1],100*(d.rows[4][3]/d.rows[1][3]-1));
+      assert.equal(d.rows[1][1],null);
+    }
+    if(i===10){
+      assert.equal(d.rows[d.marker][3],0);
+      const section=chartData.slice(d,2,d.marker);
+      assert.deepEqual(section.rows,d.rows.slice(2,d.marker+1));
+      assert.equal(section.marker,d.marker-2);
+      assert.equal(chartData.slice(d,0,2).marker,-1);
+    }
     if(i===18)assert.equal(d.rows[0][2],report.ranking.rows[0].rank);
     if(i===19){
       assert.equal(d.rows[0][2],1);
       assert.equal(d.rows[0][3],forecast.view.comparison.testOrigins.length);
     }
   }
+  for(const key of ["TW-2330","US-AAPL"]){
+    assert.equal(validationUI.direction(key,1),key===item.key?"red":"green");
+    assert.equal(validationUI.direction(key,-1),key===item.key?"green":"red");
+    assert.equal(validationUI.direction(key,0),"neutral");
+  }
+  const settings={proxy:"TW-0050",window:"20",threshold:"40",heat:"200",term:"months-3",basis:"close"};
+  const selected=(k,...args)=>settings[k]??pick(k,...args);
+  let request;
+  const capture=(path,params)=>{request=params;return read(path,params);};
+  const proxy={key:settings.proxy,stamp:item.stamp};
+  const controlled=await chartData.get(10,item,selected,capture,{proxies:[proxy]});
+  assert.deepEqual(request.proxy,proxy);
+  assert.deepEqual([request.threshold,request.heat,controlled.event.width],[40,200,20]);
+  await assert.rejects(chartData.get(10,item,selected,read),/產業代理/);
+  await chartData.get(11,item,selected,capture);
+  assert.deepEqual([request.unit,request.length,request.basis,request.extra],["months",3,"close","none"]);
+  await assert.rejects(chartData.get(11,item,pick,read,{study:"gone"}),/封存試算/);
   report.experiment=null;
   await assert.rejects(chartData.get(16,item,pick,read),/切分驗證/);
   events.trace.forEach(r=>r.cycle=null);

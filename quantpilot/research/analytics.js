@@ -48,13 +48,13 @@ function analyticsPanel(item,d){
   root.append(editor);
   return root;
 }
-function analysisPicker(root,label,entries,render){
+function analysisPicker(root,label,entries,render,initial=0){
   const box=element("label",label+"　"),sel=element("select"),detail=element("div");
   sel.setAttribute("aria-label",label);box.append(sel);
   entries.forEach(([name],i)=>sel.add(new Option(name,String(i))));
   sel.onchange=()=>{detail.replaceChildren();render(detail,entries[sel.selectedIndex][1]);};
   root.append(box,detail);
-  if(entries.length)sel.onchange();
+  if(entries.length){sel.selectedIndex=Math.max(0,initial);sel.onchange();}
 }
 function datedSource(root,ref,caption){
   const row=element("small",caption+" · ","muted");
