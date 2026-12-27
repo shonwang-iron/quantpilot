@@ -26,10 +26,10 @@ const dataHealth=(()=>{
       "近期區間以各標的最新研究日為迄日。";
     el("hint").textContent=text+"依交易所當地日期，含起訖日，暖機另計。健檢不連網，確認範圍後可另存日線補足版本。";
   }
-  function fromStrategy(cfg,check=false){
+  function fromStrategy(cfg,check=false,kinds=["prices"]){
     if(!cfg.strategies.length)throw Error("請先選擇回測策略。");
     strategy=cfg;
-    incoming=check?"repair":"health";
+    incoming={check,kinds};
     location.hash=researchContext.href("data",{key:cfg.key,stamp:cfg.stamp});
   }
   function targets(){
@@ -152,10 +152,10 @@ const dataHealth=(()=>{
     importDesk.load();
     sourceDesk.load();
     setOptions(el("key"),latestItems().map(i=>[i.key,symbolName(i)]),researchContext.value.key);
-    const check=incoming==="repair";
+    const check=incoming?.check;
     if(incoming){
       el("scope").value="one";el("period").value="strategy";el("mode").value="gaps";
-      for(const box of types())box.checked=box.value==="prices";
+      for(const box of types())box.checked=incoming.kinds.includes(box.value);
       incoming=false;
     }
     el("form").oninput=reset;
