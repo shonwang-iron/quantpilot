@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import academy, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import data_tasks, paper, portable, source_manager, standard_import, transfer
+from . import data_tasks, maintenance, paper, portable, source_manager, standard_import, task_cleanup, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -204,6 +204,24 @@ class Jobs:
         threading.Thread(target=reap, daemon=True).start()
 
 
+def maintenance_entries(root):
+    """Include incomplete snapshots so missing files never imply no references."""
+    entries = []
+    if root.exists():
+        for folder in root.iterdir():
+            if not KEY.fullmatch(folder.name) or ".." in folder.name or not folder.is_dir():
+                continue
+            if safe_path(root, folder.name) != folder:
+                raise ValueError("研究目錄不可重新導向")
+            for snapshot in folder.iterdir():
+                if not STAMP.fullmatch(snapshot.name) or not snapshot.is_dir():
+                    continue
+                if safe_path(root, folder.name, snapshot.name) != snapshot:
+                    raise ValueError("快照目錄不可重新導向")
+                entries.append(dict(key=folder.name, stamp=snapshot.name))
+    return entries
+
+
 def reports(root):
     if not root.exists():
         return []
@@ -261,6 +279,7 @@ class Server(ThreadingHTTPServer):
         self.root = self.environments.root
         self.data_tasks = data_tasks.TaskCenter(self.root)
         self.sources = source_manager.SourceManager(self.root)
+        self.cleanup = task_cleanup.Cleanup()
         self.source_lock = threading.Lock()
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
@@ -377,6 +396,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {"error": str(exc)})
         self.json(404, {"error": "找不到頁面"})
 
+    def maintain(self, data):
+        server = self.server
+        op = data.get("op")
+        if (server.source_lock.locked() or server.data_tasks.running() or server.backtests.running()
+                or server.jobs.status()["phase"]=="running" or server.lab_lock.locked()):
+            raise ValueError("請先等待研究、來源、回測及資料任務完成")
+        try:
+            if op=="verify":
+                return maintenance.verify_backups(server.root)
+            if op=="raw":
+                return maintenance.original(server.root,data.get("version"))
+            entries = maintenance_entries(server.root)
+            if op=="inventory":
+                return maintenance.inventory(server.root,entries,server.sources)
+            if op in ("preview","clean"):
+                return server.cleanup.exchange(server.data_tasks,entries,data)
+        except (sqlite3.Error,KeyError,IndexError,AttributeError,zlib.error,TypeError) as exc:
+            raise ValueError("無法核對本機版本或來源原件，請檢查資料完整性") from exc
+        raise ValueError("不支援的資料維護操作")
+
     def transfer(self, data):
         server = self.server
         env = server.environments
@@ -404,6 +443,7 @@ class Handler(BaseHTTPRequestHandler):
             server.jobs, server.backtests = jobs, tests
             server.data_tasks = data_tasks.TaskCenter(root)
             server.sources = source_manager.SourceManager(root)
+            server.cleanup = task_cleanup.Cleanup()
             return self.json(200, result)
         if op!="export":
             raise ValueError("不支援的備份操作")
@@ -513,6 +553,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if token!=self.server.token or self.server.restart_requested:
                     return self.json(409, {"error": "服務或環境已變更，請重新載入"})
+                if path=="/api/maintenance":
+                    return self.json(200, self.maintain(data))
                 if path=="/api/imports":
                     if data.get("op")=="confirm" and self.server.data_tasks.running():
                         return self.json(409, {"error":"請先等待本機資料任務完成，再重新試匯"})

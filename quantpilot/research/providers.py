@@ -68,6 +68,7 @@ def evidence(title, url, source, published=None, event_date=None, official=False
 class Client:
     def __init__(self, progress=None):
         self.last_sec = 0
+        self.fetch_stats = {}
         self.errors = []
         self.cache = {}
         self.progress = progress or (lambda message: None)
@@ -91,10 +92,17 @@ class Client:
             if not url.startswith("https://finnhub.io/api/v1/stock/") or not os.getenv("FINNHUB_API_KEY"):
                 raise ValueError("Finnhub 來源或權限不符")
             request.add_unredirected_header("X-Finnhub-Token", os.environ["FINNHUB_API_KEY"])
+        # Count only actual attempts. Discard URL paths, parameters and credentials.
+        host = urllib.parse.urlsplit(url).hostname
+        stats = self.fetch_stats.setdefault(host, dict(attempts=0, received=0, lastReceived=None))
+        stats["attempts"] += 1
         with urllib.request.urlopen(request, timeout=25) as response:
             content = response.read(limit + 1)
         if len(content) > limit:
             raise ValueError("來源資料超過大小限制")
+        if content:
+            stats["received"] += 1
+            stats["lastReceived"] = utcnow()
         self.cache[url] = content
         return content
 

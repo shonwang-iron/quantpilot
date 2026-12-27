@@ -836,6 +836,7 @@ function initDesk(){
   deskNavigation.init();
   initGuide();
   academy.init();
+  maintenanceDesk.init();
   try{document.documentElement.dataset.theme=localStorage.getItem(storageKey("qp:theme"))||"light";}catch{}
   $("theme").onclick=()=>{
     const root=document.documentElement;

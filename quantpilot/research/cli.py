@@ -175,6 +175,8 @@ def _run(query, root, no_ai, retry, score_months, execution):
     first = lineage.observe(data, state.get("observations", {}), asset["market"])
     report = build(asset, data, result, client.errors, previous, state, score_months)
     report["computed_at"] = catalog.now()
+    if isinstance(getattr(client, "fetch_stats", None), dict):
+        report["fetchStats"] = client.fetch_stats
     report["_observations"]["versions"] = first
     state["observations"] = report.pop("_observations")
     state["forecast_log"] = report.pop("_forecast_log")
