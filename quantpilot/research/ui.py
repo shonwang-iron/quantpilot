@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import data_tasks, paper, portable, standard_import, transfer
+from . import data_tasks, paper, portable, source_manager, standard_import, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -260,6 +260,8 @@ class Server(ThreadingHTTPServer):
         self.environments = transfer.Environments(root)
         self.root = self.environments.root
         self.data_tasks = data_tasks.TaskCenter(self.root)
+        self.sources = source_manager.SourceManager(self.root)
+        self.source_lock = threading.Lock()
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
@@ -381,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
         op = data.get("op")
         if op=="status":
             return self.json(200, env.status())
+        if server.source_lock.locked():
+            return self.json(409, {"error":"請先等待來源操作完成"})
         if server.jobs.status()["phase"]=="running" or server.lab_lock.locked() or server.backtests.running() or server.data_tasks.running():
             return self.json(409, {"error":"請等待研究、回測、資料任務與研究工具結束"})
         if op=="exchange":
@@ -399,6 +403,7 @@ class Handler(BaseHTTPRequestHandler):
             server.token, server.root, server.bundle = token, root, bundle
             server.jobs, server.backtests = jobs, tests
             server.data_tasks = data_tasks.TaskCenter(root)
+            server.sources = source_manager.SourceManager(root)
             return self.json(200, result)
         if op!="export":
             raise ValueError("不支援的備份操作")
@@ -454,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(403, {"error":"請求驗證失敗"})
                 self.connection.settimeout(60)
                 return self.upload(length,token,path)
-            limit = {"/api/imports": standard_import.LIMIT, "/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
+            limit = {"/api/sources": standard_import.LIMIT, "/api/imports": standard_import.LIMIT, "/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
                      "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
@@ -468,6 +473,26 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
+            if path == "/api/sources":
+                # A manual HTTP test should not block polling or other page navigation.
+                with self.server.operation_lock:
+                    if token!=self.server.token or self.server.restart_requested:
+                        return self.json(409, {"error":"環境已變更，請重新載入"})
+                    if not self.server.source_lock.acquire(blocking=False):
+                        return self.json(409, {"error":"請等待來源操作完成"})
+                try:
+                    if data.get("op")=="confirm":
+                        with self.server.operation_lock:
+                            if self.server.data_tasks.running():
+                                raise ValueError("請等資料任務結束後再匯入")
+                            result=self.server.sources.exchange(data)
+                    else:
+                        result=self.server.sources.exchange(data)
+                    return self.json(200,result)
+                except (KeyError,IndexError,AttributeError,TypeError,ArithmeticError,sqlite3.Error,OSError,UnicodeError):
+                    return self.json(400, {"error":"請核對來源設定、檔案與欄位格式"})
+                finally:
+                    self.server.source_lock.release()
             if path == "/api/data-health":
                 try:
                     return self.json(200, data_health.exchange(self.server.root, data))
@@ -542,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
                     except sqlite3.Error as exc:
                         raise ValueError("研究目錄無法讀取或校驗失敗") from exc
                 if path == "/api/restart":
+                    if self.server.source_lock.locked():
+                        return self.json(409, {"error":"請等待來源操作完成"})
                     if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked() or self.server.backtests.running():
                         return self.json(409, {"error": "請等研究完成後再重新啟動服務"})
                     self.server.restart_requested = True

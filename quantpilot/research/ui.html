@@ -326,6 +326,83 @@
           </div>
         </details>
       </details>
+      <details id="src-card" class="card">
+        <summary>資料來源管理　<span class="muted">本機檔案、公開 API、資料網址與 RSS／Atom</span></summary>
+        <p class="muted">預設離線。來源按市場、資料類型及優先序排列，數字越小越優先。切換備援只改順序，不會自動下載或排程。自訂來源設定不隨完整 ZIP 轉移。</p>
+        <div id="src-list"></div>
+        <p id="src-error" class="quality-block" role="alert"></p>
+        <fieldset id="src-controls">
+          <div class="row">
+            <label>編輯來源 <select id="src-choice"></select></label>
+            <button id="src-new" class="secondary">新增來源</button>
+            <button id="src-refresh" class="secondary">重新整理</button>
+            <button id="src-prefer" class="secondary" disabled>切換為首選</button>
+            <button id="src-disable" class="secondary" disabled>停用來源</button>
+          </div>
+          <div id="src-edit">
+            <div class="imp-grid">
+              <label>來源方式<select id="src-type"></select></label>
+              <label>名稱<input id="src-name" maxlength="100" placeholder="例如 每日收盤"></label>
+              <label>用途<input id="src-purpose" maxlength="100" placeholder="例如 核對日線"></label>
+              <label>資料類型<select id="src-kind"></select></label>
+              <label>市場<select id="src-market"><option>TW</option><option>US</option></select></label>
+              <label>代號（選填）<input id="src-symbol" placeholder="0050 或 NVDA"></label>
+              <label>優先序<input id="src-priority" type="number" min="1" max="999" value="10"></label>
+              <label>更新頻率（僅註記）<select id="src-frequency"><option>手動</option><option>每日</option><option>每週</option><option>每月</option><option>每季</option></select></label>
+            </div>
+            <div id="src-web" hidden>
+              <div class="imp-grid">
+                <label class="imp-wide">資料網址<input id="src-url" placeholder="https://… 不含金鑰"></label>
+                <label class="imp-wide">使用條款網址<input id="src-terms" placeholder="測試前需提供 HTTPS 連結"></label>
+                <label>代號參數名稱<input id="src-symbolParam" placeholder="symbol"></label>
+                <label>起日參數名稱<input id="src-startParam" placeholder="start"></label>
+                <label>迄日參數名稱<input id="src-endParam" placeholder="end"></label>
+                <label>分頁參數名稱<input id="src-pageParam" placeholder="page"></label>
+                <label>查詢時區<select id="src-timezone"></select></label>
+                <label>日期格式<select id="src-dateFormat"><option value="iso">YYYY-MM-DD</option><option value="epoch">Unix 秒（含起迄日）</option></select></label>
+                <label>同網域間隔（秒）<input type="number" id="src-interval" value="60" min="1" max="86400"></label>
+                <label>驗證方式<select id="src-auth"><option value="none">無金鑰</option><option value="api">X-API-Key</option><option value="bearer">Bearer</option></select></label>
+                <label class="imp-wide">JSON 陣列路徑（選填）<input id="src-path" placeholder="data.rows"></label>
+              </div>
+              <p class="muted">只支援公開 HTTPS GET，每次手動讀一頁，最多 5 MiB。請勿在網址或設定中填入金鑰。欄名、時區與條款請依提供者文件核對。</p>
+              <p id="src-page-note" class="quality-warn" hidden>一般網頁僅能保存網址。動態表格、圖片及登入內容無法可靠解析，請改用資料網址，或下載後在「標準資料匯入」手動對應。</p>
+            </div>
+          </div>
+          <div class="row"><button id="src-save">儲存離線設定</button><span id="src-status" role="status"></span></div>
+          <div class="dh-category">
+            <h3>測試與預覽</h3>
+            <div id="src-local" class="row"><input type="file" id="src-file" accept=".csv,.json,.jsonl" aria-label="本機來源範例">
+              <span class="muted">每次選取本機檔案，啟用後會保留設定與欄位對應。</span></div>
+            <div id="src-online" hidden>
+              <div class="row">
+                <label>起日 <input type="date" id="src-start"></label>
+                <label>迄日 <input type="date" id="src-end"></label>
+                <label>頁碼 <input type="number" min="1" max="100000" id="src-page" value="1"></label>
+                <label>本次金鑰 <input id="src-secret" type="password" autocomplete="off"></label>
+              </div>
+              <div class="row">
+                <label><input type="checkbox" id="src-termsChecked"> 已閱讀條款並確認可使用</label>
+                <label><input type="checkbox" id="src-connect"> 允許本次連線</label>
+              </div>
+            </div>
+            <button id="src-test" class="secondary" disabled>測試本機檔案</button>
+          </div>
+          <section id="src-preview" hidden>
+            <h3 id="src-counts"></h3>
+            <p id="src-warning" class="quality-warn"></p>
+            <details><summary>來源範例 · 前 5 列</summary><div id="src-raw"></div></details>
+            <div id="src-mapping" class="imp-grid"></div>
+            <div class="row"><button id="src-map" class="secondary">套用對應並重新試匯</button><span class="muted">沿用本次樣本，不連網。預覽保留 10 分鐘。</span></div>
+            <div id="src-normalized"></div>
+            <div id="src-issues"></div>
+            <div class="row">
+              <button id="src-enable">確認對應並啟用</button>
+              <button id="src-confirm" class="secondary">另存這批通過列</button>
+              <span class="muted">啟用只保存設定。另存時會保留原始輸入與版本，不改寫正式研究。</span>
+            </div>
+          </section>
+        </fieldset>
+      </details>
       <section class="card" id="task-center" aria-labelledby="task-title">
         <div class="row">
           <h2 id="task-title">本機任務中心</h2>
@@ -736,6 +813,9 @@
         file = "transfer.js";
         await load(file, "__SRI_TRANSFER__");
         if (typeof transferDesk !== "object") throw new Error();
+        file = "sources.js";
+        await load(file, "__SRI_SOURCES__");
+        if (typeof sourceDesk !== "object") throw new Error();
         file = "imports.js";
         await load(file, "__SRI_IMPORTS__");
         if (typeof importDesk !== "object") throw new Error();

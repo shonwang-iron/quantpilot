@@ -235,6 +235,36 @@ try {
   await until("window.savedFile?.type==='application/json'");
   assert.deepEqual(await ev("savedFile.text().then(s=>JSON.parse(s).rows.map(r=>r.symbol))"),["0050"]);
   await ev("q('#imp-card').open=false");
+  // Offline sources require preview and explicit activation. Do not contact a real website.
+  await ev("q('#src-card').open=true");
+  await until("q('#src-type').options.length===6&&!q('#src-controls').disabled");
+  await ev("q('#src-name').value='本機淨值';q('#src-purpose').value='單元驗收';q('#src-kind').value='nav';q('#src-symbol').value='0050';q('#src-save').click()");
+  await until("!q('#src-test').disabled&&!q('#src-controls').disabled");
+  const sampleCsv=`(()=>{const files=new DataTransfer();
+    files.items.add(new File(["日期,外部淨值,幣別,報酬口徑\\n2025-08-01,101,TWD,價格"],"nav.csv"));
+    q('#src-file').files=files.files;q('#src-file').onchange();q('#src-test').click();})()`;
+  await ev(sampleCsv);
+  await until("!q('#src-preview').hidden&&!q('#src-controls').disabled");
+  assert.match(await ev("q('#src-counts').innerText"),/拒收 1/);
+  assert.ok(await ev("q('#src-enable').disabled"));
+  await ev("document.querySelectorAll('#src-mapping select')[1].value='value';q('#src-map').click()");
+  await until("!q('#src-enable').disabled&&!q('#src-controls').disabled");
+  assert.match(await ev("q('#src-normalized').innerText"),/0050/);
+  await layout();
+  await ev("q('#src-enable').click()");
+  await until("!q('#src-confirm').disabled&&!q('#src-controls').disabled");
+  assert.match(await ev("q('#src-list').innerText"),/首選/);
+  await ev("q('#src-confirm').click()");
+  await until("q('#src-status').textContent.includes('已另存')&&!q('#src-controls').disabled");
+  assert.equal(await ev("q('#imp-history').options.length"),2);
+  await ev("q('#src-disable').click()");
+  await until("q('#src-list').innerText.includes('已停用')&&!q('#src-controls').disabled");
+  await ev("q('#src-new').click();q('#src-type').value='api';q('#src-type').dispatchEvent(new Event('input',{bubbles:true}));q('#src-name').value='公開資料';q('#src-purpose').value='離線設定';q('#src-url').value='https://example.org/public';q('#src-save').click()");
+  await until("q('#src-choice').options.length===3&&!q('#src-controls').disabled");
+  await ev("q('#src-test').click()");
+  await until("q('#src-error').textContent.includes('條款')");
+  await layout();
+  await ev("q('#src-card').open=false");
   // Start with the original strategy dates and use a user-selected synthetic bar only.
   await ev("location.hash='backtest?key=TW-2330'");
   await until("!q('#backtest').hidden&&!q('#bt-repair').disabled&&q('#bt-asset').value==='TW-2330'");
@@ -285,6 +315,7 @@ try {
   assert.ok(await ev("!q('#active-environment').hidden&&q('#tr-card').open"));
   assert.equal(await ev("request('/api/data-tasks',{op:'list'}).then(r=>r.jobs.length)"),0);
   assert.equal(await ev("request('/api/imports',{op:'history'}).then(r=>r.length)"),0);
+  assert.equal(await ev("request('/api/sources',{op:'list'}).then(r=>r.sources.length)"),0);
   await ev("q('#tr-target').value='original';q('#tr-target').onchange();q('#tr-switch').click()");
   await until("document.querySelector('#tr-root')?.textContent.includes('原環境')");
   await layout();

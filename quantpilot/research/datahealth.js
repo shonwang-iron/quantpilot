@@ -150,6 +150,7 @@ const dataHealth=(()=>{
   function load(){
     transferDesk.load();
     importDesk.load();
+    sourceDesk.load();
     setOptions(el("key"),latestItems().map(i=>[i.key,symbolName(i)]),researchContext.value.key);
     const check=incoming==="repair";
     if(incoming){
