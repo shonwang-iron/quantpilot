@@ -38,6 +38,86 @@ const decisionPage=(()=>{
     return list;
   }
 
+  function evidence(item,row){
+    const more=fold("核對依據",p(row.note||"依同版研究報告"));
+    if(row.section)more.append(link({...item,url:item.url+"#s"+row.section},"同版報告 · 第 "+row.section+" 節 ↗"));
+    more.append(sources(row.urls));
+    return more;
+  }
+  function overview(doc,item){
+    const root=box("決策速覽 · "+doc.name+" · "+doc.date,"dc-brief");
+    const metrics=element("div",undefined,"dc-metrics"),grid=element("div",undefined,"dc-columns");
+    const group=name=>doc.cards.filter(c=>c.group===name);
+    const entry=c=>{
+      const missing=c.kind==="資料缺口",more=evidence(item,c);
+      more.querySelector("summary").textContent=c.title+" · "+(missing?"—":c.value);
+      more.append(element("small",c.kind,"dc-kind"));
+      if(missing)more.className="quality-warn";
+      return more;
+    };
+    for(const c of group("研究重點")){
+      if(["目前趨勢","研究評分","30 日情緒"].includes(c.title))continue;
+      metrics.append(entry(c));
+    }
+    const panel=(name,rows)=>{
+      const node=element("article");
+      node.append(element("strong",name));
+      for(const c of rows){
+        if(c.kind==="資料缺口")node.append(p(c.note||"資料不足"));
+        else node.append(entry(c));
+      }
+      grid.append(node);return node;
+    };
+    panel("主要利多",group("主要利多"));
+    panel("主要風險",group("主要風險"));
+    const events=group("事件與預期"),thesis=group("論點與追蹤");
+    const track=panel("催化日期與失效條件",events.filter(c=>c.kind==="AI 引用待核"||c.title==="未來催化事件").slice(0,3));
+    track.append(entry(thesis.find(c=>c.title==="論點失效條件")));
+    const pricing=events.filter(c=>c.title.startsWith("反映程度"));
+    const ai=doc.cards.filter(c=>["AI 研究引文","論點與追蹤"].includes(c.group)&&c.urls.length&&c.kind==="AI 分析推論");
+    const changes=fold("與前次研究的證據差異 · "+doc.changes.length+" 項",
+      ...doc.changes.map(v=>p(v)));
+    if(!doc.changes.length)changes.append(p("此快照沒有記錄差異，無法判定前後是否一致。"));
+    const comparison=element("div",undefined,"dc-columns");
+    comparison.append(changes,pricing.length?fold("市場已反映程度 · 待核對",...pricing.map(entry)):
+      p("已反映程度 — 缺少事前預期與價格反應對照。"),
+      ai.length?fold("AI 解讀 · 待核對",...ai.map(entry)):p("AI 解讀 — 缺少有同版引用的分析。"));
+    root.append(p("展開項目可核對報告章節與來源。利多與風險各取最多三項，催化日期須再確認。"),
+      metrics,grid,comparison);
+    return root;
+  }
+  function scenarios(doc,item){
+    const root=box("未來情境 · 假設與失效條件","dc-scenarios");
+    const controls=element("div",undefined,"row"),panels=element("div",undefined,"dc-columns");
+    const period=picker(controls,"term","預測期間",doc.terms.map(t=>[String(t.months),t.months+" 個月"]),"12");
+    const info=p("");
+    controls.append(info);
+    panels.setAttribute("aria-live","polite");
+    period.onchange=()=>{
+      const t=doc.terms.find(t=>String(t.months)===period.value);
+      const basis={adjusted:"還原等值",close:"收盤價"}[t.basis]||"口徑未記錄";
+      info.textContent=["行情日 "+(t.date||"未記錄"),t.method||"方法未記錄",t.version,basis,t.currency].filter(Boolean).join(" · ");
+      panels.replaceChildren();
+      for(const c of t.cases){
+        const node=element("article"),head=element("div",undefined,"row heading");
+        head.append(element("strong",c.label),element("strong",c.reason?"—":num(c.low)+"～"+num(c.high)+" "+t.currency));
+        node.append(head);
+        if(c.reason)node.append(p(c.reason,"quality-warn"));
+        else{
+          for(const [key,title] of [["assumptions","假設"],["triggers","觸發"],["risks","風險"],["invalidation","失效"]]){
+            const line=p("","dc-driver");
+            line.append(element("b",title),element("span",c[key]||"— 快照未記錄"));
+            node.append(line);
+          }
+        }
+        node.append(evidence(item,{section:t.section,urls:c.urls,note:c.rationale||c.reason||t.method}));
+        panels.append(node);
+      }
+    };
+    period.onchange();
+    root.append(controls,panels,p("發生機率 — 快照未提供經校準的機率。情境權重及歷史分位均不能當作發生機率。"));
+    return root;
+  }
   function findings(doc,item){
     const actions=element("div",undefined,"row"),grid=element("div",undefined,"dc-groups");
     const kinds=[...new Set(doc.cards.map(c=>c.kind))];
@@ -54,9 +134,7 @@ const decisionPage=(()=>{
           head.append(element("strong",card.title),
             element("small",card.kind,card.kind==="資料缺口"?"quality-warn":"dc-kind"));
           cell.append(head,p(card.value,"dc-result"));
-          const more=fold("核對依據",p(card.note||"依同版研究報告"));
-          if(card.section)more.append(link({...item,url:item.url+"#s"+card.section},"同版報告 · 第 "+card.section+" 節 ↗"));
-          more.append(sources(card.urls));
+          const more=evidence(item,card);
           if(card.kind==="資料缺口")more.open=true;
           cell.append(more);cards.append(cell);
         }
@@ -246,8 +324,8 @@ const decisionPage=(()=>{
       const meta=fold(doc.key+" · 研究日 "+doc.date+" · "+(doc.current?"最新快照":"歷史快照")+" · 核對版本",
         p("快照 · "+doc.stamp),p("報告 SHA-256 · "+doc.fingerprint),
         p("研究執行 ID · "+(doc.run||"舊版未記錄")),p("資料集 · "+(doc.dataset||"舊版未記錄")),raw(doc.versions));
-      if(doc.changes.length)meta.append(element("strong","與前次研究的差異"),...doc.changes.map(v=>p(v)));
-      root.replaceChildren(meta,...findings(doc,item),trace,notes,audit);
+      root.replaceChildren(meta,overview(doc,item),scenarios(doc,item),
+        fold("逐項研究依據與分類",...findings(doc,item)),trace,notes,audit);
       if(doc.pending||doc.gate.events.length)root.prepend(button(doc.gate.reason||"有待確認論點，前往審核",()=>audit.scrollIntoView()));
       try{await trades(trace,doc,run);}
       catch(e){trace.append(p("回測紀錄無法載入。"+e.message,"quality-warn"));}

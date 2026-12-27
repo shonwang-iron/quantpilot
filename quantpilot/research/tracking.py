@@ -115,11 +115,14 @@ def preview(obj, data, now):
         blocked = reason
     result = models.analyze(rows,region,basis,h)
     extra = data.get("extra","none")
+    splits = {a.get("date") for a in ref.get("actions") or [] if a.get("kind")=="splits"} if basis=="close" else set()
     if unit=="sessions":
-        splits = {a.get("date") for a in ref.get("actions") or [] if a.get("kind")=="splits"} if basis=="close" else set()
         walk.expand(result,rows,region,basis,h,extra,splits)
     elif extra!="none":
         raise ValueError("選用模型僅支援交易日")
+    else:
+        panel = walk.Panel(rows[-21:],region,basis,h,splits)
+        result["regime"] = walk.market_regime(panel,len(panel.dates)-1)
     result.update(dataVersion=catalog.digest(obj),revision=git_revision(),assetType=obj["asset"]["type"])
     # Runtime and peak memory vary on repeated runs and do not change model identity.
     signature = catalog.digest([{k:v for k,v in result.items() if k!="runtime"},unit,length,basis,sessions.VERSION])
@@ -323,4 +326,4 @@ def exchange(root, data):
         with backtests.connection(root) as con:
             check_calendars(con, entries, key[:2])
     return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries),
-                monitor=monitor.assessment(entries), validations=journal.load(root,key,"revalidate"), asof=now.isoformat())
+                formal=monitor.comparison(entries), monitor=monitor.assessment(entries), validations=journal.load(root,key,"revalidate"), asof=now.isoformat())

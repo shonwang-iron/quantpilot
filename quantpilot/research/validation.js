@@ -151,16 +151,18 @@ const validationUI=(()=>{
   }
   function holdout(doc,reopen){
     const exp=doc.experiment, root=element("div",undefined,"bt-validation");
-    if(!exp?.plan)return element("div");
+    if(!exp?.plan)return element("p","不列獨立績效 · "+(doc.validationEligibility?.reason||"未提供獨立保留集"),"muted");
     const f=exp.plan.final, out=exp.released;
     root.append(element("h3","最終保留集 · "+f.start+" ～ "+f.end),
       element("p","只用各策略最後訓練窗選定的參數。首次揭露會登記使用期間，之後僅可驗證相同結果。開啟次數含一致性核對。","muted"));
+    root.append(element("p",(exp.independentEligible?"可列獨立績效":"不列獨立績效")+" · "+exp.validationStatus+
+      "。資格依本機回測紀錄判定，無法排除外部曾查看的資料。",exp.independentEligible?"muted":"quality-warn"));
     if(exp.blocked){root.append(element("p","此期間已使用或早於其他已揭露期間。請重開原紀錄核對或改用後續未見區間。","quality-warn"));return root;}
     if(exp.previouslyExplored)root.append(element("p","此期間曾用於本機探索或其他實驗的開發資料，結果無法視為獨立驗證。","quality-warn"));
     if(!Object.keys(exp.winners).length){root.append(element("p","無可用的訓練候選，未揭露保留集。"));return root;}
     if(out){
       root.append(element("p",(out.previouslyExplored?"期間曾用於探索，不能視為獨立證據。":"本機紀錄未發現先前探索重疊。")+" · 已使用 "+exp.accesses+" 次 · "+out.created),
-        modelTable(["最終測試","選定參數","報酬","回撤","基準差（百分點）","成交"],
+        modelTable([exp.independentEligible?"獨立驗證":"已揭露試算","選定參數","報酬","回撤","基準差（百分點）","成交"],
           doc.results.map(r=>{const x=out.results[r.strategy];return [r.name,x?params(x.params):"未評估",x?.error||pct(x?.total),pct(x?.drawdown),btNum(x?.excess),x?.fills];})));
     }
     if(!reopen)return root;

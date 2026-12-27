@@ -195,6 +195,28 @@ class ForwardTests(unittest.TestCase):
         self.conflict()
         self.assertTrue(all(e["state"] == "已結算" for e in self.call("settle")["entries"]))
 
+    def test_split_registration_uses_same_frozen_median(self):
+        regime = self.call("preview")["view"]["regime"]
+        self.assertNotEqual(regime,"無法判定")
+        self.assertEqual(self.call("preview",unit="months",length=1)["view"]["regime"],regime)
+        self.issue()
+        preview = tracking.preview
+
+        def expanded(*args):
+            v = preview(*args)
+            v["models"].append(dict(v["models"][0],model="extension",method="測試延伸",version="x-v1"))
+            return v
+
+        with patch.object(tracking,"preview",side_effect=expanded):
+            self.assertEqual(self.issue()["changed"],1)
+        self.snapshot(125)
+        result = self.call("settle")
+        self.assertEqual(len({r["original"]["run"] for r in result["entries"]}),2)
+        group, = result["formal"]["groups"]
+        self.assertEqual(group["n"],1)
+        self.assertFalse(group["rankings"])
+        self.assertEqual(next(r["n"] for r in result["monitor"]["groups"] if r["model"]=="extension"),1)
+
     def test_preview_read_only_identity_and_repeated_issue(self):
         self.assertFalse(self.call("preview")["entries"])
         self.assertFalse(catalog.path(self.root).exists())

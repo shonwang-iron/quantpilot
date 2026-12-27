@@ -463,7 +463,7 @@ function btExport(report,r,type,summary,legends){
       const values=exp.trials.filter(t=>t.strategy===item.strategy).map(t=>[t.phase,t.fold,t.start,t.end,
         JSON.stringify(t.params),t.status,t.objective,t.total,t.drawdown,t.excess,t.error]);
       const out=exp.released?.results[item.strategy];
-      if(out)values.push(["最終保留集",0,out.start,out.end,JSON.stringify(out.params),"已揭露",out.objective,out.total,out.drawdown,out.excess]);
+      if(out)values.push([exp.independentResults?.[item.strategy]?"獨立驗證":"保留集試算",0,exp.released.start,exp.released.end,JSON.stringify(out.params),out.error||exp.validationStatus,out.objective,out.total,out.drawdown,out.excess]);
       tables.push(["試驗",trialHeaders,values]);
       return tables;
     };

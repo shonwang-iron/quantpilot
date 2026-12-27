@@ -125,6 +125,11 @@ async function verifyCharts(){
   await until("!q('#tracking').hidden && !q('#ft-preview').disabled && q('#ft-study .ft-stats [aria-pressed=true]')");
   assert.equal(await ev("q('#ft-study .ft-stats button').getAttribute('aria-pressed')"),"true");
   assert.deepEqual(await ev("[q('#ft-term').value,q('#ft-basis').value]"),["sessions-20","close"]);
+  await ev("q('#ft-forward').click()");
+  await until("!q('#ft-ledger').hidden && !!q('#ft-common')");
+  assert.match(await ev("q('#ft-common').innerText"),/有效共同樣本 0／40/);
+  assert.equal(await ev("q('#ft-common table')"),null);
+  await ev("q('#ft-replay').click()");
   await ev("location.hash='dashboard'");
   await until("!q('#dashboard').hidden && !!q('#db-result article')");
   assert.equal(await ev("q('#db-model').value"),model);
@@ -453,6 +458,14 @@ try {
   await ev("location.hash='decision'");
   await until("q('#dc-run')?.value===history.state.research.run");
   assert.equal(await ev("q('#dc-run').value"),ctx.run);
+  assert.equal(await ev("q('#dc-term').value"),"12");
+  for(const m of [1,3,6,12,36]){
+    await ev(`q('#dc-term').value='${m}';q('#dc-term').onchange()`);
+    assert.equal(await ev("document.querySelectorAll('.dc-scenarios article').length"),3);
+    assert.match(await ev("q('.dc-scenarios').innerText"),/發生機率 —/);
+  }
+  assert.match(await ev("q('.dc-brief').innerText"),/證據差異/);
+  assert.equal(await ev("document.documentElement.scrollWidth>innerWidth+1"),false);
   // Hold a single status response to force navigation before the worker finishes.
   await ev("location.hash='backtest'");
   await until("!q('#backtest').hidden && !q('#bt-run').disabled");

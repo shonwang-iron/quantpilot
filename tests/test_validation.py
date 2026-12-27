@@ -63,7 +63,8 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table} WHERE run_id=?", (a["run"],)).fetchone()[0], count)
 
     def test_explicit_reveal_and_read_only_recheck(self):
-        self.replay(dict(self.cfg, mode="explore"))
+        explored = self.replay(dict(self.cfg, mode="explore"))
+        self.assertFalse(explored["validationEligibility"]["eligible"])
         a = self.replay()
         b = self.replay(dict(self.cfg, allocation=60))
         data = dict(op="reveal", run=a["run"], confirm=True)
@@ -77,6 +78,8 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已使用"):
             self.replay(dict(self.cfg, allocation=70))
         self.assertTrue(out["released"]["previouslyExplored"])
+        self.assertFalse(out["independentEligible"])
+        self.assertFalse(out["independentResults"])
         self.assertEqual(out["released"]["results"]["ma"]["params"], out["winners"]["ma"])
         with self.assertRaisesRegex(ValueError, "重疊"):
             self.api.dispatch(dict(data, run=b["run"]))
@@ -86,6 +89,19 @@ class ValidationTests(unittest.TestCase):
         alone = self.replay(cfg)["results"][0]
         both = self.replay(dict(cfg, strategies=["rsi", "momentum"]))["results"][0]
         self.assertEqual(alone, both)
+
+    def test_first_unseen_release_is_independent_once(self):
+        doc = self.replay()
+        self.assertFalse(doc["experiment"]["independentEligible"])
+        req = dict(run=doc["run"],confirm=True,op="reveal")
+        self.api.dispatch(req)
+        before = self.api.dispatch(dict(op="open",run=doc["run"]))["experiment"]
+        self.assertTrue(before["independentEligible"])
+        self.assertIn("ma",before["independentResults"])
+        self.api.dispatch(req)
+        after = self.api.dispatch(dict(op="open",run=doc["run"]))["experiment"]
+        self.assertEqual(before["independentResults"],after["independentResults"])
+        self.assertEqual(after["accesses"],2)
 
     def test_other_development_period_warning(self):
         old = self.replay()
