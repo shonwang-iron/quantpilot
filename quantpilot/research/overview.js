@@ -63,6 +63,7 @@ function marketOverview(item,d){
   selector.setAttribute("aria-label","報酬口徑");
   selector.append(new Option(index?"指數點位報酬":"價格報酬","close"));
   if(!index)selector.append(new Option("還原報酬（含息近似）","adjusted"));
+  top.append(button("怎麼看？",()=>academy.open(index?"index":fund?"fund":"stock",item),"quiet"));
   function renderReturns(){
     const values=o.returns[selector.value]||{};
     returns.replaceChildren(metricRow([["7","7 天"],["30","30 天"],["90","90 天"],["ytd","今年以來"],["year","近一年"]]
@@ -105,7 +106,10 @@ function historyView(item,d){
   const comparison=relativeView(item,d,refresh);
   const zoom=button("放大",()=>{scale=Math.min(8,scale*2);draw();},"quiet");
   const reset=button("還原縮放",()=>{scale=1;draw();},"quiet");
-  controls.append(mode,basis,zoom,reset);
+  controls.append(mode,basis,zoom,reset,
+    button("K 線怎麼看？",()=>academy.open("candle",item),"quiet"),
+    button("指標怎麼看？",()=>academy.open("indicator",item),"quiet"));
+  comparison.card.prepend(button("指數比較怎麼看？",()=>academy.open("index",item),"quiet"));
   const shift=element("input"),pan=element("label","檢視區段　");
   shift.type="range";shift.dir="rtl";shift.min="0";shift.step="1";shift.value="0";shift.oninput=draw;
   pan.append(shift);pan.hidden=true;controls.append(pan);

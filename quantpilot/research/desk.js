@@ -305,6 +305,7 @@ function drawArchive() {
     const row=element("div",undefined,"entry"),info=element("div"),tools=element("div",undefined,"report-actions");
     info.append(element("strong",symbolName(item)),element("small",formatStamp(item.stamp)));
     tools.append(favorite(codeOf(item)), updateButton(codeOf(item)),
+      button("怎麼看？",()=>academy.open("asset",item),"quiet"),
       button("決策摘要",()=>decisionPage.open(item)),button(item.has_manual?"手動 AI 分析 · 已儲存":"手動 AI 分析",()=>openManual(item)),link(item));
     row.append(info,tools);root.append(row);
   }
@@ -834,6 +835,7 @@ function initDesk(){
   readingDesk.init();
   deskNavigation.init();
   initGuide();
+  academy.init();
   try{document.documentElement.dataset.theme=localStorage.getItem(storageKey("qp:theme"))||"light";}catch{}
   $("theme").onclick=()=>{
     const root=document.documentElement;
