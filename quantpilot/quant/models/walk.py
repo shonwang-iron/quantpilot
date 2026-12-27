@@ -88,6 +88,13 @@ def compare(models, regimes):
                 minimum=evaluation.MIN_TEST,block=BLOCK,repeats=REPEATS,ratio=RATIO,floor=FLOOR)
 
 
+def market_regime(panel, i):
+    if i not in panel.features:
+        return "無法判定"
+    change = panel.features[i][2]
+    return "上行" if change>5 else "下行" if change< -5 else "盤整"
+
+
 def expand(result, rows, region, basis, h, extra, splits):
     if extra not in ("none",*optional.SPECS):
         raise ValueError("請選擇支援的選用模型")
@@ -98,10 +105,7 @@ def expand(result, rows, region, basis, h, extra, splits):
     origins = [*grid,now]
 
     def regime(i):
-        if i not in panel.features:
-            return "無法判定"
-        change = panel.features[i][2]
-        return "上行" if change>5 else "下行" if change< -5 else "盤整"
+        return market_regime(panel, i)
 
     regimes = {panel.dates[i]:regime(i) for i in origins}
     attempts = []

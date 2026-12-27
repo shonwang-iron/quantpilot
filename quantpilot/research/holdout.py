@@ -26,6 +26,7 @@ def exposed_before(con, key, start, end, run):
 def info(con,run,report):
     exp = report.get("experiment")
     if not exp or not exp["plan"]:
+        report["validationEligibility"] = dict(eligible=False, reason="探索試算，未保留未見期間")
         return
     row = con.execute("SELECT payload,checksum,created FROM holdouts WHERE run_id=?", (run,)).fetchone()
     if row:
@@ -38,6 +39,24 @@ def info(con,run,report):
         key = report["config"]["key"]
         exp["blocked"] = used(con,key,f["start"])
         exp["previouslyExplored"] = exposed_before(con,key,f["start"],f["end"],run)
+    # Preserve the signed measurement. Rechecking it never creates a second test.
+    released = exp.get("released")
+    seen = released.get("previouslyExplored", True) if released else exp["previouslyExplored"]
+    valid = {name:r for name,r in released["results"].items() if not r.get("error")} if released else {}
+    if exp.get("blocked"):
+        status = "期間已使用或早於已揭露期間"
+    elif seen:
+        status = "曾用於探索或開發，僅供描述"
+    elif not released:
+        status = "本機未見重疊，尚未揭露"
+    elif not valid:
+        status = "缺有效策略結果"
+    else:
+        status = "本機未見期間，首次揭露結果"
+    exp["independentEligible"] = bool(valid and not seen and not exp.get("blocked"))
+    exp["independentResults"] = valid if exp["independentEligible"] else {}
+    exp["validationStatus"] = status
+    report["validationEligibility"] = dict(eligible=exp["independentEligible"], reason=status)
     exp["accesses"]=con.execute("SELECT count(*) FROM holdout_access WHERE run_id=?",(run,)).fetchone()[0]
 
 

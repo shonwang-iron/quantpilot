@@ -26,6 +26,7 @@ def register(con, run, version, view, created, calendar_digest=None):
     # Date, calendar, basis, horizon and algorithm define one forward observation.
     # Revisions to the same snapshot must never create another scored prediction.
     count = 0
+    reference = next((m["version"] for m in view["models"] if m["model"]=="median"), None)
     for m in view["models"]:
         if m["center"] is None:
             continue
@@ -41,7 +42,7 @@ def register(con, run, version, view, created, calendar_digest=None):
         row.update(train=m.get("train",view["train"]),trainEnd=m.get("trainEnd",view["origin"]),
                    impact=m.get("impact",{}),regime=view.get("regime","未知"),
                    assetType=view.get("assetType","未知"),recipe=view.get("recipe"))
-        row.update(id=ident, created=created, dataVersion=version, run=run, calendarDigest=calendar_digest,
+        row.update(id=ident, referenceVersion=reference, created=created, dataVersion=version, run=run, calendarDigest=calendar_digest,
                    invalidation="資料修訂、拆股、口徑變更或日曆異動時需重新核對",
                    low=row["bands"][0]["low"] if row["bands"] else None,
                    high=row["bands"][-1]["high"] if row["bands"] else None)

@@ -190,19 +190,61 @@ const trackingPage=(()=>{
       modelTable(["基期","到期","訓練筆數","預測","實際","誤差（百分點）"],m.points.slice().reverse().map(r=>[r.origin,r.maturity,r.train,pct(r.center),pct(r.actual),num(r.error)]))));
     root.append(box,...(v.comparison?[compare(v,m,source)]:[]),zoom,pair(m.points.slice(-limit),source+" · "+m.method,"歷史重播"),hypothetical(v,source));
   }
+  function formalProgress(root){
+    const formal=doc?.formal;
+    if(!formal)return;
+    const box=card("正式結算 · 共同樣本比較"),select=element("select"),body=element("div");
+    box.id="ft-common";
+    box.append(p("限同標的、環境、期限、價格口徑、日曆和模型版本組合。按預測日取不重疊期間，每日須全組同版結算。單一標的結果無法代表整體市場。"));
+    root.append(box);
+    if(!formal.groups.length){
+      box.append(p("有效共同樣本 0／"+formal.minimum+" 筆，尚無可比較的正式結算。"));return;
+    }
+    select.setAttribute("aria-label","正式共同樣本分組");
+    setOptions(select,formal.groups.map((g,i)=>[String(i),[g.key,g.assetType,g.regime,u(g),basis(g.basis),g.currency,
+      g.calendar,"第 "+(i+1)+" 組",g.n+" 筆"].join(" · ")]),"0");
+    select.onchange=()=>{
+      const g=formal.groups[Number(select.value)],bar=element("progress");
+      bar.max=formal.minimum;bar.value=Math.min(g.n,bar.max);
+      bar.setAttribute("aria-label","正式共同樣本進度");
+      const gaps=Object.entries(g.skipped).map(([k,v])=>k+" "+v+" 期");
+      body.replaceChildren(p("登記 "+g.total+" 期 · 有效共同樣本 "+g.n+" 筆 · 門檻 "+formal.minimum+" 筆"+
+        (g.remaining?" · 尚差 "+g.remaining+" 筆，暫不排名":" · 已達比較門檻")),bar,
+        p(g.models.map(m=>m.method+" "+m.version).join("　")),
+        p(gaps.join(" · ")||"沒有排除期間"));
+      if(g.n>=formal.minimum){
+        for(const [metric,title] of [["mae","平均絕對誤差（百分點）"],["rmse","均方根誤差（百分點）"],["direction","方向命中率（%）"]]){
+          body.append(modelTable(["名次","模型","版本",title],g.rankings[metric].map(r=>[r.rank??"—",r.method,r.version,r.reason||num(r.score)])));
+        }
+        const pick=element("select"),charts=element("div"),records=new Map(doc.entries.map(e=>[e.original.id,e]));
+        pick.setAttribute("aria-label","正式績效圖表分組");
+        setOptions(pick,g.models.map((m,i)=>[String(i),m.method+" · "+m.version]),"0");
+        pick.onchange=()=>{
+          const points=g.pairs.map(sample=>{
+            const e=records.get(sample.ids[Number(pick.value)][0]);
+            return {...e.original,...e.history.at(-1)};
+          });
+          charts.replaceChildren(pair(points,g.key+" · "+pick.selectedOptions[0].textContent,"正式共同結算"));
+        };
+        pick.onchange();body.append(pick,charts);
+      }
+      if(g.n)body.append(detail("共同樣本與結算識別碼",element("pre",JSON.stringify(g.pairs,null,2))));
+    };
+    select.onchange();box.append(select,body);
+  }
   function diagnostics(root){
     const m=doc.monitor,prior=doc.validations.at(-1),box=card("正式預測 · 模型惡化監測");
     const name=r=>[r.method,r.version,r.assetType,r.regime,u(r),basis(r.basis),r.calendar].join(" · ");
     const format=rows=>modelTable(["模型與分組","有效筆數","模型 MAE","基準 MAE","狀態"],
-      rows.map(r=>[name(r),r.n,num(r.modelStats.mae),num(r.baseStats.mae),r.note]));
-    box.append(p("限同批正式預測與同版結算，按日期排除重疊期間。每 "+m.block+" 筆一窗，最近連續 "+m.repeats+
+      rows.map(r=>[name(r),r.n,r.n>=m.block*m.repeats?num(r.modelStats.mae):"—",r.n>=m.block*m.repeats?num(r.baseStats.mae):"—",r.note]));
+    box.append(p("同日分批登記須有唯一同版中位數基準及相同結算版本，按日期排除重疊期間。每 "+m.block+" 筆一窗，最近連續 "+m.repeats+
       " 窗的報酬 MAE 超過歷史中位數基準 "+m.ratio+" 倍且各至少多 "+m.floor+" 個百分點才警示。"));
     if(m.alerts)box.append(p(m.alerts+" 組持續落後。請核對資料修訂、模型版本與市場環境，重新驗證後再評估。","quality-warn"));
     if(m.groups.length)box.append(format(m.groups));
     for(const r of m.groups){
       const gap=Object.entries(r.skipped).map(([k,v])=>k+" "+v+" 筆").join(" · ");
       const d=detail(name(r)+" · "+r.note,p("基準版本 "+(r.benchmark||"未配對")+" · "+(gap||"沒有排除樣本")));
-      if(r.windows.length)d.append(modelTable(["起算","到期","模型 MAE","基準 MAE","落後達門檻"],
+      if(r.n>=m.block*m.repeats && r.windows.length)d.append(modelTable(["起算","到期","模型 MAE","基準 MAE","落後達門檻"],
         r.windows.map(w=>[w.start,w.end,num(w.mae),num(w.base),w.worse?"是":"否"])));
       if(r.alert)d.open=true;
       box.append(d);
@@ -227,6 +269,7 @@ const trackingPage=(()=>{
     const root=el("ledger"),box=card("正式預測紀錄 · 全部期限");
     root.replaceChildren(box);
     el("forward").textContent="正式追蹤"+(doc?.monitor?.alerts?" · "+doc.monitor.alerts+" 組警示":"");
+    formalProgress(box);
     if(!doc?.entries.length){
       box.append(p("此標的尚無正式紀錄。建立後會保存當下可用模型與資料版本，歷史重播不列入正式績效。"));return;
     }
@@ -235,8 +278,7 @@ const trackingPage=(()=>{
     const counts={};
     for(const e of entries)counts[e.state]=(counts[e.state]||0)+1;
     box.append(p(Object.entries(counts).map(([k,n])=>k+" "+n+" 筆").join("　")+" · 每次核對只處理此標的已到期、仍未結算的預測。"));
-    box.append(stats(doc.groups.map(g=>[[g.method,g.assetType,g.regime,u(g),basis(g.basis),g.version,g.calendar].join(" · "),g.stats])),
-      note(entries[0].original.currency));
+
     box.append(detail("各組待結算與排除數",modelTable(["模型","環境","期限","口徑","待到期或待結算","排除或缺價","已計分"],
       doc.groups.map(g=>[g.method,g.regime,u(g),basis(g.basis),g.pending,g.excluded,g.stats.n]))));
     const filter=element("select");filter.setAttribute("aria-label","正式紀錄狀態");
@@ -275,20 +317,7 @@ const trackingPage=(()=>{
       }
     }
     filter.onchange=draw;draw();box.append(filter,list);
-    const groups=new Map();
-    for(const entry of entries){
-      if(entry.state!=="已結算")continue;
-      const r=entry.original, name=[r.method,r.assetType||"未知",r.regime||"未知",u(r),basis(r.basis),r.version,r.calendar].join(" · ");
-      if(!groups.has(name))groups.set(name,[]);
-      groups.get(name).push({...r,...entry.history.at(-1)});
-    }
-    if(groups.size){
-      const sel=element("select"),charts=element("div");
-      sel.setAttribute("aria-label","正式績效圖表分組");
-      setOptions(sel,[...groups.keys()].map(n=>[n,n]));
-      sel.onchange=()=>charts.replaceChildren(pair(groups.get(sel.value).slice().reverse(),entries[0].original.key+" · "+sel.value,"正式結算"));
-      sel.onchange();root.append(sel,charts);
-    }
+
   }
   function tab(on){
     forward=on;el("study").hidden=on;el("ledger").hidden=!on;

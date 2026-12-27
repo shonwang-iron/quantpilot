@@ -564,6 +564,17 @@ main:has(#dashboard:not([hidden])) #context-label{margin:4px 0 8px}
 #decision article,#decision .dc-pair>div{background:var(--tint);border-radius:10px;padding:15px;min-width:0}
 #decision .dc-candle svg{display:block;width:100%;max-width:940px;min-width:525px;fill:currentColor;margin:0 auto}
 #decision .dc-result{font-size:1.02rem;line-height:1.68;white-space:pre-wrap;margin:8px 0}
+#decision .dc-columns,#decision .dc-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+#decision .dc-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#decision .dc-metrics details{border-left:3px solid var(--accent);padding:5px 10px;margin:0}
+#decision .dc-brief details{font-size:.88rem}
+#decision .dc-brief .quality-warn summary{color:var(--muted)}
+#decision .dc-brief p,#decision .dc-scenarios p{font-size:.88rem;line-height:1.55;margin:7px 0}
+#decision .dc-driver{display:grid;grid-template-columns:3em 1fr}
+#decision .dc-driver b{color:var(--muted)}
+#ft-common select,#ft-common pre{max-width:100%;overflow:auto}
+#ft-common pre{max-height:260px}
+#ft-common progress{accent-color:var(--accent);width:100%}
 #decision .dc-kind{color:var(--accent);font-size:.81rem;font-weight:600}
 #decision details{margin:10px 0;font-size:.91rem;min-width:0}
 #decision summary{cursor:pointer;font-weight:600;color:var(--accent)}

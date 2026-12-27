@@ -104,6 +104,47 @@ class ReviewTests(unittest.TestCase):
             cli.approve(self.root,KEY,row["id"])
         self.assertEqual(self.post("/api/approve",row)[0],400)
 
+    def test_scenario_brief_is_dated_and_does_not_invent_probabilities(self):
+        bands = [dict(case=k,low_price=10,high_price=20,assumptions="測試假設",weight=.5,
+                      triggers="觸發",invalidation="失效",risks="風險") for k in ("Bull","Bear","Base")]
+        doc = dict(asset=fixtures.ASSET,date="2026-06-01",quality=dict(date="2026-05-29"),
+                   scenarios=[dict(months=m,bands=bands,method="測試",basis="adjusted") for m in (1,3,6,12,36)],
+                   risk=dict(drawdown=-18,downside=12,n=100),research=dict(data={}))
+        periods = decision.scenario_terms(doc)
+        self.assertEqual([g["months"] for g in periods],[1,3,6,12,36])
+        for term in periods:
+            self.assertEqual(len(term["cases"]),3)
+            self.assertTrue(all(c["probability"] is None for c in term["cases"]))
+            self.assertEqual(term["cases"][0]["invalidation"],"失效")
+        doc["quality"]["blocks"]=["行情衝突"]
+        self.assertFalse(any(c["low"] for t in decision.scenario_terms(doc) for c in t["cases"]))
+        cards = [c for c in decision.conclusions(doc) if c["group"]=="12 月情境"]
+        self.assertEqual(len(cards), 3)
+        self.assertTrue(all(c["kind"] == "資料缺口" for c in cards))
+        self.assertFalse(any(c["title"]=="最大回撤" and c["kind"]!="資料缺口" for c in decision.conclusions(doc)))
+
+    def test_same_snapshot_citations_and_missing_legacy_fields(self):
+        ai_data = dict(sources=[dict(url=URL),dict(url=SECOND,published="2026-08-02")],
+                       calendar=[dict(date="2026-08-01",name="合格",urls=[URL,SECOND]),
+                                 dict(date="2026-08-02",name="排除",urls=[SECOND])],
+                       invalidation=["無引文失效條件"])
+        bands = [dict(case=k,low_price=1,high_price=2,urls=[u])
+                 for k,u in (("Base",URL),("Bear",SECOND),("Bull",None))]
+        report = dict(asset=dict(fixtures.ASSET,type="ETF"),date="2026-06-01",
+                      model=dict(index="指數",metrics=[dict(name="年度總費用率",value=.23,period="2026-05-01")]),
+                      scenarios=[dict(method="AI 引用資料下的情境假設",months=12,bands=bands)],
+                      research=dict(ai=ai_data))
+        cards = decision.conclusions(report)
+        self.assertEqual(next(c for c in cards if c["value"]=="合格")["urls"], [URL])
+        self.assertNotIn("排除",[c["value"] for c in cards])
+        self.assertNotIn("無引文失效條件",[c["value"] for c in cards])
+        self.assertEqual(next(c["value"] for c in cards if c["title"]=="年度總費用率"),"0.23%")
+        cases = decision.scenario_terms(report)[3]["cases"]
+        self.assertEqual([c["low"] for c in cases],[None,1,None])
+        self.assertIsNone(cases[1]["invalidation"])
+        bands[1].update(urls=[URL],low_price=3)
+        self.assertIsNone(decision.scenario_terms(report)[3]["cases"][2]["low"])
+
     def test_missing_evidence_not_priced_or_treated_as_verified(self):
         event = dict(title="合成標題",url=URL,published=date.today().isoformat(),score=1,priced_in="已反映")
         self.assertEqual(digest.pricing(event),"未知")

@@ -2,6 +2,7 @@
 from datetime import date
 import hashlib
 import json
+import math
 
 from . import ai, backtests, digest, manual, market, schema, thesis
 from .industry import safe_url
@@ -37,7 +38,63 @@ def section_number(report, key):
             return i
 
 
-def conclusions(report):
+def cited_urls(urls, references):
+    return [u for u in links(urls or []) if ai.canonical_url(u) in references]
+
+
+def source_index(rows, cutoff):
+    return {ai.canonical_url(r["url"]) for r in rows if safe_url(r.get("url"))
+            and (r.get("published") or "")[:10] <= cutoff}
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def scenario_terms(report):
+    """Project saved bands only. Never rebuild old assumptions with today's rules."""
+    research = report.get("research") or {}
+    known = source_index((research.get("ai") or {}).get("sources", []), report["date"])
+    quote = report.get("quality") or {}
+    asset = report["asset"]
+    currency = "點" if asset["type"] == "指數" else asset["currency"]
+    market_url = market.evidence(research.get("data") or {}).get("url")
+    periods = []
+    for months in (1, 3, 6, 12, 36):
+        matches = [r for r in report.get("scenarios", []) if r.get("months") == months]
+        group = matches[0] if len(matches) == 1 else {}
+        method = group.get("method") or ""
+        cases = []
+        for key, label in (("Bull", "樂觀"), ("Base", "基準"), ("Bear", "悲觀")):
+            rows = [r for r in group.get("bands", []) if r.get("case") == key]
+            band = rows[0] if len(rows) == 1 else {}
+            urls = cited_urls(band.get("urls"), known)
+            lo, hi = band.get("low_price"), band.get("high_price")
+            reason = ""
+            if quote.get("blocks"):
+                reason = "行情停用 · " + "、".join(quote["blocks"])
+            elif not band or not method:
+                reason = "缺少唯一同版情境或方法"
+            elif ("AI" in method or band.get("urls")) and not urls:
+                reason = "缺少同版 AI 引用，略過情境"
+            elif not (number(lo) and number(hi) and 0 <= lo <= hi):
+                reason = "價格範圍缺漏或矛盾"
+            if reason:
+                band, urls, lo, hi = {}, [], None, None
+            elif group.get("basis") == "adjusted":
+                urls = links([*urls, market_url])
+            cases.append(dict(case=key, label=label, low=lo, high=hi, probability=None,
+                              assumptions=band.get("assumptions"), triggers=band.get("triggers"),
+                              risks=band.get("risks"), invalidation=band.get("invalidation"),
+                              rationale=band.get("rationale") or band.get("driver_note"),
+                              reason=reason, urls=urls))
+        periods.append(dict(months=months, method=method, version=group.get("version"),
+                            date=quote.get("date"), currency=currency, basis=group.get("basis"),
+                            section=section_number(report,"scenarios"), cases=cases))
+    return periods
+
+
+def conclusions(report, terms=None):
     research = report.get("research") or {}
     data, study = research.get("data") or {}, research.get("ai") or {}
     asof = report["date"]
@@ -66,39 +123,60 @@ def conclusions(report):
     score = rating.get("total")
     add("研究重點", "研究評分", f"{score} / 100" if score is not None else None, "規則推論", "rating",
         rating.get("label") or "缺少完整評分，未重新分配權重")
+    risk = report.get("risk") or {}
+    for field, title in (("drawdown","最大回撤"), ("downside","年化下行波動")):
+        amount = risk.get(field)
+        valid = not blocked and number(amount) and (amount <= 0 if field == "drawdown" else amount >= 0)
+        period = f"{risk['peak']} 至 {risk['trough']}" if field == "drawdown" and risk.get("peak") and risk.get("trough") else quote.get("date")
+        add("研究重點", title, f"{amount:.2f}%" if valid else None, "樣本統計", "risks",
+            " · ".join(blocked) or (f"{period or asof} · {risk.get('n','未記錄')} 筆" if valid else "缺少有效風險統計"),
+            [source.get("url")])
     if report["asset"]["type"] == "股票":
         refs = [r.get("evidence", {}).get("url") for r in data.get("facts", [])
                 if r.get("metric") in ("revenue", "eps") and (r.get("filed") or "") <= asof]
         add("研究重點", "基本面成長", values.get("基本面成長"), "快照數據", "fundamentals",
             "營收及 EPS 同比，請核對會計期間", links(refs)[:4])
-        add("研究重點", "估值位置", values.get("估值位置"), "快照數據", "valuation", "以歷史可比月份為準")
+        add("研究重點", "估值位置", values.get("估值位置") if not blocked else None, "快照數據", "valuation", "以歷史可比月份為準")
     elif report["asset"]["type"] == "指數":
         add("研究重點", "指數口徑", values.get("指數口徑"), "快照數據", "market", "指數不適用個股獲利及估值評分")
     elif report["asset"]["type"] == "ETF":
-        for k in ("追蹤指數", "追蹤品質"):
-            add("研究重點", k, values.get(k), "快照數據", "fundamentals", "依基金揭露與含息配對")
+        fund = data.get("fund") or {}
+        model = report.get("model") or {}
+        add("研究重點", "追蹤指數", values.get("追蹤指數") or model.get("index"), "快照數據", "fundamentals",
+            "依基金揭露", [(fund.get("evidence") or {}).get("url")])
+        add("研究重點", "追蹤品質", values.get("追蹤品質"), "快照數據", "valuation",
+            model.get("tracking_reason") or "依基金淨值與目標指數含息配對")
+        for name in ("可識別持股權重", "最大已揭露部位", "年度總費用率"):
+            metric = next((m for m in model.get("metrics", []) if m.get("name")==name
+                           and m.get("period") and m["period"] <= asof and number(m.get("value"))), {})
+            add("研究重點", name, f"{metric['value']:g}%" if metric else None, "快照數據", "fundamentals",
+                " · ".join(filter(None,[metric.get("period"),metric.get("method")])) or "無同版基金揭露")
     sector = report.get("industry", {})
     add("研究重點", "產業趨勢", values.get("產業趨勢"), "規則推論", "industry", sector.get("reason"),
         [r.get("url") for r in sector.get("series", [])[-3:]])
     add("研究重點", "30 日情緒", values.get("30 日情緒"), "樣本統計", "sentiment",
         "去重樣本，無法單獨推論價格方向")
-    groups = {g["months"]: g for g in report.get("scenarios", [])} if not blocked else {}
-    for m, case, title in [(1,"Base","短期 · 1 月"), (6,"Base","中期 · 6 月"), (36,"Base","長期 · 36 月"),
-                           (12,"Bull","樂觀"), (12,"Base","基準"), (12,"Bear","悲觀")]:
-        g = groups.get(m, {})
-        b = next((r for r in g.get("bands", []) if r["case"] == case), {})
-        key = "12 月 · "+title if m == 12 else title+"基準"
-        value = values.get(key)
-        if b and not value:
-            value = f"{b['low_price']:.2f}～{b['high_price']:.2f} {currency}"
-        note = [g.get("method"), b.get("assumptions")]
-        for k, label in (("triggers", "觸發"), ("risks", "風險"), ("invalidation", "失效")):
-            if b.get(k):
-                note.append(label+" · "+b[k])
-        add("12 月情境" if m == 12 else "期間觀點", title, value if not blocked else None,
-            "未來情境預測", "scenarios", "。".join(filter(None, note)) or "缺少可比情境或有效行情",
-            b.get("urls", []))
+    # Keep the earlier summary cards and the period picker on the same validated bands.
+    for term in scenario_terms(report) if terms is None else terms:
+        months = term["months"]
+        for case in term["cases"]:
+            if months == 12:
+                group, title = "12 月情境", case["label"]
+            elif months in (1, 6, 36) and case["case"] == "Base":
+                group = "期間觀點"
+                title = {1:"短期", 6:"中期", 36:"長期"}[months]+f" · {months} 月"
+            else:
+                continue
+            value = None if case["reason"] else f"{case['low']:.2f}～{case['high']:.2f} {currency}"
+            detail = [term["method"], case["assumptions"]]
+            if case["invalidation"]:
+                detail.append("失效 · "+case["invalidation"])
+            add(group, title, value, "未來情境預測", "scenarios",
+                case["reason"] or "。".join(filter(None, detail)), case["urls"])
 
+    known = source_index(study.get("sources", []), asof)
+    references = known | source_index(data.get("sources", []), asof)
+    events = [e for e in events if e.get("method") != "AI 分類" or cited_urls([e["url"]], references)]
     for sign, label in ((1, "主要利多"), (-1, "主要風險")):
         selected = [e for e in events if e.get("score") == sign and digest.status(e) != "未證實傳聞"][:3]
         for e in selected:
@@ -109,22 +187,20 @@ def conclusions(report):
             add(label, "樣本不足", None, "", "news", f"僅有 {len(selected)} 項合格事件，未用傳聞補足三項")
     for e in [r for r in events if digest.status(r) == "未證實傳聞"][:3]:
         add("待核消息", "傳聞", e["title"], "尚未證實的資訊", "news", event_note(e), [e["url"]])
-    catalysts = digest.catalysts(study, asof)
+    catalysts = [dict(r, urls=urls) for r in digest.catalysts(study, asof)
+                 if r.get("name") and (urls := cited_urls(r["urls"], known))]
     for r in catalysts[:6]:
         add("事件與預期", r["date"], r["name"], "AI 引用待核", "calendar", "預定日期可能變動", r["urls"])
     if not catalysts:
         add("事件與預期", "未來催化事件", None, "", "calendar", "未記錄有日期及引用的未來事件")
-    references = {ai.canonical_url(r["url"]) for r in [*study.get("sources", []), *data.get("sources", [])]
-                  if safe_url(r.get("url"))}
     priced = [e for e in events if digest.pricing(e) != "未知" and any(
         ai.canonical_url(u) in references for u in links(e.get("pricing_urls", [])))]
     for e in priced[:6]:
         add("事件與預期", "反映程度 · "+digest.pricing(e), e["title"], "AI 分析推論", "news",
-            e["pricing_basis"], [e["url"], *e["pricing_urls"]])
+            e["pricing_basis"], [e["url"], *cited_urls(e["pricing_urls"], references)])
     if not priced:
         add("事件與預期", "市場已反映程度", "未知", "", "news", "缺少事前預期與價格反應的對照證據，不從漲跌或情緒推估")
 
-    known = {ai.canonical_url(s["url"]) for s in study.get("sources", []) if safe_url(s.get("url"))}
     for section in study.get("sections", []):
         n = section["section"]
         if not 1 <= n <= len(schema.LEGACY) or (blocked and n in (10, 11)):
@@ -138,8 +214,9 @@ def conclusions(report):
                 schema.LEGACY[n-1], "AI 分類與引文仍須核對原文" if urls else "缺少同版搜尋來源，已略過主張", urls)
     if not any(c["title"] == "論點成立依據" and c["urls"] for c in cards):
         add("論點與追蹤", "論點成立依據", None, "", "thesis", "缺少同版 AI 論據")
-    add("論點與追蹤", "論點失效條件", "、".join(study.get("invalidation", [])), "AI 分析推論",
-        "thesis", "草案條件須人工核對")
+    thesis_urls = links(u for c in cards if c["title"] == "論點成立依據" for u in c["urls"])
+    add("論點與追蹤", "論點失效條件", "、".join(study.get("invalidation", [])) if thesis_urls else None,
+        "AI 分析推論", "thesis", "引用為同版論點依據，草案條件須人工核對" if thesis_urls else "缺少同版論點引用", thesis_urls)
     add("論點與追蹤", "下次追蹤", values.get("後續追蹤"), "觀察建議", "monitor")
     return cards
 
@@ -174,9 +251,10 @@ def view(folder, state, latest):
                             matched=audit["matched"]))
     log = sorted(state.get("approvals", []) + state.get("returns", []), key=lambda r: r.get("at", ""), reverse=True)
     manifest = report.get("manifest") or {}
+    terms = scenario_terms(report)
     return dict(key=key, stamp=stamp, date=report["date"], name=report["asset"]["name"],
                 run=manifest.get("run"), dataset=manifest.get("dataset"), versions=manifest.get("versions", {}),
-                fingerprint=fingerprint, cards=conclusions(report), manual=audited, current=current,
+                fingerprint=fingerprint, cards=conclusions(report, terms), terms=terms, manual=audited, current=current,
                 formal=state.get("formal_thesis") if current else research.get("formal_thesis"),
                 draft=proposal.get("thesis") or (research.get("ai") or {}).get("thesis"),
                 pending=live.get("id") if same and live.get("fingerprint")==fingerprint else None,
