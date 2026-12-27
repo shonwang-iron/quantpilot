@@ -174,7 +174,7 @@ def classify(root, kind, records):
                     r["errors"]["weight"]="同基準日揭露狀態須一致，權重合計不可超過 100%，完整揭露須合計 100%"
 
 
-def trial(root, data, kind):
+def trial(root, data, kind, *, profile=None):
     name, text = data.get("name"), data.get("content")
     headers, rows=import_tables.read(name,text,kind)
     mapping=import_tables.mapping(kind,headers,data.get("mapping",{}))
@@ -197,6 +197,14 @@ def trial(root, data, kind):
             row,errors={},{"":issue}
         else:
             row,errors=schema.normalize(kind,values,now)
+            if profile:
+                if row.get("market")!=profile["market"]:
+                    errors["market"]="與來源設定市場不符"
+                if profile["symbol"] and row.get("symbol")!=profile["symbol"]:
+                    errors["symbol"]="與來源設定代號不符"
+                # Never accept self-declared official status from a custom feed.
+                trust="使用者提供" if profile["type"]=="local" else "第三方"
+                row["source"]=trust+" · "+profile["name"]
         records.append(dict(line=line,row=row,errors=errors,raw=raw))
     classify(root,kind,records)
     counts = Counter()
@@ -220,6 +228,8 @@ def trial(root, data, kind):
         if len(preview)<8:
             preview.append(dict(line=line,state=LABELS[state],row=row))
     conditions = dict(format=SCHEMA,kind=kind,name=name,content=text,defaults=defaults,mapping=mapping)
+    if profile:
+        conditions["sourceProfile"]={k:profile[k] for k in ("type","name","purpose","market","timezone")}
     approval = catalog.digest([conditions,accepted,changes,issues])
     if data["op"]=="confirm":
         if data.get("confirm") is not True or data.get("approval")!=approval or not accepted:

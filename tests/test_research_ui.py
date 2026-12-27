@@ -49,6 +49,14 @@ class UITests(unittest.TestCase):
         return self.request("POST", path, data, {"Content-Type": "application/json",
                             "X-Quantpilot-Token": self.server.token})
 
+    def test_source_manager_requires_token_and_idle_transfer(self):
+        path = "/api/sources"
+        self.assertEqual(self.request("POST",path,dict(op="list"))[0],403)
+        self.assertEqual(json.loads(self.post(path,dict(op="list"))[1])["sources"],[])
+        with self.server.source_lock:
+            self.assertEqual(self.post(path,dict(op="list"))[0],409)
+            self.assertEqual(self.post("/api/transfer",dict(op="export",confirm=True))[0],409)
+
     def test_offline_import_requires_token(self):
         path = "/api/imports"
         self.assertEqual(self.request("POST",path,dict(op="schema"))[0],403)
@@ -154,8 +162,8 @@ class UITests(unittest.TestCase):
         for field in ("app", "build", "version", "instance", "commit"):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
-        self.assertEqual(page.count("sha256-"), 28)
-        for path in ("/imports.js", "/repair.js", "/tasks.js", "/transfer.js", "/datahealth.js", "/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
+        self.assertEqual(page.count("sha256-"), 29)
+        for path in ("/sources.js", "/imports.js", "/repair.js", "/tasks.js", "/transfer.js", "/datahealth.js", "/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
                      "/reviewboard.js", "/analytics.js", "/scenario.js", "/quant.js", "/guide.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)
             self.assertEqual(self.request("GET", path + "?v=old")[0], 409)
