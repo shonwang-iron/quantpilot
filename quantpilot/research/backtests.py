@@ -16,6 +16,7 @@ from . import comparison, completion, event_inputs, experiments, holdout, market
 from .ui_bundle import git_revision
 
 NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
+STOCK_ONLY = frozenset({"growth","value","qualityTrend"})
 INDEX = {"TW": ("TWII-TR", "臺灣加權股價報酬指數"), "US": ("SP500-TR", "S&P 500 Total Return")}
 
 
@@ -66,15 +67,21 @@ def describe(root, config):
         raise ValueError("末段行情不足兩個連續開市日，請先補取歷史資料")
     start = max(len(tail)-252, 19 if len(tail)>=21 else 0)
     return dict(key=obj["key"], stamp=obj["stamp"], first=rows[0]["date"], end=tail[-1]["date"],
+                stockOnly=sorted(STOCK_ONLY) if obj["asset"]["type"] == "ETF" else [],
                 start=tail[start]["date"], continuous=len(tail), currency=obj["asset"]["currency"],
                 versions=frozen.versions(root, obj["key"]), fingerprint=catalog.digest(obj))
 
 
-def parameters(config):
+def selection(config):
     selected = config.get("strategies")
     if (not isinstance(selected, list) or not 1 <= len(selected) <= len(LABELS) or
             any(not isinstance(name,str) or name not in LABELS for name in selected) or len(set(selected)) != len(selected)):
         raise ValueError("請選擇一至十五種策略")
+
+
+def parameters(config):
+    selection(config)
+    selected = config["strategies"]
     if config.get("benchmark") not in ("hold", "dca", "0050"):
         raise ValueError("比較基準無效")
     for name, low, high in (("fast",1,249), ("slow",2,250), ("day",1,31), ("lot",1,100000),
@@ -201,6 +208,9 @@ def prepare(obj, cfg, ma, training=None):
             if incomplete:
                 warnings.append(f"{LABELS[name]} 有 {incomplete} 日條件不全，暫停進場，仍檢查退出")
             evidence[name] = daily
+    if asset["type"] == "ETF":
+        for name in STOCK_ONLY.intersection(missing):
+            missing[name] = "僅適用個股，ETF 無須補件"
     for name,why in missing.items():
         warnings.append(LABELS[name]+"未評估，"+why)
     if missing and len(missing)==len(cfg["strategies"]):
@@ -224,7 +234,127 @@ def reference(obj, rows):
     return dict(name=name, code=code, url=inp["url"], values=[100*(levels[r["date"]]/base-1) for r in rows])
 
 
-def plans(root, config, *, candidate=None):
+def benchmark_packet(root, config):
+    return packet(root, dict(key="TW-0050", version=config.get("baseVersion"), stamp=config.get("baseStamp")))
+
+
+def price_limits(obj, start, end):
+    """Count usable prior closes and find the uninterrupted price window ending at end."""
+    region = obj["asset"]["market"]
+    bars = [b for b in prices(obj) if b["date"] <= end and quality.positive(b.get("close"))
+            and not b.get("adjusted_only") and b.get("basis", "raw") == "raw"]
+    prior = [b for b in bars if b["date"] < start]
+    available = len(sessions.recent(prior + [{"date":start}], region)) - 1
+    tail = sessions.recent(bars, region)
+    if not tail or tail[-1]["date"] != end:
+        return max(0, available), [], 0
+    # An open is needed for execution, but not for the indicator seed.
+    first = max((i+1 for i,b in enumerate(tail)
+                 if not b.get("halted") and not quality.positive(b.get("open"))), default=0)
+    return max(0, available), tail, max(first, len(tail)-3000)
+
+
+def strategy_requirements(name, cfg, fund):
+    kinds = {"growth":"facts", "value":"facts", "cycle":"industry", "mood":"news"}
+    deps = hybrid.keys(cfg["hybrids"][name]) if name in cfg["hybrids"] else [name]
+    threshold = "、".join(signals.GAPS[k] for k in deps if k in signals.GAPS)
+    if name == factors.NAME:
+        deps = ["cycle","mood"] if fund else list(kinds)
+        threshold = (f"連續 21 日行情、Ridge 至少 {factors.MINIMUM} 筆訓練樣本"
+                     f"及至少 {factors.MIN_WEIGHT}% 可用因子權重")
+    elif name == "hold":
+        threshold = "初始本金大於零"
+    elif name in ("dca","drip"):
+        threshold = "每月入金大於零"
+    elif name == "ma":
+        threshold = f"MA{cfg['fast']}／MA{cfg['slow']}"
+    return threshold or "連續收盤價", sorted({"prices","actions"} | {kinds[k] for k in deps if k in kinds})
+
+
+def preflight(root, config):
+    """Use one snapshot per instrument. Never freeze inputs or move the requested dates."""
+    selection(config)
+    obj = packet(root, config)
+    fingerprint = catalog.digest(obj)
+    if config.get("fingerprint") and config["fingerprint"] != fingerprint:
+        raise ValueError("資料已更新，請重新載入行情範圍")
+    cfg = validation.options(config)
+    rules.integer(cfg.get("slow"), 2, 250)
+    start, end = cfg["start"], cfg["end"]
+    if rules.day(start) >= rules.day(end):
+        raise ValueError("起日必須早於迄日")
+    region = obj["asset"]["market"]
+    fund = obj["asset"]["type"] == "ETF"
+    available, tail, first = price_limits(obj, start, end)
+    base = None
+    checked = [fingerprint]
+    if cfg["benchmark"] == "0050":
+        if region != "TW":
+            raise ValueError("0050 僅能與台幣標的比較")
+        base = benchmark_packet(root, cfg)
+        checked.append(catalog.digest(base))
+    if cfg.get("checked") and cfg["checked"] != checked:
+        raise ValueError("預覽後資料已更新，請重新檢查")
+
+    def verify(names, first):
+        # Recompute validation boundaries (including the factor model's horizon) per group.
+        options = dict(config, strategies=names, start=first, fingerprint=None)
+        _, specs = plans(root, options, candidate=obj, baseline=base)
+        if specs[0]["missing"]:
+            raise ValueError("。".join(specs[0]["missing"].values()))
+        return [spec["note"] for spec in specs]
+
+    rows, ready, applicable, sources = [], [], [], []
+    for name in cfg["strategies"]:
+        row = dict(name=name, label=LABELS[name], status="不適用", required=None, available=None,
+                   short=None, earliest=None, threshold="", reason="", kinds=[])
+        rows.append(row)
+        if fund and name in STOCK_ONLY:
+            row["reason"] = "僅適用個股，ETF 無須補件"
+            continue
+        applicable.append(name)
+        try:
+            single = dict(cfg, strategies=[name])
+            single["hybrids"] = hybrid.configure(single)
+            need = hybrid.warmup(name, single)
+            threshold, kinds = strategy_requirements(name, single, fund)
+            index = max(need, first)
+            earliest = tail[index]["date"] if index+1 < len(tail) else None
+            row.update(required=need, available=min(need, available), short=max(0, need-available),
+                       earliest=earliest, threshold=threshold)
+            # A parameter error (e.g. zero monthly funding) cannot be repaired by importing data.
+            parameters(single)
+            row["kinds"] = kinds
+            sources = verify([name], start)
+        except ValueError as exc:
+            row.update(status="需補件", reason=str(exc))
+        else:
+            row.update(status="可執行", kinds=[])
+            ready.append(name)
+
+    # Some combinations change the validation plan. Do not offer an unverified group.
+    group_error = ""
+    if len(ready) > 1:
+        try:
+            sources = verify(ready, start)
+        except ValueError as exc:
+            group_error = str(exc)
+            ready, sources = [], []
+    common = None
+    dates = [r["earliest"] for r in rows if r["name"] in applicable]
+    proposed = max(dates) if dates and all(dates) else None
+    if proposed and ready != applicable and start < proposed < end:
+        try:
+            verify(applicable, proposed)
+        except ValueError:
+            pass  # Delaying the start would not resolve every blocker.
+        else:
+            common = proposed
+    return dict(rows=rows, ready=ready, commonStart=common, checked=checked, sources=sources,
+                groupError=group_error)
+
+
+def plans(root, config, *, candidate=None, baseline=None):
     parameters(config)
     obj = packet(root, config) if candidate is None else candidate
     if config.get("fingerprint") and config["fingerprint"] != catalog.digest(obj):
@@ -253,7 +383,7 @@ def plans(root, config, *, candidate=None):
     if config["benchmark"] == "0050":
         if obj["asset"]["market"] != "TW":
             raise ValueError("0050 僅能與台幣標的比較")
-        other = packet(root, dict(key="TW-0050", version=config.get("baseVersion"), stamp=config.get("baseStamp")))
+        other = baseline if baseline is not None else benchmark_packet(root, config)
         objects.append(other)
         specs.append(prepare(other, config, False))
         if [r["date"] for r in specs[0]["bars"]] != [r["date"] for r in specs[1]["bars"]]:
@@ -424,6 +554,8 @@ class Jobs:
             return comparison.board([saved(self.root,"open",dict(run=k)) for k in runs])
         if op == "describe":
             return describe(self.root, cfg)
+        if op == "preflight":
+            return preflight(self.root, cfg)
         if op == "check":
             objs, specs = plans(self.root, cfg)
             return dict(sources=[p["note"] for p in specs], checked=[catalog.digest(obj) for obj in objs])

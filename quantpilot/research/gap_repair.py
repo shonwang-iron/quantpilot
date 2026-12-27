@@ -62,6 +62,9 @@ def strategy_checks(root, packet, request, check):
         return rows
     for name in cfg["strategies"]:
         reason = ""
+        if packet["asset"]["type"] == "ETF" and name in backtests.STOCK_ONLY:
+            rows.append(dict(strategy=backtests.LABELS[name], reason="ETF 不適用，無須補件"))
+            continue
         options = dict(cfg, strategies=[name], fingerprint=None)
         try:
             backtests.plans(root, options, candidate=packet)

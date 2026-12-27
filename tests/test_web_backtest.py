@@ -167,6 +167,88 @@ class WebTests(unittest.TestCase):
         del levels[self.rows[1]["date"]]
         self.assertIn("reason",bt.reference(obj,self.rows))
 
+    def preflight(self, **changes):
+        return self.api.dispatch(dict(op="preflight", config=dict(self.cfg, **changes)))
+
+    def test_six_warmup_sessions_preserve_original_or_use_one_common_start(self):
+        cfg = dict(self.cfg, slow=20)
+        result = self.api.dispatch(dict(op="preflight", config=cfg))
+        self.assertEqual(result["ready"], ["hold", "dca"])
+        ma = result["rows"][2]
+        self.assertEqual((ma["status"], ma["required"], ma["available"], ma["short"]),
+                         ("需補件", 19, 6, 13))
+        self.assertEqual(ma["earliest"], self.rows[19]["date"])
+        self.assertEqual(result["commonStart"], ma["earliest"])
+        self.assertEqual(cfg["start"], self.rows[6]["date"])
+        self.assertFalse(catalog.path(self.root).exists())
+        for start, names in [(cfg["start"], result["ready"]), (result["commonStart"], cfg["strategies"])]:
+            report = self.replay(dict(cfg, start=start, strategies=names, checked=result["checked"]))
+            self.assertEqual(report["config"]["strategies"], names)
+            self.assertEqual(len(report["results"]), len(names))
+            for item in report["results"] + [report["benchmark"]]:
+                self.assertEqual(item["equity"][0]["date"], start)
+                self.assertEqual(item["equity"][-1]["date"], cfg["end"])
+
+    def test_preflight_no_false_common_start_or_silent_signal_exclusion(self):
+        result = self.preflight(slow=20, end=self.rows[19]["date"])
+        self.assertIsNone(result["commonStart"])
+        result = self.preflight(slow=20, strategies=["hold","ma","growth","qualityTrend"])
+        self.assertEqual(result["ready"], ["hold"])
+        self.assertIsNone(result["commonStart"])
+        self.assertIn("淨利", result["rows"][2]["reason"])
+        self.assertEqual(result["rows"][3]["required"], 19)
+        self.assertIn("facts", result["rows"][2]["kinds"])
+        self.assertEqual(self.preflight(monthly=0)["ready"], ["hold","ma"])
+
+    def test_preflight_etf_excludes_company_metrics(self):
+        self.fixture("TW-0050", self.rows)
+        result = self.preflight(key="TW-0050", strategies=["hold","growth","value","qualityTrend"])
+        self.assertEqual(result["ready"], ["hold"])
+        for item in result["rows"][1:]:
+            self.assertEqual(item["status"], "不適用")
+            self.assertFalse(item["kinds"])
+        self.assertNotIn("淨利", str(result))
+
+    def test_preflight_guards_inputs_and_benchmark(self):
+        with self.assertRaisesRegex(ValueError, "資料已更新"):
+            self.preflight(fingerprint="obsolete")
+        with self.assertRaisesRegex(ValueError, "策略"):
+            self.preflight(strategies=["hold","hold"])
+        self.fixture("TW-0050", self.rows)
+        result = self.preflight(benchmark="0050", baseStamp=self.stamp, slow=20)
+        self.assertEqual(len(result["checked"]), 2)
+        self.assertEqual(result["ready"], ["hold","dca"])
+        with self.assertRaisesRegex(ValueError, "版本|變更|更新"):
+            self.replay(dict(self.cfg, benchmark="0050", baseStamp=self.stamp, checked=result["checked"][:1]))
+
+    def test_preflight_restart_after_gap_and_unusable_close(self):
+        self.rows[12]["close"] = None
+        self.fixture(self.key, self.rows[:4]+self.rows[5:])
+        result = self.preflight()
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["rows"][2]["available"], 1)
+        self.assertEqual(result["rows"][0]["earliest"], self.rows[13]["date"])
+        self.assertEqual(result["commonStart"], self.rows[17]["date"])
+        self.assertIsNone(self.preflight(end=self.rows[12]["date"])["commonStart"])
+
+    def test_preflight_snapshot_changes_require_a_new_check(self):
+        result = self.preflight()
+        self.rows[0]["volume"] += 1
+        self.fixture(self.key, self.rows)
+        with self.assertRaisesRegex(ValueError, "資料已更新"):
+            self.preflight(checked=result["checked"])
+        with self.assertRaisesRegex(ValueError, "資料已更新"):
+            self.replay(dict(self.cfg, checked=result["checked"]))
+
+    def test_preflight_mixed_strategies_explain_different_dependencies(self):
+        result = self.preflight(strategies=["hold","rsi","macd","momentum","sectorMood","dca"],
+                                rsiDays=7, signalDays=4, lookback=8, skip=2, monthly=0)
+        self.assertEqual(result["ready"], ["hold"])
+        self.assertEqual([r["required"] for r in result["rows"]], [0,7,7,10,0,0])
+        self.assertEqual(set(result["rows"][4]["kinds"]), {"prices","actions","industry","news"})
+        self.assertFalse(result["rows"][5]["kinds"])
+        self.assertIn("入金", result["rows"][5]["reason"])
+
     def test_missing_warmup_does_not_block_price_only(self):
         cfg=dict(self.cfg,start=self.rows[0]["date"])
         with self.assertRaisesRegex(ValueError,"暖機"):

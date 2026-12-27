@@ -264,7 +264,11 @@ summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:an
 #backtest .validation-results h3{margin:18px 0 6px}
 #bt-parameters,#bt-rules{border-block:1px solid var(--line);padding:13px 0}
 #bt-rules label{display:block}
-#bt-status{margin-top:8px}
+#bt-status{margin-top:8px;scroll-margin-top:90px}
+#bt-preflight:not(:empty){border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+#bt-preflight h3{margin:0}
+#bt-preflight td:last-child{min-width:220px}
+#bt-preflight td:nth-child(2){font-weight:600}
 #bt-progress{width:100%;accent-color:var(--accent)}
 #bt-result{scroll-margin-top:14px}
 #tracking .ft-saved{margin:14px 0;gap:10px}

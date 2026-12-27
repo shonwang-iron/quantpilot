@@ -34,15 +34,13 @@ const btPage=(()=>{
       else f.value=values[i];
     });
   }
-  function availability(item){
-    const fund=item?.latest?.type==="ETF";
+  function availability(stockOnly){
     for(const box of strategies()){
-      if(!["growth","value","qualityTrend"].includes(box.value))continue;
-      box.disabled=fund;
-      box.parentElement.title=fund?"此策略限個股，ETF 不適用":"";
-      if(fund)box.checked=false;
+      box.disabled=stockOnly.includes(box.value);
+      box.parentElement.title=box.disabled?"此策略限個股，ETF 不適用":"";
+      if(box.disabled)box.checked=false;
     }
-    return fund;
+    return stockOnly.length>0;
   }
   function switchInput(){
     researchContext.choose(el("asset").value,{run:"",version:""});
@@ -57,6 +55,7 @@ const btPage=(()=>{
     waiting=busy;
     el("fields").disabled=busy;
     for(const id of ["check","run","repeat","health","repair"])el(id).disabled=busy||(id!=="repeat"&&!desc);
+    for(const b of el("preflight").querySelectorAll("button"))b.disabled=busy;
     el("open").disabled=busy||!el("library").value;
     el("cancel").hidden=!job;el("progress").hidden=!job;
   }
@@ -70,7 +69,7 @@ const btPage=(()=>{
       "，賣出稅 "+el("tax").value+" 基點，滑價 "+el("slip").value+" 基點 · T+"+el("settlement").value+" 交割";
   }
   function invalidate(){
-    checked=null;el("notes").replaceChildren();costs();validationUI.update();hybridUI.update();
+    checked=null;el("preflight").replaceChildren();el("notes").replaceChildren();costs();validationUI.update();hybridUI.update();
     if(!job)status(report?"下方保留上次結果。開始回測會套用目前設定，原設定重算沿用舊版資料。":"");
   }
   function conditions(){
@@ -103,7 +102,6 @@ const btPage=(()=>{
     el("version").replaceChildren();
     if(!key){el("range").textContent="請按「新增研究」建立股票或 ETF 快照，例如 2330 或 AAPL。";return;}
     const latest=inputs().find(i=>i.key===key);
-    availability(latest);
     if(!version&&researchContext.current()&&!researchContext.current().latest){
       el("range").replaceChildren("歷史快照無指定凍結資料。",button("改用此標的最新研究",switchInput));
       return;
@@ -143,9 +141,8 @@ const btPage=(()=>{
       for(const box of strategies())box.checked=restore.strategies.includes(box.value);
       validationUI.restore(restore);hybridUI.restore(restore);
     }
-    if(!restore&&range.continuous<21)strategies().find(box=>box.value==="ma").checked=false;
     if(!restore&&drafts.has(editing))restoreFields(drafts.get(editing));
-    if(availability(latest))el("range").textContent+=" · ETF 不適用 ⑨ 成長、⑩ 估值及 ⑬ 基本面＋技術面";
+    if(availability(range.stockOnly))el("range").textContent+=" · ETF 不適用 ⑨ 成長、⑩ 估值及 ⑬ 基本面＋技術面";
     if(opt.disabled&&opt.selected)el("benchmark").value="hold";
     validationUI.update();hybridUI.update();costs();lock(false);
   }
@@ -208,6 +205,65 @@ const btPage=(()=>{
     const s=await api("start",{config});
     job=s.job;el("progress").value=0;lock(true);poll();
   }
+  function showPreflight(config,result){
+    const root=el("preflight"), actions=element("div",null,"row");
+    const {rows,ready,commonStart,groupError}=result;
+    const partial=ready.length<rows.length;
+    const current=JSON.stringify(conditions());
+    function action(id,title,run,cls="secondary"){
+      const b=button(title,()=>{
+        if(waiting)return;
+        attempt(async()=>{
+          if(current!==JSON.stringify(conditions()))throw Error("設定已變更，請重新檢查資料。");
+          await run();
+        });
+      },cls);
+      b.id="bt-"+id;actions.append(b);
+    }
+    const names=rows.filter(r=>ready.includes(r.name)).map(r=>r.label).join("、");
+    root.replaceChildren(element("h3","策略預檢 · "+config.start+" 至 "+config.end),
+      element("p","原期間可先跑 "+ready.length+"／"+rows.length+" 項"+(names?"　"+names:"")));
+    if(groupError)root.append(element("p","合併檢查未通過，"+groupError,"quality-block"));
+    const table=modelTable(["策略","狀態","暖機已有／所需","還差","行情最早起日","額外門檻與限制"],
+      rows.map(r=>[r.label,r.status,r.required===null?null:r.available+"／"+r.required+" 日",
+        r.short===null?null:r.short+" 日",r.earliest,
+        r.reason.includes(r.threshold)?r.reason:[r.threshold,r.reason].filter(Boolean).join("。")]));
+    table.querySelectorAll("tr").forEach((tr,i)=>{
+      if(i)tr.cells[1].className={"可執行":"quality-state","需補件":"quality-warn","不適用":"muted"}[rows[i-1].status];
+    });
+    root.append(table,element("p","暖機按起日前連續開市日計。行情最早起日只計日線與暖機，仍須核對開收盤價、公司行動、訊號和基準。","muted"));
+    if(desc.stockOnly.length)root.append(element("p","ETF 不適用個股成長、估值與基本面＋技術面，無須補件。","muted"));
+    if(partial&&ready.length)action("ready","先跑可執行策略（"+ready.length+" 項）",
+      ()=>start({...conditions(),strategies:ready}),"");
+    if(commonStart)action("common","改用共同起日 "+commonStart,()=>{
+      if(!confirm("將所有適用策略與基準的起日從 "+config.start+" 改成 "+commonStart+
+          "，迄日維持 "+config.end+"。確認後會重新預檢，尚不執行回測。"))return;
+      el("start").value=commonStart;
+      invalidate();
+      return inspect(false);
+    });
+    const kinds=[...new Set(rows.flatMap(r=>r.kinds))];
+    if(kinds.length){
+      if(config.version)root.append(element("p","凍結版本僅供核對。請切換到最新快照後再補件。","muted"));
+      else action("fill","依缺項健檢與補件",()=>dataHealth.fromStrategy(conditions(),true,kinds));
+    }
+    root.append(actions);
+    status(partial?"部分策略未通過，請核對限制或選擇下一步。":"資料檢查通過，執行時將重新確認版本。");
+  }
+  async function inspect(run){
+    if(waiting||!el("form").reportValidity())return;
+    const config=conditions(), id=generation;
+    el("preflight").replaceChildren();el("notes").replaceChildren();
+    lock(true);status("逐項核對策略、行情與基準中…");
+    const result=await api("preflight",{config});
+    if(pendingSwitch||id!==generation||pageKey()!=="backtest"||!desc)return;
+    lock(false);
+    checked=result.checked;
+    notes(result.sources);
+    showPreflight(config,result);
+    if(run&&result.ready.length===config.strategies.length)return start({...config,checked});
+    el("status").scrollIntoView({block:"start"});
+  }
   function init(){
     window.addEventListener("qp-evidence",()=>{signature="";});
     hybridUI.init();
@@ -229,13 +285,8 @@ const btPage=(()=>{
       if(!desc||el("version").value)throw Error("資料健檢採最新研究，請先切換至最新快照。");
       dataHealth.fromStrategy(conditions(),id==="repair");
     });
-    el("check").onclick=()=>attempt(async()=>{
-      if(!el("form").reportValidity())return;
-      const config=conditions();lock(true);status("核對資料中…");
-      const result=await api("check",{config});
-      checked=result.checked;notes(result.sources);status("資料檢查通過，執行時將重新確認版本。");
-    });
-    el("form").onsubmit=e=>{e.preventDefault();attempt(()=>start(conditions()));};
+    el("check").onclick=()=>attempt(()=>inspect(false));
+    el("form").onsubmit=e=>{e.preventDefault();attempt(()=>inspect(true));};
     el("repeat").onclick=()=>attempt(()=>start(report.config));
     el("open").onclick=()=>attempt(()=>{lock(true);return open(el("library").value);});
     el("cancel").onclick=()=>attempt(()=>api("cancel",{job}));

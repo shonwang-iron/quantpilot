@@ -131,6 +131,9 @@ try {
   await ev("q('#db-link').click()");
   await until("q('#bt-asset').value==='TW-0050' && !q('#bt-check').disabled");
   assert.equal(await ev("q('#bt-fields [value=growth]').disabled"),true);
+  await ev("q('#bt-check').click()");
+  await until("q('#bt-preflight').innerText.includes('ETF 不適用')");
+  assert.doesNotMatch(await ev("q('#bt-preflight').innerText"),/淨利/);
   await ev("location.hash='decision'");
   await until("q('#dc-key')?.value==='TW-0050'");
   await ev("history.back()");
@@ -143,9 +146,26 @@ try {
   await until("!window.previousPage && document.querySelector('#bt-asset')?.value==='TW-2330' && !document.querySelector('#bt-check').disabled");
   await ev("window.q=s=>document.querySelector(s);true");
   await until("!q('#bt-run').disabled && q('#bt-form').checkValidity()");
+  // Six prior sessions after the August gap. A mixed selection must stop for a choice.
+  await ev("q('#bt-start').value='2025-08-12';q('#bt-run').click()");
+  await until("q('#bt-common') && q('#bt-ready') && !q('#bt-run').disabled");
+  assert.match(await ev("q('#bt-preflight').innerText"),/6／19 日.*13 日/);
+  assert.equal(await ev("q('#bt-result').children.length"),0);
+  await layout();
+  await ev("window.oldConfirm=window.confirm;window.confirm=()=>false;q('#bt-common').click()");
+  assert.equal(await ev("q('#bt-start').value"),"2025-08-12");
+  await ev("window.confirm=()=>true;q('#bt-common').click();window.confirm=window.oldConfirm");
+  await until("!q('#bt-check').disabled && q('#bt-preflight').innerText.includes('3／3')");
+  assert.equal(await ev("q('#bt-start').value"),"2025-08-29");
+  await ev("q('#bt-start').value='2025-08-12';q('#bt-start').dispatchEvent(new Event('input',{bubbles:true}))");
+  assert.equal(await ev("q('#bt-preflight').children.length"),0);
+  await ev("q('#bt-check').click()");
+  await until("q('#bt-ready') && !q('#bt-check').disabled");
   // A real local run carries its frozen version all the way to the trace.
-  await ev("q('#bt-run').click()");
+  await ev("q('#bt-ready').click()");
   await until("q('#bt-result').children.length>0 && !!history.state?.research?.run");
+  assert.equal(await ev("q('#bt-start').value"),"2025-08-12");
+  assert.deepEqual(await ev("Array.from(document.querySelectorAll('#bt-fields [name=strategy]:checked'),b=>b.value)"),["hold","dca"]);
   const ctx=await ev("history.state.research");
   await ev("location.hash='dashboard'");
   await until("q('#db-run')?.value===history.state.research.run && !!q('#db-result svg')");
@@ -268,8 +288,11 @@ try {
   // Start with the original strategy dates and use a user-selected synthetic bar only.
   await ev("location.hash='backtest?key=TW-2330'");
   await until("!q('#backtest').hidden&&!q('#bt-repair').disabled&&q('#bt-asset').value==='TW-2330'");
-  await ev("q('#bt-start').value='2025-07-31';q('#bt-end').value='2025-08-04';q('#bt-repair').click()");
+  await ev("q('#bt-start').value='2025-07-31';q('#bt-end').value='2025-08-04';q('#bt-fields [value=growth]').checked=true;q('#bt-check').click()");
+  await until("q('#bt-fill') && !q('#bt-check').disabled");
+  await ev("q('#bt-fill').click()");
   await until("!q('#data').hidden&&q('.repair-local')&&q('#dh-results').innerText.includes('帶入策略')");
+  assert.equal(await ev("q('#dh-types [value=facts]').checked"),true);
   await ev("window.savedFile=null;q('.imp-gap').click()");
   await until("window.savedFile?.type.startsWith('text/csv')");
   assert.match(await ev("savedFile.text()"),/2330.*2025-08-01/);
