@@ -18,6 +18,7 @@ async function request(path, data) {
 function setControls() {
   const locked = busy || phase === "running";
   $("start").disabled = locked;
+  $("online-update").disabled = locked || !$("context-notice").hidden || !researchContext.current();
   document.querySelectorAll(".run").forEach(b=>{b.disabled=locked;});
   $("update").disabled = locked || !reportItems.length;
   $("cancel").disabled = busy || phase !== "running";

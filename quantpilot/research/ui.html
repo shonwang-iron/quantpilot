@@ -9,24 +9,46 @@
   <link rel="stylesheet" href="/ui.css?v=__QP_BUILD__">
 </head>
 <body>
-  <header><div class="wrap bar">
+  <aside id="sidebar" aria-label="研究功能">
     <a href="#overview" class="brand"><svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true"><path fill="#50e1c9" d="M1 27V16l7-5v16zm10 0V10l7-5v22zm10-26h7v26h-7z"/><path fill="#11243a" d="M0 21l13-9 5 3 12-9v4l-12 9-5-3-13 9z"/></svg>QuantPilot</a>
-    <button type="button" id="version" aria-haspopup="dialog" aria-controls="guide" disabled
-      title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     <nav id="nav" aria-label="主導覽">
-      <a href="#overview">研究總覽</a><a href="#watch">自選與批次</a><a href="#data">資料管理中心</a><a href="#archive">研究報告</a>
-      <a href="#compare">歷史比較</a><a href="#assistant">AI 分析</a><a href="#decision">決策摘要</a><a href="#dashboard">圖表中心</a><a href="#backtest">策略回測</a><a href="#events">事件研究</a><a href="#tracking">預測追蹤</a><a href="#paper">模擬交易</a><a href="#lab">研究工具</a>
+      <details open>
+        <summary>研究首頁</summary>
+        <a href="#overview"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z"/></svg>研究總覽</a>
+        <a href="#watch"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.3.9-4.6 4.5 1.1 6.2-5.6-3-5.6 3 1.1-6.2-4.6-4.5 6.3-.9z"/></svg>自選與批次</a>
+      </details>
+      <details open>
+        <summary>研究分析</summary>
+        <a href="#archive"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4"/></svg>研究報告</a>
+        <a href="#compare"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16l-4-4 M20 17H4l4 4 M20 7l-4 4 M4 17l4-4"/></svg>歷史比較</a>
+        <a href="#assistant"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4q0 8-8 8 8 0 8 8 0-8 8-8-8 0-8-8z M19 2v6 M16 5h6 M19 16v4 M17 18h4"/></svg>AI 分析</a>
+        <a href="#decision"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H4v16h16V5h-4 M8 3h8v5H8z M8 14l3 3 5-6"/></svg>決策摘要</a>
+      </details>
+      <details open>
+        <summary>策略驗證</summary>
+        <a href="#dashboard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v17h17 M8 15v-4 M13 15V5 M18 15V8"/></svg>圖表中心</a>
+        <a href="#backtest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2"/></svg>策略回測</a>
+        <a href="#events"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v15H4z M8 3v5 M16 3v5 M4 11h16 M8 15h3 M8 18h6"/></svg>事件研究</a>
+        <a href="#lab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1l-6-10V3 M8 15h8"/></svg>研究工具</a>
+      </details>
+      <details open>
+        <summary>持續追蹤</summary>
+        <a href="#tracking"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18l6-7 4 3 8-9 M14 5h7v7"/></svg>預測追蹤</a>
+        <a href="#paper"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h14a2 2 0 0 1 2 2v11H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13 M21 11h-6v4h6z"/></svg>模擬交易</a>
+      </details>
+      <a href="#data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0"/></svg>資料管理中心</a>
+    </nav>
+    <div class="maintenance" role="group" aria-label="說明與維護">
       <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
         </svg>功能介紹
       </button>
-    </nav>
-    <div class="row service-actions">
-      <button id="restart" disabled>重新啟動服務</button>
-      <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
+      <button type="button" id="restart" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7 M4 4v6h6"/></svg>重新啟動服務</button>
+      <button type="button" id="version" aria-haspopup="dialog" aria-controls="guide" disabled
+        title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     </div>
-  </div></header>
+  </aside>
   <div class="wrap">
     <noscript>請啟用 JavaScript 後重新載入研究中心。</noscript>
     <div id="service-notice" role="status" class="card row">
@@ -35,8 +57,23 @@
     </div>
   </div>
   <main class="wrap" hidden>
-    <div class="row heading title"><h1 id="title">研究總覽</h1>
-      <div class="row"><button id="refresh" class="secondary">重新整理</button><button id="new-study">＋ 新增研究</button></div>
+    <header class="bar">
+      <button type="button" id="menu-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收合功能選單">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z M9 4v16 M5.5 8h1 M5.5 12h1"/></svg>
+      </button>
+      <div class="desk-context">
+        <div><small>研究標的</small><strong id="desk-asset">尚未選擇</strong></div>
+        <div><small>快照行情日</small><span id="desk-date">—</span></div>
+        <div><small>資料版本</small><span id="desk-version">—</span></div>
+      </div>
+      <div class="row desk-actions">
+        <button id="refresh" class="secondary" title="只重讀已儲存的本機研究"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7 M4 4v6h6"/></svg>重讀本機資料</button>
+        <button id="online-update" class="secondary" disabled title="確認後連網更新目前標的，不使用付費 AI"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 17H7a4 4 0 1 1 0-8 6 6 0 0 1 11.7.5A4 4 0 0 1 17 17h-1 M12 11v10 M9 18l3 3 3-3"/></svg>線上更新</button>
+        <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
+      </div>
+    </header>
+    <div class="row heading title"><h1 id="title" tabindex="-1">研究總覽</h1>
+      <button id="new-study">＋ 新增研究</button>
     </div>
     <p id="active-environment" class="quality-warn" hidden></p>
     <p class="muted" id="context-label" hidden></p>
@@ -638,6 +675,7 @@
           <div class="row">
             <button type="button" class="secondary" id="release-refresh">重新檢查</button>
             <button type="button" id="release-backup" disabled>建立資料庫備份</button>
+            <button type="button" class="secondary" id="release-transfer">前往資料管理中心備份與轉移</button>
           </div>
           <small>備份存於 quant_output/backups，請一併保存 SQLite 與 JSON。研究快照需另行備份。還原至新目錄的指令請見 RESEARCH.md。</small>
         </details>
