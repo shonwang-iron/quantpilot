@@ -24,14 +24,12 @@ const dataHealth=(()=>{
     const text=period==="custom"?"自訂區間最多十年。":period==="strategy"?
       (cfg?"已帶入策略回測 "+cfg.start+" 至 "+cfg.end+"。":"預設採最近 252 個開市日，可由策略回測帶入設定。"):
       "近期區間以各標的最新研究日為迄日。";
-    el("hint").textContent=text+"依交易所當地日期，含起訖日，暖機另計。僅列候查範圍，不抓取或寫入資料。";
+    el("hint").textContent=text+"依交易所當地日期，含起訖日，暖機另計。健檢不連網，確認範圍後可另存日線補足版本。";
   }
-  function fromStrategy(cfg){
+  function fromStrategy(cfg,check=false){
     if(!cfg.strategies.length)throw Error("請先選擇回測策略。");
-    strategy={};
-    for(const k of ["key","stamp","start","end","strategies","slow","rsiDays","bandDays","signalDays","lookback","skip","hybrids"])
-      if(cfg[k]!==undefined)strategy[k]=cfg[k];
-    incoming=true;
+    strategy=cfg;
+    incoming=check?"repair":"health";
     location.hash=researchContext.href("data",{key:cfg.key,stamp:cfg.stamp});
   }
   function targets(){
@@ -101,7 +99,7 @@ const dataHealth=(()=>{
     }
     return section;
   }
-  function render(result){
+  function render(result,id,index){
     const card=element("article",undefined,"card");
     const prices=result.groups.find(g=>g.kind==="prices"),s=result.sample;
     const count=result.groups.reduce((sum,g)=>sum+g.requests,0);
@@ -119,6 +117,8 @@ const dataHealth=(()=>{
     stat("候查區間",count+" 段","同類連續日期合併估算");
     stat("外部請求","0 次","只讀本機，實際補取量未定");
     card.append(stats);
+    if(result.repair)card.append(gapRepair.options(result,id,index));
+    else if(prices)card.append(p("此快照沒有可補足的股票或 ETF 日線缺口。未核實、衝突與其他資料類型請另行核對。"));
     if(prices){
       card.append(p("連續樣本依迄日前最後一筆有效收盤價回推，可早於所選起日。成交量另行核對，補足後需重新驗證。"));
       const warm=element("details",undefined,"dh-category");
@@ -149,6 +149,7 @@ const dataHealth=(()=>{
   function load(){
     transferDesk.load();
     setOptions(el("key"),latestItems().map(i=>[i.key,symbolName(i)]),researchContext.value.key);
+    const check=incoming==="repair";
     if(incoming){
       el("scope").value="one";el("period").value="strategy";el("mode").value="gaps";
       for(const box of types())box.checked=box.value==="prices";
@@ -168,6 +169,7 @@ const dataHealth=(()=>{
     };
     reset();
     taskCenter.load();
+    if(check)el("form").requestSubmit();
   }
   return {load,fromStrategy,activeConfig,render};
 })();

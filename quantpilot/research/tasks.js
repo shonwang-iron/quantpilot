@@ -7,7 +7,7 @@ const taskCenter=(()=>{
   const labels={running:"執行中",paused:"已暫停",pausing:"暫停中",interrupted:"已中斷",cancelling:"取消中",
     cancelled:"已取消",completed:"已結束",success:"成功",conflict:"衝突",skipped:"略過",failed:"失敗"};
   const active=state=>["running","pausing","cancelling"].includes(state);
-  const title=job=>job.kind==="health"?"區間健檢":"交換檔比對";
+  const title=job=>job.kind==="repair"?"日線補足":job.kind==="health"?"區間健檢":"交換檔比對";
   let version=0, timer, current=null, showing=true;
   function remember(id){
     try{if(id)sessionStorage.setItem(key,id);return sessionStorage.getItem(key);}catch{return null;}
@@ -50,7 +50,8 @@ const taskCenter=(()=>{
     table(job);
   }
   async function results(job,v){
-    if(job.kind!=="health"||!showing)return;
+    if(job.kind==="import"||!showing)return;
+    const repair=job.kind==="repair";
     const fragment=document.createDocumentFragment();
     let count=0, errors=0;
     for(const [index,r] of job.items.entries()){
@@ -59,13 +60,17 @@ const taskCenter=(()=>{
         if(r.error)throw Error(r.error);
         const result=await post("result",{id:job.id,index});
         if(v!==version||!showing)return;
-        fragment.append(dataHealth.render(result));count++;
+        fragment.append(repair?gapRepair.result(result):dataHealth.render(result,job.id,index));count++;
       }catch(e){
         fragment.append(element("p",r.key+" · "+e.message,"card quality-warn"));errors++;
       }
     }
     if(v!==version||!showing)return;
     $("dh-results").replaceChildren(fragment);
+    if(repair){
+      $("dh-status").textContent=errors?"補足失敗，請核對任務明細":count?"補足重驗完成":"補足尚未完成";
+      return;
+    }
     $("dh-status").textContent=(job.state==="completed"?"健檢完成 ":"已核對 ")+count+" 檔"+(errors?" · 無法核對 "+errors+" 檔":"");
   }
   function describe(job){
@@ -131,7 +136,11 @@ const taskCenter=(()=>{
       e.preventDefault();showing=true;
       update("status",{id:el("find").value.trim()});
     };
-    for(const op of ["pause","resume","cancel","retry"])el(op).onclick=()=>update(op,{id:current.id});
+    for(const op of ["pause","resume","cancel","retry"])el(op).onclick=()=>{
+      const online=current.public&&["resume","retry"].includes(op);
+      if(online&&!confirm("此任務包含 Yahoo Finance 公開區間補取，確認再次連網？"))return;
+      update(op,{id:current.id,confirmPublic:online});
+    };
     el("log").onclick=async()=>{
       try{
         const log=await post("log",{id:current.id});
@@ -141,5 +150,5 @@ const taskCenter=(()=>{
     el("import").onclick=importFiles;
     update("list");
   }
-  return {load,clearResults,running:()=>active(current?.state),start:(options,items)=>update("start",{options,items})};
+  return {load,clearResults,repair:data=>update("repair",data),open:id=>update("status",{id}),running:()=>active(current?.state),start:(options,items)=>update("start",{options,items})};
 })();

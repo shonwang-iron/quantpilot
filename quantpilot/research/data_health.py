@@ -5,7 +5,7 @@ import json
 import re
 
 from ..quant.strategies import LABELS, hybrid
-from . import completion, health_observations as obs, history, market, quality, refresh, sessions
+from . import completion, event_inputs, health_observations as obs, history, market, quality, refresh, sessions
 
 MODES = {"gaps": (obs.GAP, obs.UNSAMPLED), "stale": (obs.OLD,), "revisions": (obs.CONFLICT,)}
 DEFAULT = dict(strategies=["hold", "dca", "ma"], slow=20)
@@ -191,6 +191,9 @@ def read_inputs(root, request):
     if not isinstance(key,str) or not isinstance(stamp,str):
         raise ValueError("請指定本機最新研究")
     obj = completion.exchange(root, dict(key=key, stamp=stamp, op="inspect"), packet_only=True, include_report_date=True)
+    local, _ = event_inputs.read(root, key)
+    if local:
+        obj["data"]["signals"] = local
     obj["asof"] = obj.pop("reportDate") or obj["cutoff"]
     prior = previous(root, obj) if request.get("mode")=="revisions" else None
     return obj, prior

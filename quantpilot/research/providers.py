@@ -185,13 +185,21 @@ def resolve(query, client):
             "cik": (found or {}).get("cik_str"), "fund": None}
 
 
-def yahoo_prices(asset, client, *, retry=False):
+def yahoo_prices(asset, client, *, retry=False, window=None):
     ticker = asset.get("ticker") or asset["symbol"] + (".TW" if asset["market"] == "TW" else "")
     host = "query2" if retry else "query1"
+    period = "range=10y"
+    if window:
+        first, last = window
+        begin = sessions.boundary(first, asset["market"], close=False)
+        end = sessions.boundary(last, asset["market"])
+        period = f"period1={int(begin.timestamp())}&period2={int(end.timestamp())+1}"
     url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/" +
-           urllib.parse.quote(ticker) + "?range=10y&interval=1d&events=div%2Csplits")
+           urllib.parse.quote(ticker) + "?"+period+"&interval=1d&events=div%2Csplits")
     result = client.json(url)["chart"]["result"][0]
     meta = result["meta"]
+    if window and (not meta.get("currency") or not meta.get("symbol")):
+        raise ValueError("區間行情缺代號或幣別")
     if meta.get("currency") and meta["currency"] != ("TWD" if asset["market"] == "TW" else "USD"):
         raise ValueError("行情幣別與市場不符")
     if meta.get("symbol") and meta["symbol"].upper() != ticker.upper():

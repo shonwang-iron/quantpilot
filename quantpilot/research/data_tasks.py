@@ -8,7 +8,7 @@ import time
 import uuid
 
 from ..quant import catalog
-from . import task_steps, transfer, transfer_catalog
+from . import gap_repair, task_steps, transfer, transfer_catalog
 
 LIMIT = 32 * 1024**2
 OUTCOMES = ("success", "skipped", "conflict", "failed")
@@ -108,7 +108,8 @@ class TaskCenter:
         if job is self.current and self.started:
             i, start = self.started
             rows[i]["elapsed"] += time.monotonic()-start
-        return dict(summary(job), items=rows, elapsed=sum(r["elapsed"] for r in rows))
+        return dict(summary(job), items=rows, public=job["kind"] == "repair" and job["options"]["public"],
+                    elapsed=sum(r["elapsed"] for r in rows))
 
     def result(self, job, i):
         if type(i) is not int or not 0 <= i < len(job["items"]):
@@ -120,6 +121,36 @@ class TaskCenter:
         if catalog.digest(result) != row["digest"]:
             raise ValueError("暫存校驗失敗，請重新建立任務")
         return result
+
+    def repair(self, folder, data):
+        parent = self.read(data.get("id"))
+        if parent["kind"] != "health":
+            raise ValueError("請先選擇健檢結果")
+        result = self.result(parent, data.get("index"))
+        plan = result.get("repair")
+        if not plan or plan["fingerprint"] != data.get("fingerprint"):
+            raise ValueError("缺少相符的補件範圍，請重新健檢")
+        public = data.get("public") is True
+        if public and data.get("confirmPublic") is not True:
+            raise ValueError("連網補取公開區間前請另行確認")
+        items = data.get("files", [])
+        if (not isinstance(items, list) or len(items)>20 or not all(isinstance(x,dict) for x in items)
+                or sum(len(str(x.get("content","")).encode()) for x in items)>16*1024**2):
+            raise ValueError("每批補件上限 20 檔、合計 16 MiB")
+        files = []
+        for i, item in enumerate(items):
+            staged = task_steps.stage_input(folder, i, item, repair=True)
+            if staged.get("invalid"):
+                raise ValueError(staged["invalid"])
+            files.append(staged)
+        key, stamp = result["key"], result["stamp"]
+        request = dict(parent["options"], key=key, stamp=stamp)
+        job = prepare(folder, dict(op="start", items=[dict(key=key, stamp=stamp)]))
+        job.update(kind="repair", options=dict(plan=plan, files=files, public=public, request=request,
+                                               parent=parent["id"], index=data["index"]))
+        job["items"][0].update(source="本機快照"+(f"、指定 {len(files)} 檔" if files else "")+
+                               ("、Yahoo Finance" if public else ""), start=plan["start"], end=plan["end"])
+        return job
 
     def exchange(self, data):
         with self.lock:
@@ -137,13 +168,13 @@ class TaskCenter:
                     except (ValueError, KeyError, TypeError, OSError):
                         continue
                 return dict(jobs=jobs)
-            if op in ("start", "import"):
+            if op in ("start", "import", "repair"):
                 if self.current:
                     raise ValueError("已有執行中任務，請先暫停或等待結束")
                 folder = self.folder(uuid.uuid4().hex)
                 folder.mkdir(parents=True)
                 try:
-                    job = prepare(folder, data)
+                    job = self.repair(folder, data) if op == "repair" else prepare(folder, data)
                 except Exception:
                     for path in folder.glob("*.input"):
                         path.unlink()
@@ -155,6 +186,11 @@ class TaskCenter:
                 return self.view(job)
             if op == "result":
                 return self.result(job, data.get("index"))
+            if op == "template":
+                result = self.result(job, data.get("index"))
+                if job["kind"] != "health" or not result.get("repair"):
+                    raise ValueError("請先選擇有日線缺口的健檢")
+                return gap_repair.template(result, result["repair"]["days"])
             if op == "log":
                 view = self.view(job)
                 for r in view["items"]:
@@ -173,6 +209,9 @@ class TaskCenter:
                 return self.view(job)
             if self.current:
                 raise ValueError("請先等待執行中任務停止")
+            if (op in ("resume","retry") and job["kind"] == "repair" and job["options"]["public"]
+                    and data.get("confirmPublic") is not True):
+                raise ValueError("公開來源續傳或重試前請再次確認連網")
             if op == "resume" and job["state"] in ("paused", "interrupted", "cancelled"):
                 return self.launch(job, op)
             if op == "retry" and job["state"] == "completed":
@@ -217,7 +256,10 @@ class TaskCenter:
         step("讀取本機檔案", error="")
         if row.get("invalid"):
             raise ValueError(row["invalid"])
-        if job["kind"] == "health":
+        if job["kind"] == "repair":
+            result, info, verify = gap_repair.process(self.root, folder, job["options"], step)
+            result.update(parent=job["options"]["parent"], index=job["options"]["index"])
+        elif job["kind"] == "health":
             result, info, verify = task_steps.health(self.root, row, job["options"], step)
         else:
             result, info, verify = task_steps.compare(self.root, row, folder / f"{i}.input", step)
@@ -228,6 +270,9 @@ class TaskCenter:
         step("重驗")
         if catalog.digest(transfer.load(path)) != digest:
             raise ValueError("暫存重驗失敗")
+        if job["kind"] == "repair":
+            # The worker performs the final write under the same lock as cancellation.
+            return dict(info, digest=digest, commit=verify)
         verify()
         return dict(info, digest=digest)
 
@@ -248,7 +293,8 @@ class TaskCenter:
                     if self.stop.wait(wait):
                         raise Stopped
                     continue
-                message = "檔案忙碌或無法讀寫，請核對權限與可用空間"
+                message = ("公開來源無法讀取，請核對連線或改用離線補件" if row["stage"] == "讀取公開區間"
+                           else "檔案忙碌或無法讀寫，請核對權限與可用空間")
             except ValueError as exc:
                 message = str(exc)[:240]
             except Exception:
@@ -281,6 +327,12 @@ class TaskCenter:
                 with self.lock:
                     if self.stop.is_set():
                         raise Stopped
+                    commit = info.pop("commit", None)
+                    if commit:
+                        try:
+                            commit()
+                        except (ValueError, OSError) as exc:
+                            info = dict(outcome="failed", error=str(exc)[:240])
                     row["elapsed"] += time.monotonic()-self.started[1]
                     self.started = None
                     row.update(info)

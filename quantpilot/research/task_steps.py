@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 
 from ..quant import catalog
-from . import data_health, quality, transfer, transfer_catalog
+from . import data_health, gap_repair, quality, transfer, transfer_catalog
 from .health_observations import CONFLICT, GAP, KINDS
 
 
@@ -13,7 +13,11 @@ def health(root, row, options, step):
     request = dict(options, key=row["key"], stamp=row["stamp"])
     packet, prior = data_health.read_inputs(root, request)
     fingerprint = catalog.digest([packet, prior])
-    result = data_health.inspect(packet, request, datetime.now(timezone.utc), prior, step=step)
+    now = datetime.now(timezone.utc)
+    result = data_health.inspect(packet, request, now, prior, step=step)
+    plan = gap_repair.scope(packet, result, now)
+    if plan and plan["days"]:
+        result["repair"] = dict(plan, fingerprint=fingerprint)
     groups = result["groups"]
     conflicts = sum(g["counts"][CONFLICT] for g in groups)
     info = dict(start=result["start"], end=result["end"], records=sum(len(g["calendar"]) for g in groups),
@@ -97,7 +101,7 @@ def compare(root, row, path, step):
     return result, info, verify
 
 
-def stage_input(folder, index, item):
+def stage_input(folder, index, item, *, repair=False):
     """Store only exchange files. One malformed upload must not drop the batch."""
     name, content = item.get("name"), item.get("content")
     if (not isinstance(name, str) or not 0 < len(name) <= 180 or "/" in name or "\\" in name
@@ -109,7 +113,10 @@ def stage_input(folder, index, item):
         if len(content.encode()) > 8 * 1024**2:
             raise ValueError("單檔上限 8 MiB")
         doc = json.loads(content.lstrip("\ufeff"))
-        if not isinstance(doc, dict) or doc.get("format") != "quantpilot.exchange.v1":
+        formats = ["quantpilot.exchange.v1"]
+        if repair:
+            formats.append("quantpilot.repair.v1")
+        if not isinstance(doc, dict) or doc.get("format") not in formats:
             raise ValueError("請使用區間交換 JSON，完整備份請用試還原")
         transfer_catalog.check_text(catalog.encode(doc))
         row["inputHash"] = catalog.digest(doc)
