@@ -40,10 +40,62 @@ try {
   });
   await call("Runtime.enable");
   await call("Page.enable");
+  await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
   await call("Page.navigate",{url:url+"/#overview"});
   await until("document.querySelectorAll('#instrument option').length===4&&!document.querySelector('#version').disabled");
   await ev("window.q=s=>document.querySelector(s);true");
   const keys=["TW-2330","US-AAPL","TW-0050","US-SPX"];
+  // Desktop sidebar, context and local-only actions. Use real keys for focus handling.
+  assert.equal(await ev("document.querySelectorAll('#nav a').length"),13);
+  assert.equal(await ev("q('#menu-toggle')?.getAttribute('aria-expanded')"),"true");
+  const keypress=async(key,code)=>{
+    for(const type of ["keyDown","keyUp"])await call("Input.dispatchKeyEvent",{
+      type,key,code:key,windowsVirtualKeyCode:code,text:type==="keyDown"&&key==="Enter"?"\r":""
+    });
+  };
+  await ev("q('#instrument').value='TW-2330';q('#instrument').onchange();q('#menu-toggle').click()");
+  assert.equal(await ev("q('#sidebar').hidden"),true);
+  assert.equal(await ev("getComputedStyle(q('.bar')).position"),"sticky");
+  await ev("window.beforeReload=true");
+  await call("Page.reload");
+  await until("!window.beforeReload && document.querySelector('#instrument')?.options.length===4");
+  await ev("window.q=s=>document.querySelector(s);q('#menu-toggle').focus()");
+  assert.equal(await ev("q('#menu-toggle').getAttribute('aria-expanded')"),"false");
+  await keypress("Enter",13);
+  await until("document.activeElement===q('#nav [aria-current=page]')");
+  await keypress("Escape",27);
+  assert.equal(await ev("q('#sidebar').hidden && document.activeElement===q('#menu-toggle')"),true);
+  await ev("q('#menu-toggle').click()");
+  assert.equal(await ev("getComputedStyle(q('#sidebar')).position"),"fixed");
+  assert.deepEqual(await ev("Array.from(document.querySelectorAll('#nav a'),a=>a.hash.slice(1)).sort()"),
+    await ev("Object.keys(pages).sort()"));
+  for(const page of ["backtest","tracking","paper","data"]){
+    assert.equal(await ev(`!!q('#nav a[href="#${page}"]').offsetHeight`),true);
+    await ev(`q('#nav a[href="#${page}"]').click()`);
+    await until(`!q('#${page}').hidden && q('#nav a[aria-current=page]').hash==='#${page}'`);
+    assert.equal(await ev("document.activeElement.id"),"title");
+    assert.equal(await ev("q('#desk-asset').textContent.includes('2330')"),true);
+    await layout();
+  }
+  await ev("q('#nav a[href=\"#tracking\"]').closest('details').open=false;history.back()");
+  await until("!q('#paper').hidden && q('#nav a[aria-current=page]').closest('details').open");
+  await ev("location.hash='backtest?key=TW-0050'");
+  await until("q('#desk-asset').textContent.includes('0050') && !q('#bt-check').disabled");
+  assert.equal(await ev("q('#desk-date').textContent===researchContext.current().latest.quoteDate"),true);
+  assert.match(await ev("q('#desk-version').innerText"),/快照/);
+  await ev("window.beforeHash=location.hash;q('#menu-toggle').click();q('#menu-toggle').click()");
+  assert.equal(await ev("location.hash===beforeHash"),true);
+  await ev(`window.savedFetch=window.fetch;window.requests=[];
+    window.fetch=(path,options)=>{requests.push(path);return savedFetch(path,options)};
+    window.savedConfirm=window.confirm;window.confirm=msg=>{window.onlinePrompt=msg;return false};
+    q('#online-update').click();window.confirm=savedConfirm;q('#refresh').click()`);
+  await until("requests.includes('/api/reports') && requests.includes('/api/watchlist')");
+  assert.match(await ev("window.onlinePrompt"),/0050/);
+  assert.equal(await ev("requests.some(p=>p==='/api/run'||p==='/api/batch')"),false);
+  await ev("window.fetch=savedFetch;q('#version').click();q('#release-health').open=true;q('#release-transfer').click()");
+  await until("!q('#guide').open && !q('#data').hidden && q('#tr-card').open");
+  await ev("q('#tr-card').open=false;location.hash='overview'");
+  await until("!q('#overview').hidden");
   const views=[];
   for(const width of [1440,375]){
     await call("Emulation.setDeviceMetricsOverride",{width,height:width===375?812:960,deviceScaleFactor:1,mobile:width===375});
@@ -167,6 +219,7 @@ try {
   assert.equal(await ev("q('#bt-start').value"),"2025-08-12");
   assert.deepEqual(await ev("Array.from(document.querySelectorAll('#bt-fields [name=strategy]:checked'),b=>b.value)"),["hold","dca"]);
   const ctx=await ev("history.state.research");
+  assert.equal(await ev("q('#desk-version').textContent"),"凍結 "+ctx.version.slice(0,10));
   await ev("location.hash='dashboard'");
   await until("q('#db-run')?.value===history.state.research.run && !!q('#db-result svg')");
   assert.equal(await ev("history.state.research.version"),ctx.version);
@@ -203,6 +256,7 @@ try {
   await until("!q('#context-notice').hidden && q('#dashboard').hidden");
   await ev("location.hash='decision?key=TW-2330&stamp=missing'");
   await until("q('#context-notice').innerText.includes('找不到指定')");
+  assert.equal(await ev("q('#online-update').disabled && q('#desk-date').textContent==='—'"),true);
   // Desktop-only, disposable profile. Capture the downloaded file without touching user Downloads.
   await call("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
   await ev("location.hash='data?key=TW-2330'");
@@ -345,8 +399,8 @@ try {
   assert.deepEqual(errs,[]);
   console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys}));
 } catch(e) {
-  console.error(e.message,errs);
-  if(ws?.readyState===1)console.error(await ev("[location.hash,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));
+  console.error(e.stack,errs);
+  if(ws?.readyState===1)console.error(await ev("[location.hash,document.activeElement?.id,document.querySelector('#menu-toggle')?.ariaExpanded,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));
   if(ws?.readyState===1)console.error(await ev("['error','service-message','overview-content','bt-status','db-result','dc-body','context-notice'].map(id=>document.getElementById(id)?.innerText.slice(0,115))").catch(()=>""));
   process.exitCode=1;
 } finally {

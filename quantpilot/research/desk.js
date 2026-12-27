@@ -26,6 +26,93 @@ const pages = {overview:"研究總覽", watch:"自選與批次", data:"資料管
 // One context per browser history entry. Do not store editor content in URLs.
 const route = () => location.hash.slice(1).split("?")[0];
 const pageKey = () => Object.hasOwn(pages,route()) ? route() : "overview";
+// Sidebar visibility is a browser preference. Routes and research snapshots live in history.
+const deskNavigation=(()=>{
+  let quoteRequest=0;
+  function context(item,active={}){
+    const id=++quoteRequest;
+    const asset=$("desk-asset"), date=$("desk-date"), version=$("desk-version");
+    asset.textContent=asset.title=item?item.key+(item.name&&item.name!==item.key?" "+item.name:""):"尚未選擇";
+    date.textContent=item?.latest?.quoteDate||"—";
+    const stamp=item?formatStamp(item.stamp):"";
+    const short=active.version?"凍結 "+active.version.slice(0,10):item?.latest?"最新快照":"歷史快照";
+    version.textContent=item?short+(active.version?"":" · "+stamp):"—";
+    version.title=item?stamp+(active.version?" · 凍結 "+active.version:""):"";
+    $("online-update").disabled=!item||busy||phase==="running";
+    // Never borrow the latest quote date for an archived report.
+    if(item&&!item.latest){
+      snapshot(item).then(data=>{
+        if(id===quoteRequest)date.textContent=data.quoteDate||"—";
+      }).catch(()=>{if(id===quoteRequest)date.textContent="無法讀取";});
+    }
+  }
+  function mark(page){
+    const nav=$("nav");
+    for(const link of nav.querySelectorAll("a")){
+      const current=link.hash==="#"+page;
+      link.setAttribute("aria-current",current?"page":"false");
+      if(!current)continue;
+      const group=link.closest("details");
+      if(group)group.open=true;
+      // Scroll only the navigation pane, never the report or a restored browser position.
+      const bounds=nav.getBoundingClientRect(), rect=link.getBoundingClientRect();
+      if(rect.top<bounds.top)nav.scrollTop+=rect.top-bounds.top-36;
+      else if(rect.bottom>bounds.bottom)nav.scrollTop+=rect.bottom-bounds.bottom+4;
+    }
+  }
+  function init(){
+    const sidebar=$("sidebar"), toggle=$("menu-toggle"), key=storageKey("qp:sidebar");
+    function display(open){
+      sidebar.hidden=!open;
+      toggle.setAttribute("aria-expanded",String(open));
+      toggle.title=open?"收合功能選單":"展開功能選單";
+      toggle.setAttribute("aria-label",toggle.title);
+    }
+    function change(open){
+      display(open);
+      try{localStorage.setItem(key,open?"open":"closed");}catch{}
+      if(open){
+        for(const group of $("nav").querySelectorAll("details"))group.open=true;
+        mark(pageKey());
+        $("nav").querySelector('[aria-current="page"]').focus({preventScroll:true});
+      }else toggle.focus({preventScroll:true});
+    }
+    let preference;
+    try{preference=localStorage.getItem(key);}catch{}
+    display(preference?preference==="open":window.innerWidth>1090);
+    toggle.onclick=()=>change(sidebar.hidden);
+    sidebar.addEventListener("keydown",e=>{
+      if(e.key==="Escape"){e.preventDefault();change(false);}
+    });
+    sidebar.addEventListener("click",e=>{
+      const link=e.target.closest("a");
+      if(!link||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+      const focusTitle=()=>$("title").focus({preventScroll:true});
+      if(location.hash===link.hash)focusTitle();
+      else window.addEventListener("hashchange",focusTitle,{once:true});
+      if(window.innerWidth<=1090)display(false);
+    });
+    $("online-update").onclick=()=>{
+      const item=researchContext.current();
+      if(!item||busy||phase==="running"||!$("context-notice").hidden)return;
+      if(confirm("連網重新取得 "+item.key+" 的公開資料並另存研究快照？本次不使用付費 AI。"))
+        runSymbols([codeOf(item)],false);
+    };
+    $("release-transfer").onclick=()=>{
+      $("guide").close();
+      if(pageKey()!=="data"){
+        history.pushState({showTransfer:true,research:researchContext.value},"","#data");
+        navigate();
+      }
+      if(!$("data").hidden){
+        $("tr-card").open=true;
+        $("tr-card").querySelector("summary").focus({preventScroll:true});
+        $("tr-card").scrollIntoView({block:"start"});
+      }
+    };
+  }
+  return {init,mark,context};
+})();
 const researchContext = (()=>{
   let active={};
   const fields=["key","stamp","run","version","basis","study"];
@@ -40,6 +127,7 @@ const researchContext = (()=>{
     const same=item.key===active.key&&item.stamp===active.stamp;
     active={...(same?active:{}),key:item.key,stamp:item.stamp,...patch};
     $("instrument").value=item.key;
+    deskNavigation.context(item,active);
     const url=location.hash.includes("?")?href(pageKey()):location.href;
     history.replaceState({research:active,showTransfer:pageKey()==="data"&&history.state?.showTransfer},"",url);
     const label=$("context-label");
@@ -61,7 +149,7 @@ const researchContext = (()=>{
     const notice=$("context-notice");
     notice.replaceChildren();notice.hidden=true;
     $("context-label").hidden=true;
-    if(!reportItems.length){active={};return true;}
+    if(!reportItems.length){active={};deskNavigation.context(null);return true;}
     const target=item||latestItems()[0];
     let message="";
     if(explicit&&(!wanted.key||(wanted.basis&&!["close","adjusted"].includes(wanted.basis))))
@@ -73,6 +161,7 @@ const researchContext = (()=>{
             !["股票","ETF"].includes(latestItems().find(i=>i.key===target.key)?.latest.type))
       message="此功能只支援股票與 ETF，請另選標的。";
     if(message){
+      deskNavigation.context(null);
       notice.hidden=false;
       const picker=element("select");picker.setAttribute("aria-label","切換至可用的最新快照");
       setOptions(picker,[["","選擇最新研究"],...latestItems().filter(i=>["overview","data"].includes(page)||["股票","ETF"].includes(i.latest.type)).map(i=>[i.key,symbolName(i)])]);
@@ -115,12 +204,12 @@ function navigate(scroll=true) {
   const page=pageKey();
   const allowed=researchContext.sync(page);
   $("title").textContent=pages[page];
-  document.querySelectorAll("#nav a").forEach(a=>a.setAttribute("aria-current",a.hash==="#"+page?"page":"false"));
+  deskNavigation.mark(page);
   document.querySelectorAll(".view").forEach(v=>v.hidden=!allowed||v.id!==(page==="assistant"?"archive":page));
   $("archive-title").textContent=page==="assistant"?"選擇要交給 AI 分析的報告":"所有報告";
   $("manual").hidden=page!=="assistant" || !target || target.url!==researchContext.current()?.url;
   $("pending-section").hidden=!["overview","assistant"].includes(page)||!$("pending").childElementCount;
-  if(!allowed)return;
+  if(!allowed){if(scroll)window.scrollTo(0,0);return;}
   const ready=page==="overview"?drawOverview():null;
   if(page==="compare"){
     const key=researchContext.value.key;
@@ -443,7 +532,7 @@ async function drawOverview() {
   const item=latestItems().find(v=>v.key===$("instrument").value);
   actions.replaceChildren(); $("instrument").hidden=!item;
   if(!item){root.replaceChildren(element("p","輸入股票或 ETF 代號，完成第一份研究後即可查看總覽。","card"));return;}
-  actions.append(favorite(codeOf(item)),updateButton(codeOf(item)),button("決策摘要",()=>decisionPage.open(item)),button("手動 AI 分析",()=>openManual(item)),link(item));
+  actions.append(favorite(codeOf(item)),button("決策摘要",()=>decisionPage.open(item)),button("手動 AI 分析",()=>openManual(item)),link(item));
   root.replaceChildren(element("p","讀取 "+item.key+" 研究快照…","muted"));
   setControls();
   try {
@@ -734,6 +823,7 @@ async function drawCompare(){
   }catch(error){if(id===compareVersion)root.append(element("p",error.message,"error"));}
 }
 function initDesk(){
+  deskNavigation.init();
   initGuide();
   try{document.documentElement.dataset.theme=localStorage.getItem(storageKey("qp:theme"))||"light";}catch{}
   $("theme").onclick=()=>{
