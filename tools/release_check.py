@@ -93,6 +93,7 @@ def chart_server():
     """Keep full chart fixtures independent of the legacy and migration checks."""
     from quantpilot.research.ui import Server
     from tests.test_event_studies import ResearchTests, benchmark
+    from tests.test_research_history import TW, document
     case = ResearchTests()
     try:
         case.setUp()
@@ -102,6 +103,16 @@ def chart_server():
         doc = json.loads(path.read_text(encoding="utf8"))
         doc["asset"]["name"] = "測試用產業代理"
         path.write_text(json.dumps(doc), encoding="utf8")
+        # Separate asset to exercise missing volume, payment and publication even without a bar gap.
+        path = case.root / "TW-2454" / case.stamp
+        path.mkdir(parents=True)
+        doc = document(dict(TW, symbol="2454"))
+        data = doc["research"]["data"]
+        next(r for r in data["prices"] if r["date"]=="2025-08-05")["volume"] = 0
+        data["sources"][0]["actions"] = [dict(date="2025-08-05", kind="dividends", value=2)]
+        data["facts"] = [dict(metric="eps",period="2025-06-30",unit="元/股",value=1)]
+        (path/"report.json").write_text(json.dumps(doc), encoding="utf8")
+        (path/"dashboard.html").touch()
         with Server(("127.0.0.1", 0), case.root) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()

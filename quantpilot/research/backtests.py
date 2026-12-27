@@ -179,6 +179,8 @@ def prepare(obj, cfg, ma, training=None):
         raise ValueError("入金金額最多兩位小數")
     evidence, missing = {}, {}
     if ma:
+        if unpaid and "drip" in cfg["strategies"]:
+            missing["drip"] = "股息缺入帳日，請核對公司行動後再投入"
         deps = {k for tree in trees.values() for k in hybrid.keys(tree) if k in signals.LABELS}
         if factors.NAME in cfg["strategies"]:
             deps.update(signals.LABELS)

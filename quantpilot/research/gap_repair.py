@@ -6,23 +6,24 @@ from datetime import datetime, timezone
 from ..quant import catalog
 from ..quant.catalog import frozen
 from . import backtests, data_health, market, providers, quality, transfer
-from . import health_observations as obs, repair_sources as sources
+from . import health_observations as obs, repair_sources as sources, verified_inputs
 
 
 def scope(packet, result, now):
     prices = next((g for g in result["groups"] if g["kind"] == "prices"), None)
-    if not prices or packet["asset"]["type"] not in ("股票", "ETF"):
+    kinds = [g["kind"] for g in result["groups"] if g["kind"] in ("prices","actions","facts")]
+    if not kinds or packet["asset"]["type"] not in ("股票", "ETF"):
         return None
     region = packet["asset"]["market"]
-    days = [day for day,state,_ in prices["calendar"] if state == obs.GAP]
+    days = [day for day,state,_ in prices["calendar"] if state == obs.GAP] if prices else []
     first = result["start"]
-    if result["customStrategy"]:
+    if prices and result["customStrategy"]:
         first = min([first]+[w["start"] for w in result["warmup"] if w["start"]])
         index = obs.price_index(packet)
         days.extend(day for day in obs.days(first, result["start"]) if day < result["start"]
                     and obs.price_cell(day, region, index, now)[0] == obs.GAP)
     blocks = sources.groups(days, region)
-    return dict(days=sorted(days), ranges=[[b[0], b[-1]] for b in blocks], start=first,
+    return dict(kinds=kinds,strategy=result["customStrategy"],days=sorted(days), ranges=[[b[0], b[-1]] for b in blocks], start=first,
                 end=result["end"], currency=packet["asset"]["currency"], limit=sources.MAX_PUBLIC)
 
 
@@ -46,7 +47,9 @@ def strategy_checks(root, packet, request, check):
     cfg = request.get("strategy")
     if not cfg:
         # Without user parameters, check only the available price and warmup history.
-        prices = next(g for g in check["groups"] if g["kind"] == "prices")
+        prices = next((g for g in check["groups"] if g["kind"] == "prices"), None)
+        if not prices:
+            return []
         # A freshness warning is not a missing historical bar. Keep actual quality flags.
         index = obs.price_index(packet)
         now = datetime.now(timezone.utc)
@@ -170,7 +173,8 @@ def process(root, folder, options, step):
         if catalog.digest(doc) != item["inputHash"]:
             raise ValueError("補件暫存已變更，請重新選檔")
         files.append((item["source"],doc))
-    local = list(sources.local_sources(root, packet, wanted, warnings))
+    entries = verified_inputs.candidates(root,packet,plan)
+    local = list(sources.local_sources(root, packet, wanted, warnings)) if wanted else []
     candidates = defaultdict(list)
     for row, ref in [*sources.file_sources(files, packet, wanted), *local]:
         candidates[row["date"]].append((row, ref))
@@ -181,6 +185,11 @@ def process(root, folder, options, step):
     if scope(packet, before, now)["days"] != plan["days"]:
         raise ValueError("缺漏範圍有變動，請重新健檢")
     updated = amended(packet, selected, refs) if selected else packet
+    if conflicts and entries:
+        warnings.append("同批日線有衝突，暫緩套用原件補件。")
+    updated, applied, skipped = verified_inputs.apply(updated, [] if conflicts else entries, plan, now)
+    before_inputs = verified_inputs.audit(packet,plan,templates=False)
+    after_inputs = verified_inputs.audit(updated,plan,templates=False)
     after = data_health.inspect(updated, request, now)
     remaining = scope(updated, after, now)["days"]
     if any(g["kind"] == "prices" and g["counts"][obs.OLD] for g in after["groups"]):
@@ -193,22 +202,25 @@ def process(root, folder, options, step):
     strategies = strategy_checks(root, updated, request, after)
     for item, old in zip(strategies, prior):
         item["before"] = old["reason"]
-    version = catalog.digest(updated) if selected else None
+    version = catalog.digest(updated) if selected or applied else None
     result = dict(key=packet["key"], stamp=packet["stamp"], version=version, publicCalls=calls,
+                  beforeInputs=before_inputs, afterInputs=after_inputs, applied=applied, skipped=skipped,
                   before=len(wanted), remaining=remaining, added=sorted(selected), evidence=refs,
                   reasons=reasons, conflicts=conflicts, warnings=warnings, strategies=strategies,
                   configured=bool(request.get("strategy")), config=request.get("strategy"), beforeSample=before["sample"], sample=after["sample"],
                   template=template(dict(packet,repair=plan),remaining) if remaining else None)
-    info = dict(records=len(wanted), gaps=len(remaining), conflicts=len(conflicts), added=len(selected),
-                outcome="conflict" if conflicts else "success" if selected else "skipped")
+    info = dict(records=len(wanted)+len(entries), gaps=len(remaining)+len(after_inputs["volume"])+len(after_inputs["payments"]),
+                conflicts=len(conflicts), added=len(selected)+len(applied),
+                outcome="conflict" if conflicts else "success" if version else "skipped")
 
     def commit():
         for i, item in enumerate(options["files"]):
             if catalog.digest(transfer.load(folder / f"{i}.input")) != item["inputHash"]:
                 raise ValueError("指定檔案暫存在重驗時變動，請重新選檔")
         current = baseline(root, request, plan["fingerprint"])
-        if catalog.digest(current) != stamp or catalog.digest(local) != catalog.digest(
-                list(sources.local_sources(root, current, wanted, []))):
+        if (catalog.digest(current) != stamp or
+                catalog.digest(entries)!=catalog.digest(verified_inputs.candidates(root,current,plan)) or
+                wanted and catalog.digest(local)!=catalog.digest(list(sources.local_sources(root,current,wanted,[])))):
             raise ValueError("來源在處理期間異動，請重新健檢")
         if version:
             freeze(root, updated, version)

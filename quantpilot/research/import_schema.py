@@ -2,6 +2,7 @@
 from datetime import date, datetime
 import math
 import re
+from urllib.parse import urlsplit
 
 from . import availability, industry, sessions
 
@@ -9,9 +10,9 @@ KINDS = dict(prices="日線", actions="公司行動", facts="財報", etf="ETF �
              nav="基金淨值", index="指數", industry="產業序列", news="新聞與事件")
 COMMON = "market symbol source url file_id obtained version_id"
 SCHEMAS = {
-    "prices":"date product open high low close currency basis volume volume_unit adjusted factor action_check",
-    "actions":"date kind amount currency ratio payment_date reinvest",
-    "facts":"period metric value unit published_at available_at revised_at",
+    "prices":"date product open high low close currency basis volume volume_unit adjusted factor action_check reviewed",
+    "actions":"date kind amount currency ratio payment_date reinvest reviewed",
+    "facts":"period start metric value unit published_at available_at revised_at reviewed",
     "etf":"date component weight published_at complete available_at",
     "fees":"date metric value unit",
     "nav":"date value currency return_basis",
@@ -49,6 +50,8 @@ FIELDS = {
     "ratio":("分割比例","條件必填","新股數 ÷ 舊股數，亦可填 2:1","2","split_ratio"),
     "payment_date":("入帳日","條件必填","股息再投入時必填","2025-08-15","pay_date"),
     "reinvest":("再投入","選填","是或否","否","股息再投入"),
+    "reviewed":("已核對原件","選填","是或否。補量、股息及財報需核對官方原件、網址、文件編號、版本及取得時間","否",""),
+    "start":("期間起日","選填","成長策略須提供單季起日 YYYY-MM-DD","2025-04-01","period_start"),
     "period":("報告期","必填","YYYY-MM-DD、YYYY-MM 或 YYYY-Qn","2025-Q2","期間|期末日"),
     "metric":("指標","必填","指標或費率名稱","營收","指標名稱"),
     "value":("數值","必填","依單位或報酬口徑","2.4","值|費率|淨值|點位"),
@@ -127,7 +130,7 @@ def normalize(kind, raw, now):
         error("file_id","請提供來源網址或檔案識別碼")
 
     times = {}
-    for k in ("date","payment_date","published","event_date"):
+    for k in ("date","start","payment_date","published","event_date"):
         if k in row:
             try:
                 if date.fromisoformat(row[k]).isoformat() != row[k]:
@@ -197,7 +200,7 @@ def normalize(kind, raw, now):
         except ValueError:
             error(k,"請填有效數字")
             row.pop(k)
-    for k in ("complete","reinvest"):
+    for k in ("complete","reinvest","reviewed"):
         if k in row:
             flags = {"是":True,"否":False,"true":True,"false":False,"1":True,"0":False}
             if row[k].lower() not in flags:
@@ -260,4 +263,31 @@ def normalize(kind, raw, now):
             error("return_basis","請填價格或含息")
     elif kind == "news" and not any(row.get(k) for k in ("text","title","summary")):
         error("text","請提供內文、標題或摘要")
+    if kind=="facts" and period and row.get("start","")>period:
+        error("start","期間起日不得晚於報告期末")
+    if row.get("reviewed") and market in ("TW","US"):
+        for k in ("url","file_id","version_id","obtained"):
+            require(k)
+        if row.get("url") and "url" not in errors and not primary_link(row):
+            error("url","原件須來自同市場交易所、公開資訊觀測站、SEC 或支援的公司官網")
+        if kind=="facts":
+            require("available_at")
+            if not availability.units(row,market):
+                error("unit","回測補件須使用指標對應單位及市場幣別")
+        if kind=="actions" and row.get("kind")=="dividends":
+            paid = require("payment_date")
+            if paid and "obtained" in times and paid > local(times["obtained"]):
+                error("payment_date","入帳證據取得時須已實際支付")
+        if kind=="prices" and (row.get("volume_unit") not in ("股","單位") or
+                               not row.get("volume") or not row["volume"].is_integer()):
+            error("volume","核對成交量需正整數股或單位，不自動換算張數")
     return row, errors
+
+
+def primary_link(row):
+    """Scope manual review to known original hosts. A hostname alone never confirms content."""
+    host = urlsplit(row["url"]).hostname or ""
+    domains = ("sec.gov","nyse.com","nasdaq.com") if row["market"]=="US" else ("twse.com.tw","tpex.org.tw")
+    if (row["market"],row.get("symbol")) == ("TW","2330"):
+        domains += ("tsmc.com",)
+    return any(host==domain or host.endswith("."+domain) for domain in domains)

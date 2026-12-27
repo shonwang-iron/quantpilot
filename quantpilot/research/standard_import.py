@@ -46,7 +46,7 @@ def identity(kind, row):
 
 
 def comparable(kind,row):
-    excluded = {"version_id","revised_at","published_at","available_at","action_check","factor","basis"}
+    excluded = {"version_id","revised_at","published_at","available_at","action_check","factor","basis","reviewed"}
     if kind=="prices":
         excluded.add("product")
     return {k:row[k] for k in schema.SCHEMAS[kind].split() if k in row and k not in excluded}
@@ -101,6 +101,24 @@ def snapshot(root, key, kind):
     return obj.get("type"),rows
 
 
+def supplemental(kind, row, old):
+    """Only supply missing fields. Existing prices, payment dates and values are protected."""
+    if not row.get("reviewed"):
+        return False
+    if kind=="prices":
+        return (old.get("volume") in (None,0) and row.get("currency")==old.get("currency")
+                and all(row.get(k)==old.get(k) for k in ("open","high","low","close"))
+                and ("adjusted" not in row or row["adjusted"]==old.get("adjusted")))
+    if kind=="actions":
+        return (row.get("kind")=="dividends" and not old.get("payment_date")
+                and row.get("amount")==old.get("amount") and row.get("currency")==old.get("currency"))
+    if kind=="facts":
+        return (row.get("unit")==old.get("unit") and row.get("value")==old.get("value")
+                and (not old.get("start") or row.get("start")==old["start"])
+                and not old.get("historical_available_at") and not old.get("reviewed"))
+    return False
+
+
 def classify(root, kind, records):
     known, types = defaultdict(list), {}
     valid = [r for r in records if not r["errors"]]
@@ -130,7 +148,10 @@ def classify(root, kind, records):
     for ident, group in grouped.items():
         prior = known.get(ident, [])
         first = group[0]
-        different = any(comparable(kind,r["row"])!=comparable(kind,first["row"]) for r in group)
+        # An identical value with contradictory evidence must not be resolved by file order.
+        reviewed = any(r["row"].get("reviewed") for r in group)
+        different = any((r["row"]!=first["row"] if reviewed else
+                         comparable(kind,r["row"])!=comparable(kind,first["row"])) for r in group)
         for r in group:
             row = r["row"]
             value = comparable(kind,row)
@@ -140,7 +161,16 @@ def classify(root, kind, records):
                 state, why = "duplicate",f"與第 {first['line']} 列重複"
             elif not prior:
                 state, why = "add",""
-            elif any(value==comparable(kind,old) for _,old in prior):
+            elif all(supplemental(kind,row,old) for _,old in prior):
+                changes = {"prices":("volume",),"actions":("payment_date",),
+                           "facts":("published_at","available_at","version_id","start")}[kind]
+                source,old = prior[0]
+                r["previous"] = dict(version=source,changes={k:[old.get(k),row.get(k)] for k in changes
+                                                             if old.get(k)!=row.get(k)})
+                state,why = "add","補充原件證據，待健檢重驗"
+            elif any(value==comparable(kind,old) for _,old in prior) and not (
+                    kind=="facts" and row.get("reviewed") and row.get("revised_at")
+                    and all(row["version_id"]!=old.get("version_id") for _,old in prior)):
                 state, why = "duplicate","與既有資料重複"
             else:
                 source, old = prior[0]
@@ -202,6 +232,8 @@ def trial(root, data, kind, *, profile=None):
                     errors["market"]="與來源設定市場不符"
                 if profile["symbol"] and row.get("symbol")!=profile["symbol"]:
                     errors["symbol"]="與來源設定代號不符"
+                if row.get("reviewed"):
+                    errors["reviewed"]="自訂來源不可自行確認原件，請核對原件後以標準檔案匯入"
                 # Never accept self-declared official status from a custom feed.
                 trust="使用者提供" if profile["type"]=="local" else "第三方"
                 row["source"]=trust+" · "+profile["name"]
@@ -236,7 +268,9 @@ def trial(root, data, kind, *, profile=None):
             raise ValueError("試匯已過期、內容改變或無可新增列，請重新試匯並確認")
         return save(root,approval,conditions,accepted,changes)
     reference = sum(not (row.get("url") and row.get("available_at") and row.get("version_id")) for row in accepted)
-    return dict(approval=approval,counts={k:counts[k] for k in LABELS},total=len(records),
+    if kind=="facts":
+        reference = sum(not row.get("reviewed") for row in accepted)
+    return dict(reviewed=sum(bool(r.get("reviewed")) for r in accepted),approval=approval,counts={k:counts[k] for k in LABELS},total=len(records),
                 reference=reference,preview=preview,issues=issues,changes=changes[:30],headers=headers,
                 problemRows=[dict(line=r["line"],raw=r["raw"]) for r in records if r.get("state")!="add" or r["errors"]])
 

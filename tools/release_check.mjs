@@ -118,6 +118,39 @@ async function verifyCharts(){
   await ev("q('#bt-result-strategy').selectedIndex=0;q('#bt-result-strategy').onchange();location.hash='dashboard'");
   await until("!q('#dashboard').hidden && q('#db-strategy')?.value==='hold' && !!q('#db-result article')");
 }
+async function verifyInputs(){
+  await ev("location.hash='data?key=TW-2454'");
+  await until("!q('#data').hidden && q('#dh-key').value==='TW-2454' && !q('#dh-run').disabled");
+  await ev(`q('#dh-period').value='custom';q('#dh-period').dispatchEvent(new Event("input",{bubbles:true}));
+    q('#dh-start').value='2025-08-04';q('#dh-end').value='2025-08-29';
+    q('#dh-types [value=actions]').checked=q('#dh-types [value=facts]').checked=true;q('#dh-run').click()`);
+  await until("q('.input-actions') && q('.input-prices') && q('.input-facts summary')");
+  assert.equal(await ev("!!q('.repair-panel input[type=file]')"),false);
+  assert.match(await ev("q('.input-facts').textContent"),/1 ／ 1.*缺發布日/);
+  await ev("window.downloaded=null;q('.input-actions').click()");
+  await until("window.downloaded?.type.startsWith('text/csv')");
+  assert.match(await ev("downloaded.text()"),/reviewed.*2454.*2025-08-05.*股息/s);
+  await ev(`(()=>{const files=new DataTransfer();
+    const data={market:"TW",symbol:"2454",date:"2025-08-05",kind:"股息",amount:2,currency:"TWD",payment_date:"2025-08-12",
+      source:"合成驗收",url:"https://mops.twse.com.tw/fixture",file_id:"receipt-01",version_id:"v1",
+      obtained:"2025-08-13T10:00:00+08:00",reviewed:"是"};
+    files.items.add(new File([JSON.stringify([data])],"receipt.json"));
+    q('#imp-file').files=files.files;q('#imp-file').onchange();})()`);
+  await until("!q('#imp-preview').disabled");
+  await ev("q('#imp-preview').click()");
+  await until("!q('#imp-confirm').disabled");
+  assert.match(await ev("q('#imp-note').textContent"),/原件核對 1 列/);
+  await ev("q('#imp-confirm').click()");
+  await until("q('#imp-history').options.length===1");
+  await ev("q('#imp-card').open=false;q('.repair-local').click()");
+  await until("q('.repair-open')");
+  assert.match(await ev("q('.repair-result').textContent"),/股息缺入帳日1 → 0 日/);
+  assert.match(await ev("q('.repair-result').textContent"),/receipt-01/);
+  await ev("q('.input-evidence summary').click()");
+  assert.match(await ev("q('.input-evidence').innerText"),/2025-08-13T10:00:00/);
+  await ev("q('.input-evidence summary').click()");
+  await layout();
+}
 async function layout(){
   const errors=await ev(`["html","#guide[open]","#release-panel:not([hidden])"].filter(selector=>{
     const el=document.querySelector(selector);
@@ -138,6 +171,7 @@ try {
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
   await verifyCharts();
+  await verifyInputs();
   await call("Page.navigate",{url:url+"/#overview"});
   await until("document.querySelectorAll('#instrument option').length===4&&!document.querySelector('#version').disabled");
   await ev("window.q=s=>document.querySelector(s);true");

@@ -356,6 +356,12 @@
           <button id="imp-guide" class="secondary">下載欄位說明</button>
           <button id="imp-gaps" class="secondary" disabled>下載缺口 CSV</button>
         </div>
+        <details class="dh-category" id="imp-proof" hidden>
+          <summary>如何讓補件用於回測？</summary>
+          <p>先比對原件與標的，再於每個核對完成的資料列填寫 reviewed 為「是」，並提供來源、官方 HTTPS 網址、文件識別碼、版本及含時區的取得時間。系統離線檢查格式、網域和資料一致性，原件內容由你確認。</p>
+          <p>台股支援證交所、公開資訊觀測站、櫃買中心與 2330 公司官網，美股支援 SEC、NYSE 與 Nasdaq。自訂來源不能自行標記為已核對。</p>
+          <p>補量需與原始開高低收相符，單位用股或單位。股息須核對除息日、金額、幣別及實際入帳日。財報填 published_at、available_at，修訂另填 revised_at。成長策略需單季起日 start，以及 revenue、net_income、operating_margin、operating_cash_flow。不可用下載時間代替發布時間。</p>
+        </details>
         <p class="muted" id="imp-range">在下方健檢結果選擇「下載缺口 CSV」，即可帶入缺漏日期。</p>
         <details class="dh-category">
           <summary>欄位規格與範例</summary>

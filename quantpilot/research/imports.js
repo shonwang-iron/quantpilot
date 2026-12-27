@@ -26,8 +26,8 @@ const importDesk=(()=>{
     const keys=fields().map(f=>f.key), rows=[keys];
     if(gaps){
       const dateKey=keys.includes("date")?"date":keys.includes("period")?"period":"published";
-      for(const day of scope.days){
-        const values={...defaults(),market:scope.key.slice(0,2),symbol:scope.key.slice(3),[dateKey]:day};
+      for(const [i,day] of scope.days.entries()){
+        const values={...defaults(),market:scope.key.slice(0,2),symbol:scope.key.slice(3),[dateKey]:day,...scope.prefill?.[i]};
         rows.push(keys.map(k=>values[k]??""));
       }
     }
@@ -42,6 +42,7 @@ const importDesk=(()=>{
   function guide(){
     const rows=fields().map(f=>[f.key,f.label,f.rule,f.unit,f.example]);
     const headers=["欄位","中文名稱","需求","單位與填寫說明","範例"];
+    el("proof").hidden=!["prices","actions","facts"].includes(kind());
     el("fields").replaceChildren(modelTable(headers,rows));
     el("guide").onclick=()=>csv("fields-"+kind(),[headers,...rows]);
     for(const k of names)el(k).parentElement.hidden=!fields().some(f=>f.key===k);
@@ -93,7 +94,8 @@ const importDesk=(()=>{
     el("stats").textContent="共 "+data.total+" 列　可新增 "+c.add+"　重複 "+c.duplicate+"　衝突 "+c.conflict+"　拒收 "+c.rejected;
     el("note").textContent="預覽前 8 列。只會另存可新增列，原始檔另行保留。"+
       (["facts","etf","industry","news"].includes(kind())?"其中 "+data.reference+" 列缺歷史證據，僅供參考。":"")+
-      (kind()==="prices"?"完成後請執行日線健檢與補足，另核對還原價、量單位、取得時間及公司行動。":"");
+      (data.reviewed?"已標記原件核對 "+data.reviewed+" 列，另存後請在健檢結果按「一鍵補足資料」重驗。":"")+
+      (kind()==="prices"?"新日線另須核對還原價、量單位、取得時間及公司行動。":"");
     const used=fields().filter(f=>data.preview.some(p=>p.row[f.key]!==undefined));
     el("preview-table").replaceChildren(modelTable(["列","狀態",...used.map(f=>f.label)],
       data.preview.map(r=>[r.line,r.state,...used.map(f=>String(r.row[f.key]??""))])));
@@ -181,14 +183,16 @@ const importDesk=(()=>{
     try{await (ready??=initialize());}
     catch(e){el("error").textContent=e.message;ready=null;}
   }
-  function gapButton(result,group){
-    const days=group.kind==="prices"&&result.repair?result.repair.days:group.calendar.filter(r=>r[1]==="缺漏").map(r=>r[0]);
-    const button=element("button","下載缺口 CSV · "+days.length+" 列","secondary imp-gap");
+  function gapButton(result,group,prefill){
+    const days=prefill?prefill.map(r=>r.date||r.period):
+      group.kind==="prices"&&result.repair?result.repair.days:group.calendar.filter(r=>r[1]==="缺漏").map(r=>r[0]);
+    const title=prefill?{prices:"成交量",actions:"入帳日",facts:"財報發布"}[group.kind]:"下載缺口";
+    const button=element("button",title+" CSV · "+days.length+" 列",prefill?"secondary input-"+group.kind:"secondary imp-gap");
     button.type="button";button.disabled=!days.length;
     button.onclick=async()=>{
       await load();
       if(!ready||el("kind").disabled)return;
-      scope={days,key:result.key,kind:group.kind};
+      scope={days,key:result.key,kind:group.kind,prefill};
       el("card").open=true;el("kind").value=group.kind;
       el("file").value="";
       for(const k of names)el(k).value="";

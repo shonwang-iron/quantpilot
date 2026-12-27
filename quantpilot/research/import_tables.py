@@ -48,10 +48,6 @@ def adapt(doc, kind):
             output.append(row)
             continue
         values = dict(base, **row)
-        if isinstance(row.get("evidence"), dict):
-            for k in ("url","source","obtained","published_at"):
-                if k in row["evidence"]:
-                    values.setdefault(k,row["evidence"][k])
         if kind=="actions" and "value" in row:
             name = "ratio" if row.get("kind")=="splits" else "amount"
             values.setdefault(name,row["value"])
@@ -97,6 +93,15 @@ def read(name, text, kind):
             raise ValueError("展開資料後超過 24 MiB，請拆檔")
         transfer_catalog.check_text(serialized)
         cells = {k:v for k,v in obj.items() if not isinstance(v,(list,dict))}
+        evidence = obj.get("evidence")
+        if isinstance(evidence,dict):
+            for key in ("url","source","obtained","published_at","available_at","revised_at","version_id","file_id"):
+                if evidence.get(key) is None:
+                    continue
+                if isinstance(evidence[key],(list,dict)) or (key in cells and cells[key]!=evidence[key]):
+                    error = "原件證據與資料欄位矛盾或格式不符，請核對 "+key
+                else:
+                    cells[key] = evidence[key]
         for key in cells:
             if not key.strip() or len(key)>120 or (len(headers)>=100 and key not in headers):
                 raise ValueError("欄名不可留空或過長，每檔最多 100 欄")

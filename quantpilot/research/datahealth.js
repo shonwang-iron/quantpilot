@@ -24,7 +24,7 @@ const dataHealth=(()=>{
     const text=period==="custom"?"自訂區間最多十年。":period==="strategy"?
       (cfg?"已帶入策略回測 "+cfg.start+" 至 "+cfg.end+"。":"預設採最近 252 個開市日，可由策略回測帶入設定。"):
       "近期區間以各標的最新研究日為迄日。";
-    el("hint").textContent=text+"依交易所當地日期，含起訖日，暖機另計。健檢不連網，確認範圍後可另存日線補足版本。";
+    el("hint").textContent=text+"依交易所當地日期，含起訖日，暖機另計。健檢不連網，可核對日線、成交量、股息和財報原件，確認後另存回測版本。";
   }
   function fromStrategy(cfg,check=false,kinds=["prices"]){
     if(!cfg.strategies.length)throw Error("請先選擇回測策略。");
@@ -91,7 +91,7 @@ const dataHealth=(()=>{
     if(result.mode==="revisions")section.append(p(result.previous?
       "與前版 "+formatStamp(result.previous)+" 比對 "+g.compared+" 個共同日期或期別，差異 "+g.changed+" 筆。差異須再核實。":
       "沒有前版快照可比對，僅顯示本版衝突。","quality-warn"));
-    if(g.counts["缺漏"]||g.kind==="prices"&&result.repair)section.append(importDesk.gapButton(result,g));
+    if(g.counts["缺漏"]||g.kind==="prices"&&result.repair?.days.length)section.append(importDesk.gapButton(result,g));
     if(g.calendar.length)section.append(heat(g));
     if(g.ranges.length){
       const rows=[...g.ranges].sort((a,b)=>Number(b.selected)-Number(a.selected));
@@ -119,7 +119,7 @@ const dataHealth=(()=>{
     stat("外部請求","0 次","只讀本機，實際補取量未定");
     card.append(stats);
     if(result.repair)card.append(gapRepair.options(result,id,index));
-    else if(prices)card.append(p("此快照沒有可補足的股票或 ETF 日線缺口。未核實、衝突與其他資料類型請另行核對。"));
+    else if(prices)card.append(p("區間內沒有待補的日線或成交量。其他品質警示請逐項核對。"));
     if(prices){
       card.append(p("連續樣本依迄日前最後一筆有效收盤價回推，可早於所選起日。成交量另行核對，補足後需重新驗證。"));
       const warm=element("details",undefined,"dh-category");
