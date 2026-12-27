@@ -139,6 +139,14 @@ class Environments:
         return dict(id=ident,root=str(root),preferences=prefs)
 
 
+def date_of(kind,row,region):
+    if kind=="news":
+        return day_of(row.get("published_at") or row.get("published"), region)
+    if kind in ("facts","industry"):
+        return availability.period_end(row.get("period"))
+    return quality.day(row.get("date"))
+
+
 def exchange(root, request):
     """Filtered observations, never a restorable environment or a database dump."""
     key, stamp = request.get("key"), request.get("stamp")
@@ -165,13 +173,7 @@ def exchange(root, request):
         "etf":[dict(date=ref.get("event_date") or ref.get("published"),holdings=fund.get("holdings",[]),
                     evidence=ref)] if ref else [],
     }
-    def date_of(kind,row):
-        if kind=="news":
-            return day_of(row.get("published_at") or row.get("published"), region)
-        if kind in ("facts","industry"):
-            return availability.period_end(row.get("period"))
-        return quality.day(row.get("date"))
-    result = {k:[r for r in rows[k] if start<=(date_of(k,r) or "")<=end] for k in kinds}
+    result = {k:[r for r in rows[k] if start<=(date_of(k,r,region) or "")<=end] for k in kinds}
     payload = dict(format="quantpilot.exchange.v1",restorable=False,notice="區間交換檔，不可用於完整復原",
                    key=key,stamp=stamp,start=start,end=end,currency=asset["currency"],data=result)
     transfer_catalog.check_text(catalog.encode(payload))

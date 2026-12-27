@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import paper, portable, transfer
+from . import data_tasks, paper, portable, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -259,6 +259,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.environments = transfer.Environments(root)
         self.root = self.environments.root
+        self.data_tasks = data_tasks.TaskCenter(self.root)
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
@@ -270,6 +271,11 @@ class Server(ThreadingHTTPServer):
         except Exception:
             self.server_close()
             raise
+
+    def server_close(self):
+        if hasattr(self, "data_tasks"):
+            self.data_tasks.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -375,8 +381,8 @@ class Handler(BaseHTTPRequestHandler):
         op = data.get("op")
         if op=="status":
             return self.json(200, env.status())
-        if server.jobs.status()["phase"]=="running" or server.lab_lock.locked() or server.backtests.running():
-            return self.json(409, {"error":"請等待研究、回測與研究工具結束"})
+        if server.jobs.status()["phase"]=="running" or server.lab_lock.locked() or server.backtests.running() or server.data_tasks.running():
+            return self.json(409, {"error":"請等待研究、回測、資料任務與研究工具結束"})
         if op=="exchange":
             return self.json(200, transfer.exchange(server.root, data))
         if data.get("confirm") is not True:
@@ -392,6 +398,7 @@ class Handler(BaseHTTPRequestHandler):
             result = env.activate(data)
             server.token, server.root, server.bundle = token, root, bundle
             server.jobs, server.backtests = jobs, tests
+            server.data_tasks = data_tasks.TaskCenter(root)
             return self.json(200, result)
         if op!="export":
             raise ValueError("不支援的備份操作")
@@ -447,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(403, {"error":"請求驗證失敗"})
                 self.connection.settimeout(60)
                 return self.upload(length,token,path)
-            limit = {"/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
+            limit = {"/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
                      "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
@@ -481,6 +488,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if token!=self.server.token or self.server.restart_requested:
                     return self.json(409, {"error": "服務或環境已變更，請重新載入"})
+                if path=="/api/data-tasks":
+                    return self.json(200, self.server.data_tasks.exchange(data))
                 if path=="/api/transfer":
                     return self.transfer(data)
                 if path == "/api/events":

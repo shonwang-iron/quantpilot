@@ -152,5 +152,5 @@ const transferDesk=(()=>{
     el("exchange").onclick=()=>action(exchange);
     action(()=>refresh(el("target").value));
   }
-  return {load};
+  return {load,save};
 })();

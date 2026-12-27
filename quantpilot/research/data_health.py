@@ -147,7 +147,7 @@ def summarize(obj, kind, cells, old, mode, end, today):
                 calendar=[[d,"修訂" if d in changed else cells[d][0],cells[d][1]] for d in sorted(cells)])
 
 
-def inspect(obj, request, now, prior=None):
+def inspect(obj, request, now, prior=None, *, step=None):
     kinds, mode = request.get("kinds", ["prices"]), request.get("mode", "gaps")
     if (not isinstance(kinds,list) or not 1<=len(kinds)<=len(obs.KINDS)
             or any(not isinstance(k,str) or k not in obs.KINDS for k in kinds) or len(set(kinds))!=len(kinds)
@@ -159,8 +159,12 @@ def inspect(obj, request, now, prior=None):
     if not isinstance(config, dict) or config and (config.get("key"),config.get("stamp"))!=(obj["key"],obj["stamp"]):
         raise ValueError("回測設定與最新研究不符，請重新選擇")
     start, end = interval(request.get("period","3y"), request, obj, config)
+    if step:
+        step("清洗", start=start, end=end, records=len(obj["data"].get("prices", [])))
     index = obs.price_index(obj)
     before = obs.price_index(prior) if prior else None
+    if step:
+        step("驗證")
     groups = []
     for kind in kinds:
         cells = obs.observations(obj, kind, start, end, now, index)
@@ -182,11 +186,16 @@ def inspect(obj, request, now, prior=None):
                 warmup=warmup(config, region, start, index, now), customStrategy=bool(config))
 
 
-def exchange(root, request):
+def read_inputs(root, request):
     key, stamp = request.get("key"), request.get("stamp")
     if not isinstance(key,str) or not isinstance(stamp,str):
         raise ValueError("請指定本機最新研究")
     obj = completion.exchange(root, dict(key=key, stamp=stamp, op="inspect"), packet_only=True, include_report_date=True)
     obj["asof"] = obj.pop("reportDate") or obj["cutoff"]
     prior = previous(root, obj) if request.get("mode")=="revisions" else None
+    return obj, prior
+
+
+def exchange(root, request):
+    obj, prior = read_inputs(root, request)
     return inspect(obj, request, datetime.now(timezone.utc), prior)

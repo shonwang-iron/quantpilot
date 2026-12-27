@@ -266,6 +266,40 @@
         <p id="dh-hint" class="muted"></p>
         <div class="row"><button id="dh-run" type="submit">開始健檢</button><span id="dh-status" role="status"></span></div>
       </form>
+      <section class="card" id="task-center" aria-labelledby="task-title">
+        <div class="row">
+          <h2 id="task-title">本機任務中心</h2>
+          <select id="task-recent" aria-label="最近任務"></select>
+          <button class="secondary" id="task-refresh">重新整理任務</button>
+        </div>
+        <form class="row" id="task-lookup">
+          <label>任務編號 <input id="task-find" placeholder="貼上完整編號" maxlength="32" required></label>
+          <button class="secondary">找回任務</button>
+        </form>
+        <details class="dh-category">
+          <summary>匯入並比對區間交換檔</summary>
+          <p class="muted">選擇本機最新快照對應的 QuantPilot 交換 JSON。每檔上限 8 MiB，每批上限 16 MiB、200 檔。只暫存及比對，候選資料不會寫入正式版本。</p>
+          <div class="row">
+            <input type="file" multiple accept=".json,application/json" id="task-files" aria-label="區間交換檔">
+            <button id="task-import">開始比對</button><span role="status" id="task-reading"></span>
+          </div>
+        </details>
+        <p id="task-error" class="quality-block" role="alert"></p>
+        <div id="task-body" hidden>
+          <div class="row"><strong id="task-status" role="status"></strong><code id="task-id"></code></div>
+          <progress id="task-progress" aria-label="已結束項目" hidden></progress>
+          <p id="task-summary"></p>
+          <div class="row">
+            <button id="task-pause" class="secondary">暫停</button>
+            <button id="task-resume">續傳</button>
+            <button id="task-cancel" class="secondary">取消任務</button>
+            <button id="task-retry" class="secondary">只重試失敗項目</button>
+            <button id="task-log" class="secondary">下載紀錄</button>
+          </div>
+          <p class="muted">在階段交界停止，續傳從未完成的檔案開始。每項最多重試兩次。缺口按各檔、各類別累計已確認缺漏日，交換檔只核對本機日線。進度到頂仍須查看失敗與衝突。</p>
+          <div id="task-rows"></div>
+        </div>
+      </section>
       <details class="card" id="tr-card">
         <summary>備份與跨機轉移　<span class="muted">完整 ZIP、試還原、切換環境及區間交換檔</span></summary>
         <p class="muted" id="tr-root"></p>
@@ -642,6 +676,9 @@
         file = "transfer.js";
         await load(file, "__SRI_TRANSFER__");
         if (typeof transferDesk !== "object") throw new Error();
+        file = "tasks.js";
+        await load(file, "__SRI_TASKS__");
+        if (typeof taskCenter !== "object") throw new Error();
         file = "datahealth.js";
         await load(file, "__SRI_DATAHEALTH__");
         if (typeof dataHealth !== "object") throw new Error();
