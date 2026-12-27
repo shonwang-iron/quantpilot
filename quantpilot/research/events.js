@@ -5,10 +5,64 @@ const eventPage=(()=>{
   const pct=x=>Number.isFinite(x)?num(x)+"%":"—";
   const info=t=>element("p",t,"muted");
   const counts=x=>Object.entries(x).map(([k,v])=>k+" "+v).join("、")||"無";
-  let doc,busy=false,started=false,refreshPending=false,edits=new Map();
+  let doc,selectedEvent,busy=false,started=false,refreshPending=false,edits=new Map();
   const drafts=new Map();
   function fold(title,...nodes){
     const d=element("details");d.append(element("summary",title),...nodes);return d;
+  }
+  function evidence(root){
+    const {coverage:c,cycleAudit:a,model:m}=doc,box=panel("產業與新聞覆蓋");
+    box.classList.add("ev-evidence");
+    const tiles=element("div",undefined,"ev-counts");
+    const states=["可分類","未分類","已查無新聞","未採樣","排除或待反應"];
+    for(const state of states){
+      const tile=element("div");
+      tile.append(element("span",state),element("strong",(c.counts[state]||0).toLocaleString("zh-TW")+" 天"));
+      tiles.append(tile);
+    }
+    box.append(info(c.days[0].date+" ～ "+doc.end+" · 依市場當地發布日統計，含休市日。熱度與事件窗另按首次反應交易日計算。"),
+      tiles,info("共 "+m.total+" 筆有效新聞，未分類 "+(m.total-m.scored)+" 筆，人工複核 "+m.reviewed+" 筆。"+
+      "有可分類樣本的日期列入可分類日。只有取樣證據且沒有新聞才記零，未採樣保留空值。"));
+    const pick=element("select"),list=element("div"),pager=element("div",undefined,"row");
+    pick.setAttribute("aria-label","新聞取樣狀態");
+    setOptions(pick,[["","全部日期"],...states.map(s=>[s,s])]);
+    const days=c.days.slice().reverse(),sources=new Map(c.emptyEvidence.map(r=>[r.published,r]));
+    const count=element("span",undefined,"muted");
+    let start=0;
+    const prev=button("上一頁",()=>{start-=30;draw();}),next=button("下一頁",()=>{start+=30;draw();});
+    pager.append(pick,prev,next,count);
+    function draw(){
+      const matches=days.filter(r=>!pick.value||r.state===pick.value),page=matches.slice(start,start+30);
+      prev.disabled=!start;next.disabled=start+30>=matches.length;
+      count.textContent=matches.length?(start+1)+" ～ "+(start+page.length)+" ／ "+matches.length+" 天":"無符合日期";
+      const table=modelTable(["發布日","狀態","有效新聞","可分類","未分類","取樣依據"],page.map(r=>[
+        r.date,r.state,r.count,r.count==null?null:r.scored,r.count==null?null:r.unclassified,
+        r.sampled?"快照或補登紀錄":r.state==="未採樣"?"—":"原始新聞"]));
+      table.querySelectorAll("tr").forEach((tr,i)=>{
+        if(!i)return;
+        const src=sources.get(page[i-1].date);
+        if(src)tr.cells[5].replaceChildren(referenceLink(src.url,src.source+" ／ "+src.file_id));
+      });
+      list.replaceChildren(table);
+    }
+    pick.onchange=()=>{start=0;draw();};draw();
+    const detail=fold("逐日新聞取樣紀錄",pager,list);detail.className="ev-sampling";
+    box.append(detail,element("h3","產業營收年增率 · "+a.stage),info(a.reason));
+    if(a.quarters.length){
+      const table=modelTable(["產業","季末","年增率","發布日","首次反應日","策略可用日","來源與版本"],
+        a.quarters.map(r=>[r.name||"未註明",r.period,pct(r.value),r.date,r.session,r.known,""]));
+      table.classList.add("ev-quarters");
+      table.querySelectorAll("tr").forEach((tr,i)=>{
+        if(!i)return;
+        const r=a.quarters[i-1];
+        tr.cells[6].append(referenceLink(r.url,[r.source,r.version_id].filter(Boolean).join(" ／ ")||"原件"));
+      });
+      box.append(table);
+    }
+    if(a.last&&a.stage==="未評估")box.append(info("上次可判讀的季末 "+a.last.period+" · "+a.last.stage+"，未沿用至目前。"));
+    const link=element("a","前往資料管理中心匯入產業與新聞原件 →");
+    link.href="#data?key="+encodeURIComponent(doc.key);box.append(link);
+    root.append(box);
   }
   function review(root){
     const m=doc.model,box=panel("新聞來源與人工複核");
@@ -24,9 +78,13 @@ const eventPage=(()=>{
     setOptions(group,[["","全部來源類別"],...[...new Set(doc.rows.map(r=>r.group))].map(k=>[k,k])]);
     setOptions(label,[["","全部分類"],...m.labels.map(k=>[k,k])]);
     const save=button("儲存複核",()=>{if(edits.size)run("review",{labels:Object.fromEntries(edits)});});
-    save.disabled=!edits.size;actions.append(group,label,save);
+    const pending=element("select");
+    pending.setAttribute("aria-label","人工複核進度");
+    setOptions(pending,[["","全部進度"],["pending","待複核"],["done","已複核"]]);
+    save.disabled=!edits.size;actions.append(group,label,pending,save);
     function render(){
-      const rows=doc.rows.filter(r=>(!group.value||r.group===group.value)&&(!label.value||r.label===label.value)).reverse();
+      const rows=doc.rows.filter(r=>(!group.value||r.group===group.value)&&(!label.value||r.label===label.value)&&
+        (!pending.value||(pending.value==="done")===!!r.review)).reverse();
       const t=modelTable(["首次反應日","可用日","來源","層級","主題","標題","分類","人工複核"],
         rows.map(r=>[r.session,r.known,r.source,r.tier,r.topic,r.title,r.label,""]));
       t.querySelectorAll("tr").forEach((tr,i)=>{
@@ -43,7 +101,7 @@ const eventPage=(()=>{
       });
       table.replaceChildren(t);
     }
-    group.onchange=label.onchange=render;render();box.append(actions,table);
+    group.onchange=label.onchange=pending.onchange=render;render();box.append(actions,table);
     box.append(fold("逐日熱度與情緒樣本",modelTable(["反應日","討論數","可分類","情緒","前 20 日均量","熱度變化","分組"],
       doc.days.slice().reverse().map(r=>[r.date,r.n,r.scored,num(r.score),num(r.baseline),pct(r.heat),counts(r.groups)]))));
     root.append(box);
@@ -63,13 +121,19 @@ const eventPage=(()=>{
     root.append(box);
   }
   function render(){
-    const root=field("results");root.replaceChildren();
+    const root=field("results");root.replaceChildren();selectedEvent=null;
     if(!doc)return;
     const view=doc.windows.find(w=>w.width===Number(field("width").value));
     const box=panel("事件窗比較 · "+doc.key);
     root.classList.add("research-board");root.chartContext={date:doc.end,sources:{0:doc.key+" · "+(doc.market||"本機日線")+" · "+doc.stamp}};
-    box.append(info(doc.end+" · "+doc.controls+" · "+doc.calendar+" · "+doc.events.length+" 個候選事件。產業控制為自選代理，請核對代表性。"));
-    const heads=["視窗／群組","納入","控制有效","事件前","第 0 日","事件後","後期中位","上漲率","日波動","最差回撤","極端反轉","後期 CAR","校正 p"];
+    box.append(info(doc.end+" · "+doc.calendar+" · "+doc.events.length+" 個候選事件 · 研究版本 "+doc.studyVersion.slice(0,12)));
+    const control=element("div",undefined,"ev-controls");
+    control.append(element("strong",doc.control.label+(doc.proxy?" · "+doc.proxy.key+" ／ "+doc.proxy.stamp:"")),
+      info(doc.control.note+"估計窗取前窗之前最多 120 日，至少 60 筆。"),
+      info("±"+view.width+" 日 · 重疊排除 "+view.rows.filter(r=>r.overlap).length+" 件 · 有效控制 "+view.summary.controlled+
+        " 件 · 非零樣本 "+view.summary.tests+" 件 · "+view.summary.testLimit));
+    box.append(control);
+    const heads=["視窗／群組","納入","控制有效","事件前","第 0 日","事件後","後期中位","上漲率","日波動","最差回撤","極端反轉","事件後 CAR","校正 p"];
     const summary=(label,s)=>[label,s.n,s.controlled,pct(s.before),pct(s.day),pct(s.after),pct(s.median),pct(s.up),pct(s.volatility),pct(s.worst),s.reversal,num(s.car),s.p==null?"—":s.p.toPrecision(3)];
     box.append(modelTable(heads,[...doc.windows.map(w=>summary("±"+w.width+" 日",w.summary)),...Object.entries(view.groups).map(([k,v])=>summary(k,v))]),
       info("目前 ±"+view.width+" 日 · 排除 "+counts(view.skipped)+"。同期財報或營運報導 "+view.rows.filter(r=>r.filings.length).length+" 件。"));
@@ -84,15 +148,21 @@ const eventPage=(()=>{
       modelTable(["指標","筆數","前期","當日","後期"],view.lag.map(r=>[r.measure,r.n,num(r.before),num(r.day),num(r.after)]))));
     const list=view.rows.filter(r=>r.daily?.length);
     const keys=list.map((_,i)=>chartData.eventKey(list,i));
-    if(list.length)analysisPicker(box,"事件前後異常報酬",list.map(r=>[r.session+" · "+r.group+(r.overlap?"（重疊）":""),r]),(slot,r)=>{
+    if(list.length)analysisPicker(box,"事件前後異常報酬",list.map(r=>[r.session+" · "+r.group+(r.overlap?"（重疊）":"")+" · "+r.title,r]),(slot,r)=>{
       if(pageKey()==="events"&&researchContext.value.key===doc.key)
         researchContext.select(researchContext.current(),{event:keys[list.indexOf(r)]});
+      selectedEvent={id:r.eventId,width:view.width,session:r.session,estimation:r.estimation,
+        overlap:r.overlap,filings:r.filings,ar0:r.ar0,windowCAR:r.windowCAR,postCAR:r.car,
+        headers:doc.pathHeaders,rows:r.path};
+      slot.classList.add("ev-path");
       chartReader.event(slot,doc,10,chartData.abnormal(doc,view,r));
-      slot.append(info("估計期 "+r.estimation.join(" · ")+" 筆 · 第 0 日 AR "+num(r.ar0)+" · 事件後 CAR "+num(r.car)+" 個百分點"));
+      slot.append(info("估計期 "+r.estimation[0]+" ～ "+r.estimation[1]+"（"+r.estimation[2]+" 筆） · "+
+        (r.overlap?"重疊，排除於統計":"未重疊")+" · 第 0 日 AR "+num(r.ar0)+" · 全窗 CAR "+num(r.windowCAR)+
+        " · 事件後 CAR "+num(r.car)+" 個百分點"));
     },keys.indexOf(researchContext.value.event));
-    box.append(fold("逐筆事件與控制缺口",modelTable(["日期","群組","標題","重疊","前期","當日","後期","波動","回撤","CAR","同期財報","控制缺口"],
-      view.rows.map(r=>[r.session,r.group,r.title,r.overlap?"是":"否",pct(r.before),pct(r.day),pct(r.after),pct(r.volatility),pct(r.drawdown),num(r.car),r.filings.join("、"),r.controlGap]))));
-    root.append(box);charts(root);review(root);
+    box.append(fold("逐筆事件與控制缺口",modelTable(["日期","群組","標題","重疊","前期","當日","後期","波動","回撤","第 0 日 AR","全窗 CAR","事件後 CAR","估計期與筆數","同期財報","控制缺口"],
+      view.rows.map(r=>[r.session,r.group,r.title,r.overlap?"是":"否",pct(r.before),pct(r.day),pct(r.after),pct(r.volatility),pct(r.drawdown),num(r.ar0),num(r.windowCAR),num(r.car),r.estimation?.join(" ／ "),r.filings.join("、"),r.controlGap]))));
+    root.append(box);evidence(root);charts(root);review(root);
   }
   function rememberWindow(){
     if(pageKey()!=="events"||researchContext.value.key!==field("key").value)return;
@@ -159,7 +229,7 @@ const eventPage=(()=>{
       };
       field("export").onclick=()=>{
         const a=element("a");a.download=doc.key+"-events.json";
-        a.href=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:"application/json"}));
+        a.href=URL.createObjectURL(new Blob([JSON.stringify({...doc,selectedEvent},null,2)],{type:"application/json"}));
         a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
       };
     }

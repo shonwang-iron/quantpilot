@@ -313,7 +313,7 @@
         </div>
         <div class="row"><button id="ev-run">分析事件</button><span id="ev-status" role="status"></span></div>
         <details id="ev-import"><summary>補充時點資料與新聞涵蓋日</summary>
-          <p>使用下方 JSON 補充目前標的的財報、PE／PB、產業及新聞。儲存會建立新的本機版本，保留舊快照。coverage 只列已核對收集完整的交易日。</p>
+          <p>使用下方 JSON 補充目前標的的財報、PE／PB、產業及新聞。儲存會建立新的本機版本，保留舊快照。coverage 只列已核對收集完整的交易日，策略另需可用時間證據。標準匯入的新聞與產業原件另外讀取，不用重複貼上。</p>
           <p class="muted">每筆需有來源、HTTPS 原文、version_id 與含時區的 historical_available_at。僅匯入具歷史佐證的資料。欄位格式請見 RESEARCH.md。</p>
           <textarea id="ev-content" rows="9" aria-label="事件資料 JSON"></textarea>
           <button id="ev-save" class="secondary">另存補充版本</button>
@@ -356,6 +356,13 @@
           <button id="imp-guide" class="secondary">下載欄位說明</button>
           <button id="imp-gaps" class="secondary" disabled>下載缺口 CSV</button>
         </div>
+        <details class="dh-category" id="imp-event-proof" hidden>
+          <summary>如何建立三季產業序列與新聞覆蓋日？</summary>
+          <p>核對原件後填 reviewed 為「是」，保留來源、HTTPS 網址、文件編號、版本、可用及取得時間。發布時間與可用時間請附時區。只供參考的列不進入事件研究。</p>
+          <p>產業序列填同一產業連續三季，期間填 YYYY-Qn 或季末日，指標填「產業營收年增率」，單位填 %。修訂須提供新版本與修訂時間。</p>
+          <p>新聞填原始標題及發布日或時間。確實核對來源整日無新聞時，填發布日、原件資料及 sample_status 為「已查無新聞」，標題及內文留空。未採樣日不要補零。</p>
+          <p>確認另存後開啟事件研究，按「分析事件」查看結果。人工標記只供複核。策略會等待取得與可用時間，收盤後才取得則順延。</p>
+        </details>
         <details class="dh-category" id="imp-etf-proof" hidden>
           <summary>如何用原件試算 ETF 曝險、費率與追蹤誤差？</summary>
           <p>四類都以 ETF 代號匯入。核對原件後逐列填 reviewed 為「是」，提供 HTTPS 原始網址、文件識別碼、版本、發布及取得時間。持股、費率、淨值限對應發行商。指數來源由你核對。</p>

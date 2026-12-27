@@ -5,7 +5,7 @@ import json
 import re
 
 from ..quant.strategies import LABELS, hybrid
-from . import completion, event_inputs, health_observations as obs, history, market, quality, refresh, sessions
+from . import completion, event_inputs, event_stream, health_observations as obs, history, market, quality, refresh, sessions
 
 MODES = {"gaps": (obs.GAP, obs.UNSAMPLED), "stale": (obs.OLD,), "revisions": (obs.CONFLICT,)}
 DEFAULT = dict(strategies=["hold", "dca", "ma"], slow=20)
@@ -175,7 +175,14 @@ def inspect(obj, request, now, prior=None, *, step=None, root=None):
             current = dict(obj, data=dict(obj["data"], etf_history=local["etf_history"]))
         cells = obs.observations(current, kind, start, end, now, index)
         old = obs.observations(prior, kind, start, end, now, before) if prior else {}
-        groups.append(summarize(obj, kind, cells, old, mode, end, today))
+        group = summarize(obj, kind, cells, old, mode, end, today)
+        if kind == "news":
+            cutoff = min(obj.get("asof",obj["cutoff"]),end)
+            rows, _ = event_stream.news(obj["data"],obj["asset"],cutoff)
+            coverage = event_stream.publication_days(obj["data"],rows,region,[start,cutoff])
+            group["sampling"] = coverage["counts"]
+            group["unclassified"] = coverage["unclassified"]
+        groups.append(group)
     # The simulation threshold concerns the full tail ending at the last observed bar.
     # Neither the selected range nor a hypothetical repair is counted as extra history.
     # Simulation uses validated closing levels, independently of executable volume.
@@ -200,6 +207,7 @@ def read_inputs(root, request):
     local, _ = event_inputs.read(root, key)
     if local:
         obj["data"]["signals"] = local
+    event_inputs.attach(root, key, obj["data"])
     obj["asof"] = obj.pop("reportDate") or obj["cutoff"]
     prior = previous(root, obj) if request.get("mode")=="revisions" else None
     return obj, prior

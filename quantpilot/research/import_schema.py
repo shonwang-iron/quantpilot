@@ -19,8 +19,8 @@ SCHEMAS = {
     "fees":"date metric value unit published_at available_at reviewed",
     "nav":"date value currency return_basis benchmark published_at available_at reviewed",
     "index":"date value currency return_basis benchmark published_at available_at reviewed",
-    "industry":"industry period metric value unit published_at available_at revised_at",
-    "news":"published published_at available_at event_date title summary text tags review",
+    "industry":"industry period metric value unit published_at available_at revised_at reviewed",
+    "news":"published published_at available_at event_date title summary text tags review sample_status reviewed",
 }
 KEYS = dict(prices="date", actions="date kind", facts="period metric", etf="date component",
             fees="date metric", nav="date return_basis", index="date return_basis",
@@ -75,6 +75,7 @@ FIELDS = {
     "summary":("摘要","條件必填","無內文時填標題或摘要","發布營收",""),
     "text":("內文","條件必填","內文或標題、摘要","公開公告內容","內容"),
     "tags":("事件標籤","選填","多個標籤以逗號分隔","財報",""),
+    "sample_status":("取樣狀態","選填","僅確認當天查無新聞時填「已查無新聞」，其餘留空","","coverage_status"),
     "review":("人工複核","選填","獨立註記，不視為官方證實","待查",""),
 }
 
@@ -89,6 +90,16 @@ def fields(kind):
             label = "生效日"
         if kind == "fees" and key == "metric":
             example = "年度總費用率"
+        if kind == "industry" and key == "period":
+            example = "2025-Q2"
+        if kind == "industry" and key == "available_at":
+            rule = "條件必填"
+        if kind == "industry" and key == "metric":
+            example = "產業營收年增率"
+        if kind == "industry" and key == "unit":
+            unit, example = "景氣序列使用 %", "%"
+        if kind in ("industry", "news") and key == "reviewed":
+            unit = "核對原件後填是，需網址、文件、版本、可用及取得時間"
         if kind in FUND_TYPES and key == "reviewed":
             unit = "是或否。須核對來源網址、文件編號、版本、發布及取得時間"
         if kind == "prices" and key == "date":
@@ -274,6 +285,11 @@ def normalize(kind, raw, now):
             error("value","淨值或點位須為正數")
         if row.get("return_basis") not in ("價格","含息"):
             error("return_basis","請填價格或含息")
+    elif kind == "news" and row.get("sample_status"):
+        if row["sample_status"] != "已查無新聞" or not row.get("reviewed"):
+            error("sample_status","僅接受核對原件後的「已查無新聞」")
+        if any(row.get(k) for k in ("text","title","summary","event_date","review")):
+            error("sample_status","查無新聞的覆蓋日不得含新聞內文、標題、事件日或分類")
     elif kind == "news" and not any(row.get(k) for k in ("text","title","summary")):
         error("text","請提供內文、標題或摘要")
     if kind=="facts" and period and row.get("start","")>period:
@@ -281,7 +297,18 @@ def normalize(kind, raw, now):
     if row.get("reviewed") and market in ("TW","US"):
         for k in ("url","file_id","version_id","obtained"):
             require(k)
-        if kind in FUND_TYPES:
+        if kind == "industry":
+            require("available_at")
+            if (row.get("metric") not in ("產業營收年增率","營收年增率","revenue_yoy")
+                    or row.get("unit")!="%" or row.get("value",0)<-100):
+                error("metric","景氣序列需產業營收年增率，單位 % 且不得低於 -100")
+            if (not period or industry.quarter(dict(period=period)) is None
+                    or len(row["period"]) == 7 and "-Q" not in row["period"]):
+                error("period","請填 YYYY-Qn 或季末日期，不能用月度序列替代")
+        elif kind == "news":
+            if not row.get("sample_status"):
+                require("title")
+        elif kind in FUND_TYPES:
             require("published_at")
             if kind in ("nav", "index"):
                 require("benchmark")

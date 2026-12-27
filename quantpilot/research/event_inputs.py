@@ -26,6 +26,33 @@ def read(root,key):
     return content,labels
 
 
+def attach(root, key, data):
+    """Keep reviewed import batches separate from editable JSON and frozen reports."""
+    from . import standard_import
+
+    evidence = dict(news=[], series=[], empty=[])
+    market = key[:2]
+    for kind in ("industry", "news"):
+        for batch, row in standard_import.versions(root, kind, key):
+            if row.get("reviewed") is not True:
+                continue
+            base = dict(source=row["source"], url=row["url"], version_id=row["version_id"],
+                        file_id=row["file_id"], batch=batch, obtained=row["obtained"],
+                        historical_available_at=row["available_at"])
+            if kind == "industry":
+                published = row.get("revised_at") or row["published_at"]
+                evidence["series"].append(dict(base, period=availability.period_end(row["period"]),
+                    date=sessions.local_clock(published, market).date().isoformat(), published_at=published,
+                    name=row["industry"], value=row["value"], unit=row["unit"]))
+            elif row.get("sample_status") == "已查無新聞":
+                evidence["empty"].append(dict(base, published=row["published"]))
+            else:
+                evidence["news"].append(dict(base, published=row["published"], title=row["title"],
+                    published_at=row.get("published_at"), kind="一般新聞"))
+    if any(evidence.values()):
+        data["event_batches"] = evidence
+
+
 def validate(doc,key,cutoff):
     if not isinstance(doc,dict) or doc.get("key")!=key or set(doc)-{"key",*GROUPS}:
         raise ValueError("請核對標的及欄位名稱")
@@ -46,6 +73,8 @@ def validate(doc,key,cutoff):
                 raise ValueError("每筆需填來源名稱和 HTTPS 網址")
             if not isinstance(row.get("version_id"),str) or not row["version_id"].strip() or not sessions.local_clock(row.get("historical_available_at"),market):
                 raise ValueError("需有版本 ID 及含時區的歷史可得時間")
+            if any(k in row and not sessions.local_clock(row[k],market) for k in ("obtained","computed_at")):
+                raise ValueError("取得和處理時間需為含時區的時間")
             if group=="facts":
                 if row.get("metric") not in ("revenue","net_income","operating_margin","operating_cash_flow","pe","pb"):
                     raise ValueError("請使用策略支援的財務或估值指標")
@@ -55,11 +84,11 @@ def validate(doc,key,cutoff):
             elif group=="news":
                 if not isinstance(row.get("title"),str) or not row["title"].strip() or not day(row.get("published")) or row["published"]>cutoff:
                     raise ValueError("新聞需有標題和發布日")
-                if set(row)-{"title","url","source","published","published_at","kind","official","version_id","historical_available_at"}:
+                if set(row)-{"title","url","source","published","published_at","kind","official","version_id","historical_available_at","obtained","computed_at"}:
                     raise ValueError("新聞只能包含來源、原始標題、時間、類別、官方標記和版本")
                 if type(row.get("official",False)) is not bool or not isinstance(row.get("kind",""),str):
                     raise ValueError("官方標記或新聞分類有誤")
-                if not event_stream.ready(dict(row,evidence={"url":row["url"]}),market):
+                if not event_stream.ready(dict(row,evidence={"url":row["url"]}),market,check_collection=True):
                     raise ValueError("新聞時點無效")
             else:
                 if (not day(row.get("period")) or not day(row.get("date")) or not row["period"]<=row["date"]<=cutoff

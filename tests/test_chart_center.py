@@ -58,6 +58,10 @@ function read(path,params){
     }
     if(i===10){
       assert.equal(d.rows[d.marker][3],0);
+      const row=events.windows.find(w=>w.width===d.event.width).rows.find(r=>r.eventId===d.event.id);
+      assert.deepEqual(d.rows,row.path);
+      assert.equal(d.rows.at(-1)[2],d.event.windowCAR);
+      assert.equal(d.rows.at(-1)[4],d.event.postCAR);
       const section=chartData.slice(d,2,d.marker);
       assert.deepEqual(section.rows,d.rows.slice(2,d.marker+1));
       assert.equal(section.marker,d.marker-2);

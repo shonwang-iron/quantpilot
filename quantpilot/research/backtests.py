@@ -43,6 +43,7 @@ def packet(root, config):
         local, _ = event_inputs.read(root,key)
         if local:
             obj["data"]["signals"]=local
+        event_inputs.attach(root, key, obj["data"])
     asset = obj["asset"]
     if obj["key"] != key or asset["market"]+"-"+asset["symbol"] != key or asset["type"] not in ("股票", "ETF"):
         raise ValueError("需選擇相符的股票或 ETF 快照")

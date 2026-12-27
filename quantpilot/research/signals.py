@@ -130,8 +130,20 @@ def compile_signals(obj, bars, cfg, training=None, *, cycle_states=None):
     if "mood" in selected:
         rows,_ = stream.news(data,obj["asset"],dates[-1],True)
         days = sorted({r["date"] for r in data["prices"] if r["date"]<=dates[-1] and sessions.verified(r["date"],region)})
-        coverage = data.get("signals",{}).get("coverage",[])
-        for d,r in stream.moods(rows,days,region,coverage,True).items():
+        # A coverage date alone cannot prove when it was known. A late headline
+        # corroborates a monitored session only once the headline is available.
+        monitored = set(data.get("signals", {}).get("coverage", []))
+        empty_at = {}
+        for row in rows:
+            public = row["effective_session"]
+            if public in monitored and public < row["session"]:
+                empty_at.setdefault(public, row["session"])
+        for row in data.get("event_batches", {}).get("empty", []):
+            known = stream.ready(dict(row, evidence={"url":row["url"]}), region, check_collection=True)
+            if known:
+                stamp = row["published"]
+                empty_at[stamp] = min(known, empty_at.get(stamp, known))
+        for d,r in stream.moods(rows,days,region,trusted=True,empty_at=empty_at).items():
             if d<dates[0] or r["score"] is None or r["heat"] is None:
                 continue
             active = r["heat"]>=cfg["heatFloor"]

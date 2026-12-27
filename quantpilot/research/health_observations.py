@@ -2,7 +2,7 @@
 from collections import defaultdict
 from datetime import date, timedelta
 
-from . import availability, holdings, industry, market, quality, sessions
+from . import availability, event_stream, holdings, industry, market, quality, sessions
 
 # Each cell stores a state, a human explanation and a comparable observation.
 # Only common, observed dates are comparable across two research snapshots.
@@ -90,14 +90,14 @@ def event_cells(obj, kind, start, end):
     data, region, cutoff = obj["data"], obj["asset"]["market"], obj["cutoff"]
     actions = kind == "actions"
     ref = market.evidence(data)
-    records = ref.get("actions") if actions else data.get("events")
+    records = ref.get("actions") if actions else event_stream.headlines(data)
     grouped = defaultdict(list)
     for row in records or []:
         stamp = quality.day(row.get("date")) if actions else day_of(row.get("published_at") or row.get("published"), region)
         if stamp and stamp <= cutoff:
             grouped[stamp].append(row)
     meta = coverage(data, kind)
-    sampled = set(meta.get("sampled", []))
+    sampled = set(meta.get("sampled", [])) if actions else event_stream.sampled(data)
     if actions and isinstance(records, list):
         # A history adapter's event list covers its observed sessions, not a gap in that series.
         sampled.update(r["date"] for r in data.get("prices", []) if quality.day(r.get("date")))
@@ -169,7 +169,7 @@ def quarter_cells(obj, kind, start, end):
             elif reason not in ("舊版修訂", "重複"):
                 issues.setdefault(period, (UNKNOWN, reason, None))
     else:
-        rows = (data.get("industry") or {}).get("series", [])
+        rows = [row for key in ("industry","signals","event_batches") for row in (data.get(key) or {}).get("series", [])]
         for row in industry.available_series(rows, cutoff, region):
             if start <= row["period"] <= cutoff:
                 actual[row["period"]].append(("產業營收年增率", row["value"], "%"))

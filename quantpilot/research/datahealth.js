@@ -84,7 +84,11 @@ const dataHealth=(()=>{
     if(g.counts["不適用"]){section.append(p("此類標的不適用。"));return section;}
     if(!g.calendar.length)section.append(p("區間內找不到揭露或期別紀錄，未能核實涵蓋範圍。","quality-warn"));
     if(g.kind==="facts"||g.kind==="industry")section.append(p("按期末日列示，限迄日已可取得的資料。未提供應公布日的季度只列候查。"));
-    if(g.kind==="news")section.append(p("有新聞的日期只代表觀測到事件。沒有明確取樣紀錄的空白日列為未取樣。"));
+    if(g.kind==="news"){
+      section.append(p("有新聞的日期只代表觀測到事件。沒有明確取樣紀錄的空白日列為未取樣。"));
+      if(g.sampling)section.append(p("截至研究日的發布日統計 · "+
+        Object.entries(g.sampling).map(([k,v])=>k+" "+v+" 天").join(" ／ ")+" · 未分類 "+g.unclassified+" 筆"));
+    }
     section.append(p("首末可用日　"+(g.first||"—")+" 至 "+(g.last||"—")+
       (g.age==null?"":"　·　距市場今日 "+g.age+" 天")+"　｜　可核對來源　"+g.source),
       p("相關策略與用途　"+g.impact));
