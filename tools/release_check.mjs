@@ -74,6 +74,10 @@ try {
     await ev(`q('#nav a[href="#${page}"]').click()`);
     await until(`!q('#${page}').hidden && q('#nav a[aria-current=page]').hash==='#${page}'`);
     assert.equal(await ev("document.activeElement.id"),"title");
+    if(page==="backtest"){
+      await until("!q('#bt-next').disabled");
+      assert.equal(await ev("q('#bt-next').getBoundingClientRect().bottom<=innerHeight"),true);
+    }
     assert.equal(await ev("q('#desk-asset').textContent.includes('2330')"),true);
     await layout();
   }
@@ -96,6 +100,47 @@ try {
   await until("!q('#guide').open && !q('#data').hidden && q('#tr-card').open");
   await ev("q('#tr-card').open=false;location.hash='overview'");
   await until("!q('#overview').hidden");
+  // Reading positions belong to one snapshot. Explicit destinations override saved positions.
+  await until("q('#section-jump')?.options.length>=6");
+  await ev("q('#fact-toggle').click()");
+  assert.match(await ev("q('#section-fact').innerText"),/2026-12-18.*來源/);
+  await ev("q('#fact-toggle').click();q('#pin-page').click();q('#nav-search').value='回測';q('#nav-search').dispatchEvent(new Event('input'))");
+  assert.equal(await ev("document.querySelectorAll('#nav a:not([hidden])').length"),1);
+  await ev("q('#nav-search').value='';q('#nav-search').dispatchEvent(new Event('input'));q('#focus-reading').click()");
+  assert.equal(await ev("q('#focus-reading').ariaPressed==='true'&&!q('#sidebar').offsetWidth"),true);
+  await ev("q('#focus-reading').click();q('#section-jump').value='history';q('#section-jump').dispatchEvent(new Event('change'))");
+  await until("scrollY>300&&!q('#to-top').hidden && q('#section-jump').value==='history'");
+  await ev("location.hash='watch'");
+  await until("!q('#watch').hidden");
+  await ev("q('#pinned a').click()");
+  await until("scrollY>300 && q('#section-jump').value==='history'");
+  await ev("q('#instrument').value='TW-2330';q('#instrument').onchange()");
+  await until("q('.overview-head')?.textContent.includes('TW-2330') && q('#section-jump').value==='summary' && scrollY<300");
+  await ev("q('#instrument').value='TW-0050';q('#instrument').onchange()");
+  await until("q('.overview-head')?.textContent.includes('TW-0050') && q('#section-jump').value==='history' && scrollY>300");
+  await ev("q('#section-jump').value='industry';q('#section-jump').dispatchEvent(new Event('change'))");
+  await until("q('.board-fold').open && q('.board-fold').children.length>1 && q('#section-jump').value==='industry'");
+  await ev("q('.board-fold summary').click()");
+  await until("!q('.board-fold').open");
+  await ev("q('#section-jump').value='analytics';q('#section-jump').dispatchEvent(new Event('change'))");
+  await until("q('#section-jump').value==='analytics' && q('.analytics').getBoundingClientRect().top<innerHeight");
+  await ev("q('#section-jump').value='history';q('#section-jump').dispatchEvent(new Event('change'))");
+  await until("q('#section-jump').value==='history' && scrollY>300");
+  await ev("q('#nav-search').focus()");
+  await call("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"t",code:"KeyT",modifiers:1,windowsVirtualKeyCode:84});
+  assert.equal(await ev("scrollY>300 && document.activeElement===q('#nav-search')"),true);
+  await ev("q('#nav-search').blur()");
+  await ev("location.hash='overview?key=TW-0050&section=summary'");
+  await until("q('#section-jump').value==='summary'&&scrollY<300");
+  await ev("q('#pin-page').click();window.scrollTo(0,900)");
+  await until("!q('#to-top').hidden && q('#read-progress').value>0");
+  await call("Emulation.setEmulatedMedia",{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await ev("q('#to-top').focus()");
+  await keypress("Enter",13);
+  await until("scrollY===0 && q('#to-top').hidden");
+  await call("Emulation.setEmulatedMedia",{features:[]});
+  await ev("location.hash='overview'");
+  await until("location.hash==='#overview'");
   const views=[];
   for(const width of [1440,375]){
     await call("Emulation.setDeviceMetricsOverride",{width,height:width===375?812:960,deviceScaleFactor:1,mobile:width===375});
@@ -198,6 +243,23 @@ try {
   await until("!window.previousPage && document.querySelector('#bt-asset')?.value==='TW-2330' && !document.querySelector('#bt-check').disabled");
   await ev("window.q=s=>document.querySelector(s);true");
   await until("!q('#bt-run').disabled && q('#bt-form').checkValidity()");
+  assert.equal(await ev("q('#bt-steps [aria-current=step]').dataset.step"),"1");
+  await ev("q('#bt-next').click();q('#bt-preset').value='income';q('#bt-apply').click()");
+  assert.equal(await ev("q('#bt-fast').disabled && q('#bt-fields [value=drip]').checked"),true);
+  await ev("q('#bt-preset').value='oscillator';q('#bt-apply').click();q('#bt-rsiDays').value='0'");
+  await ev("q('#bt-preset').value='basic';q('#bt-apply').click();q('#bt-fast').value='30';q('#bt-next').click()");
+  assert.equal(await ev("q('#bt-rsiDays').disabled"),true);
+  assert.equal(await ev("document.activeElement.id"),"bt-fast");
+  await ev("q('#bt-fast').value='5';q('#bt-next').click()");
+  assert.match(await ev("q('#bt-review').innerText"),/TW-2330.*歷史探索[\s\S]*成本[\s\S]*保留/);
+  await ev("q('#bt-mode').value='rolling';q('#bt-mode').dispatchEvent(new Event('input',{bubbles:true}))");
+  assert.match(await ev("q('#bt-review').innerText"),/最終保留 40 日/);
+  await ev("q('#bt-mode').value='explore';q('#bt-mode').dispatchEvent(new Event('input',{bubbles:true}))");
+  await ev("window.beforeConfirm=window.confirm;window.confirm=msg=>{window.runPrompt=msg;return false};q('#bt-run').click()");
+  await until("!!window.runPrompt && !q('#bt-run').disabled");
+  assert.match(await ev("window.runPrompt"),/買進持有[\s\S]*定期定額/);
+  assert.equal(await ev("q('#bt-result').children.length"),0);
+  await ev("window.confirm=()=>true");
   // Six prior sessions after the August gap. A mixed selection must stop for a choice.
   await ev("q('#bt-start').value='2025-08-12';q('#bt-run').click()");
   await until("q('#bt-common') && q('#bt-ready') && !q('#bt-run').disabled");
@@ -218,6 +280,7 @@ try {
   await until("q('#bt-result').children.length>0 && !!history.state?.research?.run");
   assert.equal(await ev("q('#bt-start').value"),"2025-08-12");
   assert.deepEqual(await ev("Array.from(document.querySelectorAll('#bt-fields [name=strategy]:checked'),b=>b.value)"),["hold","dca"]);
+  assert.equal(await ev("q('#bt-steps [aria-current=step]').dataset.step"),"4");
   const ctx=await ev("history.state.research");
   assert.equal(await ev("q('#desk-version').textContent"),"凍結 "+ctx.version.slice(0,10));
   await ev("location.hash='dashboard'");
@@ -238,11 +301,11 @@ try {
       }
       return response;
     };
-    q('#bt-run').click()`);
+    q('#bt-steps [data-step="3"]').click();q('#bt-run').click()`);
   await until("!!window.finishPoll");
   await ev("location.hash='backtest?key=TW-0050'");
   await until("q('#context-label').textContent.includes('TW-0050') && q('#bt-form').hidden");
-  await ev("window.finishPoll()");
+  await ev("window.confirm=window.beforeConfirm;window.finishPoll()");
   await until("!q('#bt-form').hidden && q('#bt-asset').value==='TW-0050' && !q('#bt-run').disabled");
   assert.equal(await ev("q('#bt-result').children.length"),0);
   await ev("location.hash='tracking?key=TW-0050&basis=close'");

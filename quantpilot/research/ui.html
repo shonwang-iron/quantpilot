@@ -11,6 +11,11 @@
 <body>
   <aside id="sidebar" aria-label="研究功能">
     <a href="#overview" class="brand"><svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true"><path fill="#50e1c9" d="M1 27V16l7-5v16zm10 0V10l7-5v22zm10-26h7v26h-7z"/><path fill="#11243a" d="M0 21l13-9 5 3 12-9v4l-12 9-5-3-13 9z"/></svg>QuantPilot</a>
+    <div class="nav-find">
+      <input type="search" id="nav-search" placeholder="搜尋功能　Alt + K" aria-label="搜尋側欄功能" aria-keyshortcuts="Alt+K">
+      <small id="nav-empty" hidden>找不到符合的功能</small>
+    </div>
+    <div id="pinned" aria-label="釘選功能" hidden></div>
     <nav id="nav" aria-label="主導覽">
       <details open>
         <summary>研究首頁</summary>
@@ -71,7 +76,17 @@
         <button id="online-update" class="secondary" disabled title="確認後連網更新目前標的，不使用付費 AI"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 17H7a4 4 0 1 1 0-8 6 6 0 0 1 11.7.5A4 4 0 0 1 17 17h-1 M12 11v10 M9 18l3 3 3-3"/></svg>線上更新</button>
         <button id="theme" title="切換深淺色" aria-label="切換深淺色">◐</button>
       </div>
+      <div class="reading-row">
+        <button type="button" id="pin-page" aria-label="釘選目前功能" aria-pressed="false">☆</button>
+        <span id="read-page"></span><span aria-hidden="true">›</span>
+        <select id="section-jump" aria-label="目前區塊與頁內目錄" aria-keyshortcuts="Alt+J"></select>
+        <button type="button" id="fact-toggle" aria-expanded="false" aria-controls="section-fact">本節事實</button>
+        <button type="button" id="focus-reading" aria-pressed="false" aria-keyshortcuts="Alt+F" title="專注閱讀 · Alt + F">專注閱讀</button>
+      </div>
+      <div id="section-fact" hidden></div>
+      <progress id="read-progress" max="100" value="0" aria-label="閱讀進度"></progress>
     </header>
+    <button type="button" id="to-top" hidden aria-label="回到頂端" title="回到頂端 · Alt + T" aria-keyshortcuts="Alt+T">↑</button>
     <div class="row heading title"><h1 id="title" tabindex="-1">研究總覽</h1>
       <button id="new-study">＋ 新增研究</button>
     </div>
@@ -107,8 +122,15 @@
         <div class="row heading"><h2>策略與時序驗證</h2><span class="bt-badge">本機歷史試算</span></div>
         <p class="muted">僅使用本機資料。一般訊號收盤產生，最早次日開盤成交。停利停損另依開盤及盤中觸價處理。過去表現不保證未來報酬。</p>
         <div class="row bt-saved"><select id="bt-library" aria-label="已儲存回測"></select><button id="bt-open" class="secondary">重開紀錄</button></div>
-        <form id="bt-form">
+        <div class="row" id="bt-steps" role="group" aria-label="回測步驟">
+          <button type="button" data-step="1" aria-current="step">1　資料</button>
+          <button type="button" data-step="2">2　策略</button>
+          <button type="button" data-step="3">3　驗證</button>
+          <button type="button" data-step="4" disabled>4　結果</button>
+        </div>
+        <form id="bt-form" novalidate>
           <fieldset id="bt-fields">
+            <div id="bt-data-page" data-stage="1">
             <div class="bt-grid">
               <label>市場<select id="bt-market"><option value="">全部市場</option><option value="TW">台灣</option><option value="US">美國</option></select></label>
               <label>標的<select id="bt-asset" required></select></label>
@@ -123,8 +145,18 @@
               <label>每月入金<input id="bt-monthly" type="number" value="10000" step="0.01" min="0" required></label>
               <label>每月投入日<input id="bt-day" type="number" value="10" min="1" max="31" required></label>
               <label>目標配置（%）<input id="bt-allocation" type="number" value="100" min="0.01" step="0.01" max="100" required></label>
-              <label>短均線（日）<input id="bt-fast" type="number" value="5" min="1" max="249" required></label>
-              <label>長均線（日）<input id="bt-slow" type="number" value="20" min="2" max="250" required></label>
+            </div>
+            </div>
+            <div id="bt-strategy-page" data-stage="2" hidden>
+            <div class="row bt-template">
+              <label>常用範本 <select id="bt-preset">
+                <option value="basic">持有、定期定額與均線</option>
+                <option value="income">定期定額與股息再投入</option>
+                <option value="trend">趨勢與動能</option>
+                <option value="oscillator">RSI 與布林通道</option>
+              </select></label>
+              <button type="button" id="bt-apply" class="secondary">套用範本</button>
+              <small>只更換策略與相關指標參數</small>
             </div>
             <h3>策略比較</h3>
             <div class="row bt-strategies">
@@ -145,6 +177,10 @@
               <label><input type="checkbox" name="strategy" value="factorAI"> ⑮ AI 多因子綜合</label>
             </div>
             <p class="muted">所有組別同日入金。持有策略只在期初買進，後續入金留現金。定期定額於入金日使用累積未用本金，股息不再投入。股息再投入須有入帳日，入帳後下單。技術策略須有起日前的暖機資料。基準採 100% 配置。</p>
+            <div class="bt-grid" id="bt-averages">
+              <label>短均線（日）<input id="bt-fast" type="number" value="5" min="1" max="249" required></label>
+              <label>長均線（日）<input id="bt-slow" type="number" value="20" min="2" max="250" required></label>
+            </div>
             <div class="row">
               <button type="button" id="bt-mix-load" class="secondary">套用混合策略範本</button>
               <span class="muted" id="bt-mix-note" role="status">勾選 ⑬ 或 ⑭ 即可編輯條件與權重。</span>
@@ -194,6 +230,8 @@
               </div>
               <label><input type="checkbox" id="bt-sensitivity"> 比較鄰近參數、手續費及滑價壓力</label>
             </details>
+            </div>
+            <div id="bt-validation-page" data-stage="3" hidden>
             <section class="bt-validation">
               <h3>樣本切分與驗證</h3>
               <div class="bt-grid">
@@ -224,12 +262,16 @@
               <label><input id="bt-split" type="checkbox"> 已核對拆股前後價格與股息皆採當時未還原單位</label>
               <label><input id="bt-missing" type="checkbox"> 如缺公司行動清單，假設期間沒有公司行動</label>
             </details>
+            </div>
           </fieldset>
-          <p id="bt-cost" class="muted"></p>
-          <div class="row bt-actions"><button type="button" id="bt-check" class="secondary">檢查資料</button>
+          <div id="bt-review" class="bt-validation" hidden></div>
+          <div class="row bt-actions">
+            <button type="button" id="bt-prev" class="secondary" hidden>上一步</button>
+            <button type="button" id="bt-next">下一步 · 策略</button>
+            <button type="button" id="bt-check" class="secondary">檢查資料</button>
             <button type="button" class="secondary" id="bt-health">依此策略健檢</button>
             <button type="button" class="secondary" id="bt-repair">檢查策略補件</button>
-            <button type="submit" id="bt-run">開始回測</button>
+            <button type="submit" id="bt-run" hidden>開始回測</button>
             <button type="button" id="bt-repeat" class="secondary" hidden>原設定重算</button>
             <button type="button" id="bt-cancel" class="secondary" hidden>取消回測</button>
           </div>
@@ -238,7 +280,7 @@
         <p id="bt-status" role="status"></p>
         <div id="bt-preflight"></div><div id="bt-notes"></div>
       </section>
-      <div id="bt-result"></div>
+      <div id="bt-result" data-section="results" data-heading="回測結果"></div>
     </div>
     <div id="decision" class="view" hidden>
       <div id="dc-controls" class="row card"></div>
@@ -797,6 +839,10 @@
         if (typeof chartBrief !== "function") throw new Error();
         file = "desk.js";
         await load(file, "__SRI_DESK__");
+        file = "reading.js";
+        await load(file, "__SRI_READING__");
+        file = "workflow.js";
+        await load(file, "__SRI_WORKFLOW__");
         if (typeof initDesk !== "function" || !(selected instanceof Set)) throw new Error();
         file = "completion.js";
         await load(file, "__SRI_COMPLETION__");
