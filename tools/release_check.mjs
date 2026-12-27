@@ -205,12 +205,46 @@ try {
   await until("window.savedFile?.type==='application/json'");
   assert.equal(await ev("savedFile.text().then(s=>JSON.parse(s).items.length)"),2);
   await layout();
+  // Exercise mapping, isolation and explicit confirmation in a disposable import library.
+  await ev("q('#imp-card').open=true");
+  await until("q('#imp-kind').options.length===9");
+  const csvRows=[
+    '市場,外部碼,來源,檔案識別碼,交易日,商品類型,開盤價,最高價,最低價,收盤價,幣別,價格口徑,成交量,量單位',
+    'TW,0050,測試,A,2025-08-01,ETF,100,102,99,101,TWD,原始,800,股',
+    'TW,0050,測試,A,2025-02-30,ETF,100,102,99,101,TWD,原始,800,股'
+  ].join("\n");
+  const chooseCsv=`(()=>{const files=new DataTransfer();
+    files.items.add(new File([${JSON.stringify(csvRows)}],'demo.csv',{type:'text/csv'}));
+    q('#imp-file').files=files.files;q('#imp-file').onchange();})()`;
+  await ev(chooseCsv);
+  await until("!q('#imp-map').hidden&&!q('#imp-preview').disabled");
+  await ev("document.querySelectorAll('#imp-mapping select')[1].value='symbol';q('#imp-save').click()");
+  await ev(chooseCsv);
+  await until("q('#imp-status').textContent.includes('已套用儲存的對應')");
+  await ev("q('#imp-preview').click()");
+  await until("!q('#imp-result').hidden");
+  assert.match(await ev("q('#imp-stats').innerText"),/可新增 1.*拒收 1/);
+  assert.match(await ev("q('#imp-issues').innerText"),/2025-02-30/);
+  assert.equal(await ev("q('#imp-history').options.length"),0);
+  await ev("q('#imp-errors').click()");
+  assert.match(await ev("savedFile.text()"),/交易日.*2025-02-30/);
+  await layout();
+  await ev("q('#imp-confirm').click()");
+  await until("q('#imp-history').options.length===1");
+  await ev("window.savedFile=null;q('#imp-export').click()");
+  await until("window.savedFile?.type==='application/json'");
+  assert.deepEqual(await ev("savedFile.text().then(s=>JSON.parse(s).rows.map(r=>r.symbol))"),["0050"]);
+  await ev("q('#imp-card').open=false");
   // Start with the original strategy dates and use a user-selected synthetic bar only.
   await ev("location.hash='backtest?key=TW-2330'");
   await until("!q('#backtest').hidden&&!q('#bt-repair').disabled&&q('#bt-asset').value==='TW-2330'");
   await ev("q('#bt-start').value='2025-07-31';q('#bt-end').value='2025-08-04';q('#bt-repair').click()");
   await until("!q('#data').hidden&&q('.repair-local')&&q('#dh-results').innerText.includes('帶入策略')");
-  await ev("q('.repair-local').click()");
+  await ev("window.savedFile=null;q('.imp-gap').click()");
+  await until("window.savedFile?.type.startsWith('text/csv')");
+  assert.match(await ev("savedFile.text()"),/2330.*2025-08-01/);
+  assert.equal(await ev("q('#imp-symbol').value"),"2330");
+  await ev("q('#imp-card').open=false;q('.repair-local').click()");
   await until("q('.repair-result')&&q('.repair-template')");
   assert.match(await ev("q('.repair-result').innerText"),/查無可核對日線/);
   await ev("window.savedFile=null;q('.repair-template').click()");
@@ -250,6 +284,7 @@ try {
   assert.ok(await ev("localStorage.getItem(storageKey('qp:theme'))"));
   assert.ok(await ev("!q('#active-environment').hidden&&q('#tr-card').open"));
   assert.equal(await ev("request('/api/data-tasks',{op:'list'}).then(r=>r.jobs.length)"),0);
+  assert.equal(await ev("request('/api/imports',{op:'history'}).then(r=>r.length)"),0);
   await ev("q('#tr-target').value='original';q('#tr-target').onchange();q('#tr-switch').click()");
   await until("document.querySelector('#tr-root')?.textContent.includes('原環境')");
   await layout();
