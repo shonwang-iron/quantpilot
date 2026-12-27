@@ -7,8 +7,7 @@ const academy=(()=>{
   const lines=(headers,rows)=>modelTable(headers,rows);
   const lessonIds=Object.values(syllabus.paths).flat();
   const dialog=document.getElementById("academy");
-  const storage=()=>storageKey("qp:academy:progress");
-  const completed=new Set();
+  const {completed,saved,wrong}=learning;
   let current,context,read;
   function control(row,title,options,id){
     const label=node("label",title),input=node("select");
@@ -203,23 +202,26 @@ const academy=(()=>{
     const box=node("section",undefined,"ac-quiz"),feedback=p("");
     feedback.setAttribute("role","status");
     box.append(node("h3","驗證你的判斷"),p(data[6]));
+    const example=syllabus.examples[key]||syllabus.strategies[key]?.[4];
+    let missed=false;
     const choices=[7,8];
     if(Math.random()<.5)choices.reverse();
     for(const i of choices){
       const b=button(data[i],()=>{
         const correct=i===7;
-        feedback.textContent=(correct?"判斷正確。":"再想想。")+data[9];
+        feedback.textContent=(correct?"判斷正確。":"錯因　")+data[9]+"　反例　"+example;
         feedback.className=correct?"ac-result":"quality-warn";
         if(correct){
           completed.add(key);
-          try{localStorage.setItem(storage(),JSON.stringify([...completed]));}
-          catch{feedback.textContent+=" 本機儲存不可用，進度只保留在本次頁面。";}
-          list();
-        }
+          if(!missed)wrong.delete(key);
+        }else{wrong.add(key);missed=true;}
+        if(missed)feedback.textContent+=" 已加入待重練，重新開課並首次答對即可移除。";
+        learning.persist();list();
       },"secondary");
       b.dataset.answer=String(i);box.append(b);
     }
     box.append(feedback);root.append(box);
+    root.append(button("重練本課",()=>{show(key);el("lesson").querySelector(".ac-quiz").scrollIntoView({block:"center"});},"quiet"));
   }
   async function proof(root,key,item){
     if(!item)return;
@@ -255,14 +257,20 @@ const academy=(()=>{
     const version="適用 v"+syllabus.version+"　複核 "+syllabus.review;
     root.replaceChildren(node("small","PHASE "+data[0]+(number?"　策略 "+number+" / 15":"")+"　·　"+version),name);
     if(dialog.dataset.version!==syllabus.version)root.append(p("教材與目前服務版本不同，請先複核公式及規則。","quality-warn"));
+    const star=button("",()=>{
+      if(saved.has(key))saved.delete(key);else saved.add(key);
+      updateStar();learning.persist();list();
+    },"secondary ac-star");
+    function updateStar(){star.textContent=saved.has(key)?"★ 已收藏":"☆ 收藏";star.setAttribute("aria-pressed",String(saved.has(key)));}
+    updateStar();name.before(star);
     if(number)strategy(root,key);
     else{
       root.append(p(data[4]),p(data[5]));
       const draw={candle,indicator,index,stock:r=>finances(r,false),fund:r=>finances(r,true),risk:r=>stress(r,false),performance:r=>stress(r,true)};
-      draw[key](root);
+      if(draw[key])draw[key](root);else classroom.show(key,root,lab,control);
     }
     quiz(root,key,data);
-    proof(root,key,context);
+    if(!data[0].startsWith("39."))proof(root,key,context);
     const refs=node("footer");
     refs.append(node("small","教材來源 · 開啟外部原文需要網路"));
     for(const id of data[3]){
@@ -282,9 +290,13 @@ const academy=(()=>{
     const word=norm(input.value);
     const aliases={indicator:"MA 均線 RSI MACD 布林通道 動能 成交量 暖機 EMA",index:"加權 櫃買 台灣50 臺灣50 S&P500 道瓊 Nasdaq 綜合 Nasdaq-100 含息",
       stock:"EPS 每股盈餘 PE PB ROE 自由現金流 FCF 本益比 股價淨值比",fund:"ETF 費用 淨值 折溢價 配息 重疊 追蹤誤差",performance:"夏普 勝率 樣本外 滑價 存活者偏差 保留集 情境 正式結算"};
+    const filter=el("filter"),selected=filter.value;
+    for(const [i,count] of [lessonIds.length,saved.size,wrong.size,lessonIds.length-completed.size].entries())
+      filter.options[i].textContent=["全部課程","我的收藏","錯題重練","尚未完成"][i]+" · "+count;
+    const accept=k=>selected==="saved"?saved.has(k):selected==="wrong"?wrong.has(k):selected==="new"?!completed.has(k):true;
     target.replaceChildren();
     for(const [route,keys] of Object.entries(syllabus.paths)){
-      const matches=keys.filter(k=>norm([k,route,...lesson(k),...(syllabus.strategies[k]||[]),aliases[k]||""].join(" ")).includes(word));
+      const matches=keys.filter(k=>accept(k)&&norm([k,route,...lesson(k),...(syllabus.strategies[k]||[]),aliases[k]||""].join(" ")).includes(word));
       if(!matches.length)continue;
       target.append(node("h3",route+"　"+keys.filter(k=>completed.has(k)).length+" / "+keys.length));
       for(const k of matches){
@@ -297,7 +309,7 @@ const academy=(()=>{
   }
   async function open(key,item=researchContext.current()){
     context=item;read=null;
-    el("search").value="";
+    el("search").value="";el("filter").value="all";
     if(!dialog.open)dialog.showModal();
     if(key==="asset"){
       const kind=item?.latest?.type;
@@ -314,7 +326,11 @@ const academy=(()=>{
     show(lessonIds.includes(key)?key:"candle");
   }
   function init(){
-    try{for(const k of JSON.parse(localStorage.getItem(storage())||"[]"))if(lessonIds.includes(k))completed.add(k);}catch{}
+    learning.init();
+    const filter=el("filter");
+    for(const k of ["all","saved","wrong","new"])filter.append(new Option(k,k));
+    filter.onchange=list;
+    el("notebook").onclick=()=>learning.panel(el("lesson"),id=>lesson(id)[1],id=>open(id,context),()=>open(current,context));
     let returnTo;
     dialog.onclose=()=>{if(!dialog.open)read=null;};
     $("guide").addEventListener("close",()=>{returnTo=null;});
@@ -331,7 +347,7 @@ const academy=(()=>{
       const prior=returnTo;
       $("guide").close();
       if(prior?.topic===key){open(prior.current,prior.context);return;}
-      open(({tracking:"performance",backtest:"hold",dashboard:"index",events:"mood",decision:"asset","ETF 結構":"fund"})[key]||"candle");
+      open(({tracking:"performance",backtest:"hold",dashboard:"index",events:"verify",decision:"asset","ETF 結構":"fund"})[key]||"candle");
     };
     el("search").oninput=list;
     el("search").onkeydown=e=>{
@@ -341,9 +357,7 @@ const academy=(()=>{
       if(b&&e.key==="ArrowDown"){e.preventDefault();b.focus();}
     };
     el("reset").onclick=()=>{
-      if(!confirm("清除此瀏覽器的投資學堂進度？"))return;
-      try{localStorage.removeItem(storage());}catch{}
-      completed.clear();list();
+      if(confirm("清除此環境的學習進度、收藏、錯題及判斷日誌？")&&learning.reset())open(current,context);
     };
     for(const b of document.querySelectorAll("[data-lesson]")){
       b.onclick=()=>{
@@ -351,7 +365,7 @@ const academy=(()=>{
         if(key==="strategy")key=document.querySelector('#bt-fields [name="strategy"]:checked')?.value||"hold";
         if(key==="chart"){
           const id=Number($("db-chart").value);
-          key=({1:"candle",2:$("db-strategy")?.value||"hold",4:"index",5:"risk",8:"mood",9:"cycle",10:"mood",17:"risk"})[id]||"performance";
+          key=({1:"candle",2:$("db-strategy")?.value||"hold",4:"index",5:"risk",8:"verify",9:"supply",10:"verify",17:"risk"})[id]||"performance";
         }
         open(key);
       };

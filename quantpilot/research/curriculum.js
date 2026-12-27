@@ -2,8 +2,17 @@
 
 // Reviewed, local teaching material. External links are citations only.
 const syllabus={
-  version:"1.45.0",review:"2026-12-28",
+  version:"1.47.0",review:"2026-12-28",
   sources:{
+    inst:["證交所 三大法人買賣超","https://www.twse.com.tw/zh/trading/foreign/t86.html"],
+    rumor:["Investor.gov 社群消息查證","https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/social-media-stock-scams"],
+    cpi:["BLS 季調與修訂","https://www.bls.gov/cpi/seasonal-adjustment/"],
+    pmi:["ISM 製造業調查","https://www.ismworld.org/globalassets/pub/research-and-surveys/rob/pmi/de4d202509pmi.pdf#page=4"],
+    rates:["聯準會 貨幣政策","https://www.federalreserve.gov/monetarypolicy/openmarket.htm"],
+    curve:["美國財政部 殖利率曲線","https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve"],
+    fx:["聯準會 H.10","https://www.federalreserve.gov/releases/h10/current/"],
+    vix:["Cboe VIX","https://www.cboe.com/tradable_products/vix/faqs"],
+    vintage:["ALFRED 資料版本","https://alfred.stlouisfed.org/help/downloaddata"],
     k:["Fidelity 蠟燭圖","https://www.fidelity.com/bin-public/600_Fidelity_Com_English/documents/atp-classroom/slides/technical-analysis-Getting-Started-Tech-Analysis.pdf#page=16"],
     ta:["證交所 加權指數","https://investoredu.twse.com.tw/Pages/TWSE_InvestmentQA.aspx?ID=1&Page=1"],
     tb:["櫃買中心 指數編製","https://www.tpex.org.tw/zh-tw/indices/stock-index/industrial/intro.html"],
@@ -21,10 +30,27 @@ const syllabus={
   },
   paths:{
     "入門":["candle","index","risk"],
+    "市場實戰":["supply","verify","macro","replay"],
     "長期投資":["stock","fund","hold","dca","drip"],
     "量化練習":["indicator","ma","rsi","macd","bands","momentum","growth","value","cycle","mood","qualityTrend","sectorMood","factorAI","performance"]
   },
   lessons:{
+    supply:["39.1","供應鏈、庫存與三大法人","events",["fin","inst","pmi"],
+      "上游交貨、中游生產和下游銷售可能不同步。以當季平均庫存 ÷ 同季銷貨成本 × 季天數估算庫存天數，對照新訂單和終端銷量，分辨補庫、去庫或積壓。",
+      "三大法人買賣超以股數計，不能直接當成資金淨流入金額。查看外陸資、投信和自營商時，留意自營商避險與自行買賣的差別。",
+      "庫存天數攀升，法人合計買超，就能確認需求復甦嗎？","還要查終端銷售與補庫目的","法人買超已驗證訂單回升","避險、調整權重都能改變買賣量，不能用籌碼替代營收證據。"],
+    verify:["39.1","事件查證、去重與情緒樣本","events",["rumor","fin"],
+      "先核對事件發生日、發布日和可用時間。以第一手文件為起點，把相同事件的轉載合併，另列未證實的說法和分析推論。",
+      "可信度由可追溯性和獨立佐證決定。樣本未涵蓋的平台標為未採樣。情緒和報酬同時變化也可能受第三項因素影響。",
+      "四則貼文都引用同一份公告，算幾份獨立的原始證據？","一份","四份","多次轉載提高能見度，沒有增加獨立證據。"],
+    macro:["39.2","總經公布、利率與跨市場","dashboard",["cpi","pmi","rates","curve","fx","vix","vintage"],
+      "先辨認物價 CPI、景氣 PMI、政策利率、殖利率曲線、匯率和波動 VIX。分清月增、年增與日報價。利率差 1 個百分點等於 100 基點。",
+      "實際值要分別對照事前預期與前值。用公布當下的版本作答，不能把較晚出現的修訂值帶回當時。日行情的預期是案例假設。",
+      "公布值高於前值但低於預期，何者正確？","數值增加，仍低於市場預期","高於前值就一定超出預期","前值描述過去，預期衡量公布前的假設，價格還會反映其他變化。"],
+    replay:["39.3","逐根 K 線與判斷日誌","chart",["k","bt"],
+      "先讀已揭示的價格與成交量，寫下理由、風險及失效條件，或明確選擇觀望。提交後才出現下一根。可以記錄消息缺口，但不能假設當時已知日後的公告。",
+      "比對下一根收盤相對本根收盤的方向，並以首次判斷時收盤買進持有為累積基準。僅比較原始價格，未計股息、拆併股與交易成本。看空只判斷方向，不模擬放空。",
+      "方向猜對，但理由引用隔日公布的消息，能採用嗎？","不能，作答當時無法取得","可以，方向正確即可","時間先後是證據的一部分。過去看過的行情不能再當獨立驗證樣本。"],
     candle:["38.2","讀懂 K 線與成交量","chart",["k"],
       "實體連接開盤與收盤，影線延伸到最高與最低。開收相近稱為十字線。整根最低高於前高才是完整向上跳空，開高不一定留下缺口。",
       "前低與前高可作為觀察支撐與壓力的區域。高低點逐步墊高才有上行線索。突破壓力後若收回區間，即使放量也可能是假突破。",
@@ -54,6 +80,19 @@ const syllabus={
       "策略與基準要同日期、同本金、同入金和成本假設。無額外現金流時，年化報酬為（期末 ÷ 期初）的 1／年數次方再減 1。有入金先排除外部現金流影響。最大回撤取淨值相對先前高點的最深跌幅。",
       "夏普比率用同期平均超額報酬除以其標準差，波動為零時不計。挑最高分參數容易過度擬合，使用尚未發布的財報會偷看未來，只看現存成分股會產生存活者偏差。",
       "反覆看保留集後調參，還能稱為獨立驗證嗎？","不能，需另找未見期間，追蹤事前登記的正式結果","可以，只要這次勝率較高","調參已用掉該段資訊。單次高勝率也沒有衡量單筆損失和交易成本。"]
+  },
+  examples:{
+    candle:"開 100 收 103，前收 105。日 K 實體向上，日報酬仍為負。",
+    index:"最大權值股跳漲，即使多數成分股下跌，指數仍可能收高。",
+    risk:"兩檔基金若集中持有同一家公司，增加檔數也未分散這項風險。",
+    indicator:"股價連續走高時 RSI 可能多日偏高，第一次越線無法定位高點。",
+    stock:"出售廠房產生一次性收益，EPS 上升仍可能伴隨本業衰退。",
+    fund:"基金配息後淨值等額下降，收到現金仍可能沒有賺錢。",
+    performance:"九次賺 1 元，一次虧 15 元，勝率九成仍淨虧 6 元。",
+    supply:"終端銷售下滑時，自營商仍可能為避險買進股票。",
+    verify:"十個帳號複製同一篇文章，原始作者仍只有一個。",
+    macro:"前值 2、預期 4、公布 3。數值增加 1，仍低於預期 1。",
+    replay:"週五收盤前已作答，週五晚間的公告不能回填為當時的理由。"
   },
   checks:{
     hold:["期初買入後，下個月又有入金，這個策略會如何處理？","保留現金","按當日收盤自動加碼","買進持有只在首日配置，後續入金會影響與定期定額的比較。"],

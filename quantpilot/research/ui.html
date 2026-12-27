@@ -305,7 +305,7 @@
 
     <div id="events" class="view analytics" hidden>
       <section class="card">
-        <div class="row heading"><h2>事件研究設定</h2><button class="quiet ac-help" type="button" data-lesson="mood">怎麼看？</button><button id="ev-export" class="secondary" disabled>匯出 JSON</button></div>
+        <div class="row heading"><h2>事件研究設定</h2><button class="quiet ac-help" type="button" data-lesson="verify">怎麼看？</button><button id="ev-export" class="secondary" disabled>匯出 JSON</button></div>
         <div class="lab-grid">
           <label>研究標的<select id="ev-key"></select></label>
           <label>事件類別<select id="ev-kind"><option value="sentiment">市場情緒</option><option value="industry">產業指標</option><option value="source">官方與傳聞</option></select></label>
@@ -739,13 +739,15 @@
       <div id="pending"></div>
     </section>
     <dialog id="academy" aria-labelledby="ac-title" data-version="__QP_VERSION__">
-      <header class="row"><h2 id="ac-title">投資學堂</h2><span id="ac-progress"></span>
+      <header class="row"><h2 id="ac-title">投資學堂</h2><span id="ac-progress"></span><span id="ac-note" role="status"></span>
+        <button type="button" id="ac-notebook" class="quiet">學習紀錄與備份</button>
         <button type="button" id="ac-guide" class="quiet">功能介紹</button>
         <button type="button" id="ac-close" class="quiet" aria-label="關閉投資學堂">關閉 ×</button>
       </header>
       <div class="ac-body">
         <div class="ac-paths">
           <input type="search" id="ac-search" aria-label="搜尋術語或課程" placeholder="搜尋術語或課程" autocomplete="off">
+          <select id="ac-filter" aria-label="課程篩選"></select>
           <div id="ac-list" role="group" aria-label="學習路線"></div>
           <button type="button" class="quiet" id="ac-reset">清除學習進度</button>
         </div>
@@ -974,6 +976,10 @@
         if (typeof initGuide !== "function") throw new Error();
         file = "curriculum.js";
         await load(file, "__SRI_CURRICULUM__");
+        file = "learning.js";
+        await load(file, "__SRI_LEARNING__");
+        file = "classroom.js";
+        await load(file, "__SRI_CLASSROOM__");
         file = "academy.js";
         await load(file, "__SRI_ACADEMY__");
         file = "ui.js";

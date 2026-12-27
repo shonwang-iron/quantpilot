@@ -28,7 +28,7 @@ async function verifyAcademy(){
   const before=await ev(state);
   await ev("q('#dashboard [data-lesson=chart]').click()");
   await until("q('#academy').open && !!q('#ac-frame')");
-  assert.equal(await ev("document.querySelectorAll('#ac-list button').length"),22);
+  assert.equal(await ev("document.querySelectorAll('#ac-list button').length"),26);
   assert.match(await ev("q('.ac-candle').innerText"),/3%.*-1.9%/);
   await ev("q('#ac-previous').value=99;q('#ac-previous').dispatchEvent(new Event('change',{bubbles:true}))");
   assert.match(await ev("q('.ac-candle').innerText"),/4.04%/);
@@ -52,6 +52,47 @@ async function verifyAcademy(){
   assert.match(await ev("q('#ac-progress').textContent"),/完成 0 /);
   await ev("q('[data-answer=\"7\"]').click()");
   assert.match(await ev("q('#ac-progress').textContent"),/完成 1 /);
+  await ev("q('#ac-filter').value='wrong';q('#ac-filter').onchange()");
+  assert.equal(await ev("q('#ac-list button').dataset.course"),"performance");
+  await ev("q('#ac-list button').click();q('[data-answer=\"7\"]').click()");
+  assert.equal(await ev("!!q('#ac-list button')"),false);
+  await ev("q('#ac-filter').value='all';q('#ac-filter').onchange();q('[data-course=verify]').click();q('.ac-star').click()");
+  assert.match(await ev("q('.ac-lab').innerText"),/尚無可核對/);
+  await ev("q('#ac-asof').value='2';q('#ac-dedup').value='1';q('#ac-asof').onchange()");
+  assert.match(await ev("q('.ac-lab').innerText"),/重複 2 則/);
+  await ev("q('[data-course=macro]').click()");
+  await until("!!q('[data-macro]')");
+  assert.equal(await ev("q('.ac-lab').innerText.includes('2026-02')"),false);
+  await ev("q('[data-macro]').click()");
+  await until("q('.ac-lab').innerText.includes('2026-02')");
+  await ev("q('[data-course=replay]').click();q('#ac-start').click()");
+  await until("!!q('#ac-step')");
+  assert.equal(await ev("document.querySelectorAll('#ac-lesson svg rect').length"),12);
+  assert.equal(await ev("q('#ac-lesson').innerText.includes('對照同版研究')"),false);
+  await ev("q('#ac-step').click()");
+  assert.match(await ev("q('.ac-lab').innerText"),/請先作答/);
+  await ev("q('#ac-choice').value='觀望';q('#ac-step').click()");
+  await until("document.querySelectorAll('#ac-lesson svg rect').length===13");
+  await ev("q('.ac-lab details:nth-of-type(2)').open=true");
+  await until("q('.ac-lab').innerText.includes('相較前收')");
+  for(let i=14;i<=20;i++){
+    await ev("q('#ac-choice').value='觀望';q('#ac-step').click()");
+    await until("document.querySelectorAll('#ac-lesson svg rect').length==="+i);
+  }
+  assert.match(await ev("q('.ac-lab').innerText"),/回合複盤/);
+  await ev("q('#ac-notebook').click()");
+  assert.match(await ev("q('#ac-lesson').innerText"),/觀望未計分/);
+  assert.equal(await ev("Array.from(q('#ac-lesson').querySelectorAll('input[type=checkbox]'),x=>x.checked).join()"),"true,true,true,false");
+  await ev(`(async()=>{
+    const f=q('#ac-lesson input[type=file]'),dt=new DataTransfer();
+    dt.items.add(new File([JSON.stringify({format:"quantpilot.academy.v1",parts:{saved:["stock"]}})],'partial.json'));
+    f.files=dt.files;
+    const prev=window.confirm;window.confirm=()=>true;
+    try{await f.onchange();}finally{window.confirm=prev;}
+  })()`);
+  assert.ok(await ev("learning.saved.has('stock')&&!learning.saved.has('verify')&&learning.completed.has('performance')"));
+  await ev("q('#ac-notebook').click()");
+  assert.match(await ev("q('#ac-lesson').innerText"),/觀望未計分/);
   for(const key of await ev("Array.from(document.querySelectorAll('#ac-list button'),b=>b.dataset.course)")){
     await ev(`q('[data-course=${key}]').click()`);
     assert.equal(await ev("document.querySelectorAll('.ac-quiz button').length"),2,key);

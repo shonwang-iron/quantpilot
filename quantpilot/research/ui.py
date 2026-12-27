@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import academy, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import academy, academy_cases, academy_tutor, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from . import data_tasks, maintenance, paper, portable, source_manager, standard_import, task_cleanup, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
@@ -280,6 +280,7 @@ class Server(ThreadingHTTPServer):
         self.data_tasks = data_tasks.TaskCenter(self.root)
         self.sources = source_manager.SourceManager(self.root)
         self.cleanup = task_cleanup.Cleanup()
+        self.classroom = academy_cases.Classroom()
         self.source_lock = threading.Lock()
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
@@ -444,6 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             server.data_tasks = data_tasks.TaskCenter(root)
             server.sources = source_manager.SourceManager(root)
             server.cleanup = task_cleanup.Cleanup()
+            server.classroom = academy_cases.Classroom()
             return self.json(200, result)
         if op!="export":
             raise ValueError("不支援的備份操作")
@@ -513,6 +515,12 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
+            if path == "/api/academy" and data.get("op") == "tutor-send":
+                with self.server.operation_lock:
+                    if token != self.server.token or self.server.restart_requested:
+                        return self.json(409, {"error": "環境已變更，請重新載入"})
+                    packet = academy_tutor.approve(self.server.classroom, data)
+                return self.json(200, academy_tutor.explain(*packet))
             if path == "/api/sources":
                 # A manual HTTP test should not block polling or other page navigation.
                 with self.server.operation_lock:
@@ -587,6 +595,13 @@ class Handler(BaseHTTPRequestHandler):
                             return self.json(200, academy.evidence(folder))
                         except (KeyError, AttributeError, IndexError) as exc:
                             raise ValueError("快照缺少可核對的資料") from exc
+                    if data.get("op") == "tutor-preview":
+                        return self.json(200, academy_tutor.preview(self.server.classroom, data))
+                    if data.get("op") in ("macro", "grade", "start", "step", "runs"):
+                        try:
+                            return self.json(200, self.server.classroom.exchange(self.server.root, data))
+                        except (KeyError, TypeError, AttributeError, IndexError, sqlite3.Error) as exc:
+                            raise ValueError("無法核對學堂資料，請換一個案例") from exc
                     return self.json(200, academy.exchange(data))
                 if path == "/api/tracking":
                     try:
