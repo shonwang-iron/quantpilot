@@ -127,28 +127,65 @@ const chartData=(()=>{
       ...performance(id,b,r)};
   }
 
-  async function events(id,{key,stamp},pick,read){
-    const kind=id===10?pick("kind","事件類別",[["sentiment","情緒超過 ±20"],["industry","產業指標"],["source","官方與傳聞"]]):"sentiment";
-    const doc=await read("/api/events",{op:"view",key,stamp,kind,threshold:20,heat:0});
+  async function events(id,{key,stamp},pick,read,context){
+    const kind=id===10?pick("kind","事件類別",[["sentiment","市場情緒"],["industry","產業指標"],["source","官方與傳聞"]]):"sentiment";
+    const mood=id===10&&kind==="sentiment";
+    const threshold=mood?+pick("threshold","情緒指數超過",[20,40,60].map(v=>[String(v),"±"+v])):20;
+    const heat=mood?+pick("heat","熱度至少增加",[0,50,100,200].map(v=>[String(v),v?v+"%":"不限熱度"])):0;
+    const proxies=(context.proxies||[]).filter(p=>p.key!==key&&p.key.slice(0,2)===key.slice(0,2));
+    const selected=id===10?pick("proxy","報酬控制",[["","僅大盤"],...proxies.map(p=>[p.key,"大盤＋"+p.key])]):"";
+    const proxy=proxies.find(p=>p.key===selected)||null;
+    if(selected&&!proxy)fail("指定產業代理無法使用，請重新選擇報酬控制。");
+    const doc=await read("/api/events",{op:"view",key,stamp,kind,threshold,heat,proxy});
     const meta={source:doc.market+" · "+stamp,version:doc.fingerprint,asof:doc.end,scope:"歷史觀測 · 未扣成本"};
-    if(id!==10){
-      const cycle=id===9,k=cycle?"cycle":"rolling",rows=doc.trace.filter(t=>t.price>0);
-      if(!rows.some(t=>Number.isFinite(t[k])))fail(cycle?"請補充連續三季且有發布日的產業營收年增率。":"近七個交易日內需至少五筆可分類新聞，請核對樣本涵蓋。");
-      const label=cycle?"產業營收年增率 %":"七日情緒指數";
-      return {...meta,...series(["交易日","股價變化 %",label,"收盤 "+doc.currency,...(cycle?["階段"]:[])],
-        rows.map(t=>[t.date,null,t[k],t.price,...(cycle?[t.stage]:[])]),2,"青線區間起點以來漲跌 % · 橙線"+label,
-        {rebase:true,limit:"不同量尺共用數值軸，只比較變化時點。缺值不補零，不推論因果。"+(cycle?"":"情緒指數介於 −100 與 100。")})};
-    }
+    if(id!==10)return {...meta,...comparison(id,doc)};
     const width=pick("window","前後交易日",doc.windows.map(w=>[String(w.width),"± "+w.width]));
     const w=doc.windows.find(t=>t.width===+width),list=w.rows.filter(t=>t.daily?.length);
     if(!list.length)fail("沒有可估計的事件窗。請縮短視窗、切換類別或補齊價格與至少 60 筆配對控制資料。"+(w.rows[0]?.controlGap||""));
-    const t=list[+pick("event","事件",list.map((t,i)=>[String(i),t.session+" · "+t.group+" · "+t.title]))];
+    const options=list.map((t,i)=>[eventKey(list,i),t.session+" · "+t.group+" · "+t.title]);
+    const selectedEvent=pick("event","事件",options);
+    const t=list[options.findIndex(([id])=>id===selectedEvent)];
+    if(!t)fail("找不到指定事件，請從目前可估計的事件中重新選擇。");
+    meta.event={kind,threshold,heat,proxy,width:w.width,session:t.session,title:t.title};
+    meta.scope+=" · "+t.session+" 前後 "+width+" 日 · "+doc.controls+
+      (proxy?" · 代理 "+proxy.key+" "+proxy.stamp:"")+(mood?" · 情緒超過 ±"+threshold+"、熱度門檻 "+heat+"%":"");
+    return {...meta,...abnormal(doc,w,t)};
+  }
+
+  function eventKey(list,i){
+    const {session}=list[i];
+    return session+"-"+(i-list.findIndex(t=>t.session===session));
+  }
+
+  function abnormal(doc,w,t){
     const start=doc.trace.findIndex(x=>x.date===t.session)-w.width;
     let sum=0;
-    return {...meta,...series(["交易日","AR 百分點","CAR 百分點","相對日"],
+    return series(["交易日","AR 百分點","CAR 百分點","相對日"],
       t.daily.map((v,i)=>[doc.trace[start+i].date,v,sum+=v,i-w.width]),2,
-      "青線每日異常報酬 · 橙線全窗加總 · 虛線為反應日 "+t.session,
-      {marker:w.width,mark:"事件日",limit:t.group+" · "+t.title+" · "+doc.controls+" · "+(t.overlap?"與其他視窗重疊。":"")+"無法推定因果。"})};
+      "青線每日異常報酬 · 橙線從原事件窗起點累計 · 虛線為反應日 "+t.session,
+      {marker:w.width,mark:"事件日",limit:t.group+" · "+t.title+" · "+doc.controls+" · "+(t.overlap?"與其他視窗重疊。":"")+"無法推定因果。"});
+  }
+
+  function comparison(id,doc,trace=doc.trace){
+    const cycle=id===9,k=cycle?"cycle":"rolling",rows=trace.filter(t=>t.price>0);
+    if(!rows.some(t=>Number.isFinite(t[k])))fail(cycle?"請補充連續三季且有發布日的產業營收年增率。":"近七個交易日內需至少五筆可分類新聞，請核對樣本涵蓋。");
+    const label=cycle?"產業營收年增率 %":"七日情緒指數";
+    return series(["交易日","股價變化 %",label,"收盤 "+doc.currency,...(cycle?["階段"]:[])],
+      rows.map(t=>[t.date,null,t[k],t.price,...(cycle?[t.stage]:[])]),2,"上圖為區間起點以來漲跌 % · 下圖為"+label,
+      {rebase:true,limit:"共用交易日，兩列各自標示量尺，只比較變化時點。缺值不補零，不推論因果。"+(cycle?"":"情緒指數介於 −100 與 100。")});
+  }
+
+  function slice(data,lo=0,hi=data.rows.length-1){
+    const rows=data.rows.slice(lo,hi+1);
+    if(data.rebase)for(let i=0;i<rows.length;i++){
+      rows[i]=[...rows[i]];rows[i][1]=100*(rows[i][3]/rows[0][3]-1);
+    }
+    const count=rows.length+(data.id===19?" 種模型":data.id===18?" 種策略":" 筆");
+    const d={...data,rows,range:(data.timed?rows[0][0]+" ～ "+rows.at(-1)[0]+" · ":"")+count};
+    if(data.marker!=null)d.marker=data.marker>=lo&&data.marker<=hi?data.marker-lo:-1;
+    if(d.rebase&&!rows.some(r=>Number.isFinite(r[2])))d.warning="選取區間沒有可比指標，請擴大範圍。";
+    if(d.kind==="rank"&&!rows.some(r=>r[2]!=null))d.warning=[d.warning,"目前無可排名項目，請查看未排名原因。"].filter(Boolean).join(" ");
+    return d;
   }
 
   function forecastRanks(doc,pick){
@@ -164,15 +201,20 @@ const chartData=(()=>{
       limit:"同標的、期限、口徑與版本。各模型均已離開校準期的共同起算日才納入。未達門檻只列觀測值。方向分漲、跌、平。"};
   }
 
-  async function tracking(id,{key,stamp},pick,read){
+  async function tracking(id,{key,stamp},pick,read,context){
     const list=await read("/api/tracking",{op:"list",key});
     const run=pick("study","預測資料",[["","最新快照重播"],...list.studies.filter(s=>s.stamp===stamp).map(s=>[s.run,s.term+" · "+s.run.slice(0,8)])]);
+    if((run&&!list.studies.some(s=>s.run===run&&s.stamp===stamp))||(context.study&&run!==context.study))fail("指定的封存試算不屬於此快照，請重新選擇預測資料。");
     let doc;
     if(run)doc=await read("/api/tracking",{op:"open",key,run});
     else{
-      const length=+pick("length","預測期限",[5,20,60,120,250].map(n=>[String(n),n+" 個交易日"]));
+      const [unit,length]=pick("term","預測期限",[
+        ...[5,20,60,120,250].map(n=>["sessions-"+n,n+" 個交易日"]),
+        ...[1,3,6,12,36].map(n=>["months-"+n,n+" 個月"])
+      ]).split("-");
+      const extra=unit==="sessions"?pick("extra","延伸模型",[["none","僅核心模型"],["forest","Random Forest"],["xgb","XGBoost"],["lstm","LSTM"]]):"none";
       const basis=pick("basis","報酬口徑",[["adjusted","還原含息"],["close","收盤價格"]]);
-      doc=await read("/api/tracking",{op:"preview",key,stamp,length,basis,unit:"sessions",extra:"none"});
+      doc=await read("/api/tracking",{op:"preview",key,stamp,length:+length,basis,unit,extra});
     }
     const v=doc.view, future=id===13||id===14;
     if(v.key!==key||v.stamp!==stamp)fail("預測標的或版本不符，請改選同版試算。");
@@ -180,6 +222,7 @@ const chartData=(()=>{
       scope:(future?"未來情境 · 基期 "+v.origin+" → "+(v.target||"日曆未涵蓋"):"歷史重播 · 非正式結算")+
       " · "+v.length+(v.unit==="sessions"?" 交易日":" 個月")+" · "+(v.basis==="adjusted"?"還原含息":"收盤價格")+" · 未扣成本",
       warning:v.blocked?"正式登記限制 · "+v.blocked:""};
+    meta.forecast={term:v.unit+"-"+v.length,basis:v.basis,extra:v.recipe?.extra||"none"};
     if(id===19)return {...meta,...forecastRanks(doc,pick)};
     if(id===13){
       if(!v.bands.length)fail("至少需要 "+v.minimum+" 筆訓練樣本，請補齊行情或縮短期限。");
@@ -196,6 +239,7 @@ const chartData=(()=>{
         {kind:"fan",primary:3,marker:0,mark:"基期",limit:f.start+" 至 "+f.end+" 歷史重抽，分位帶未經機率校準。"})};
     }
     const model=pick("model","預測模型",v.models.map(m=>[m.model,m.method+" · "+m.points.length+" 筆"]),"median");
+    meta.forecast.model=model;
     const m=v.models.find(m=>m.model===model),tests=new Set(v.comparison?.testOrigins);
     const common=v.comparison&&pick("sample","重播範圍",[["all","完整歷史"],["test","僅共同獨立測試"]])==="test";
     const points=m.points.filter(t=>!common||tests.has(t.origin));
@@ -225,5 +269,5 @@ const chartData=(()=>{
     if(!data.rows.length)fail("這份紀錄沒有可呈現的資料，請更新或改選紀錄。");
     return {...data,title:titles[id],id,key:item.key};
   }
-  return {get,titles,categories};
+  return {get,titles,categories,slice,comparison,abnormal,eventKey};
 })();

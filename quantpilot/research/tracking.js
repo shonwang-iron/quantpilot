@@ -157,7 +157,12 @@ const trackingPage=(()=>{
     box.append(p(v.key+" · "+v.origin+" 收盤 "+num(v.price)+" "+v.currency+" → "+(v.target||"日曆未涵蓋")+
       " · "+u(v)+" · "+basis(v.basis)+" · "+v.source));
     for(const r of v.models){
-      const pick=button(r.method,()=>{selection=r.model;study();});
+      const pick=button(r.method,()=>{
+        selection=r.model;
+        if(researchContext.value.key===v.key&&researchContext.value.stamp===v.stamp)
+          researchContext.select(researchContext.current(),{model:selection});
+        study();
+      });
       pick.setAttribute("aria-pressed",r===m);
       pick.append(element("strong",r.center==null?"暫無估計":pct(r.center)+" · "+num(r.prediction)),
         element("small","區間檢驗 "+r.status+" · 重播 "+r.stats.n+" 筆"));
@@ -335,7 +340,10 @@ const trackingPage=(()=>{
       }
       const response=await request("/api/tracking",{...params,op,confirm:op!=="preview",fingerprint:view?.fingerprint,...extra});
       if(pageKey()==="tracking"&&researchContext.value.key===key&&response.view?.stamp===stamp){
-        researchContext.select(researchContext.current(),{basis:response.view.basis,study:response.view.archived||""});
+        const v=response.view;
+        researchContext.select(researchContext.current(),{basis:v.basis,study:v.archived||"",
+          term:v.unit+"-"+v.length,extra:v.recipe?.extra||params.extra,
+          model:v.models.find(m=>m.model===selection)?.model||v.models[2]?.model});
       }
       doc=response;
       setOptions(el("history"),response.studies?.length?response.studies.map(s=>[s.run,s.term+" · "+new Date(s.created).toLocaleString("zh-TW")+" · "+s.run.slice(0,8)]):[["","尚未封存"]],response.run||extra.run);
@@ -362,7 +370,7 @@ const trackingPage=(()=>{
     if(busy){refreshPending=true;return;}
     if(!initialized){
       for(const k of ["key","term","basis","extra"])el(k).onchange=()=>{
-        researchContext.choose(el("key").value,{basis:el("basis").value,study:""});
+        researchContext.choose(el("key").value,{basis:el("basis").value,study:"",term:el("term").value,extra:el("extra").value});
         tab(false);perform("preview");
       };
       el("preview").onclick=()=>{tab(false);perform("preview");};
@@ -386,6 +394,12 @@ const trackingPage=(()=>{
       initialized=true;
     }
     const {key:selected,basis:priceBasis,study:studyRun}=researchContext.value;
+    selection=researchContext.value.model||"median";
+    for(const name of ["term","extra"]){
+      const control=el(name);
+      control.value=researchContext.value[name]||control.options[0].value;
+      if(!control.value)control.selectedIndex=0;
+    }
     el("basis").value=priceBasis==="close"?"close":"adjusted";
     el("history").onchange=()=>lock(busy);
     setOptions(el("key"),latestItems().filter(r=>["股票","ETF"].includes(r.latest.type)).map(r=>[r.key,symbolName(r)]),selected);

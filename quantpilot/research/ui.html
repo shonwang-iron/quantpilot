@@ -287,15 +287,16 @@
       <div id="dc-body"></div>
     </div>
     <div id="dashboard" class="view" hidden>
-      <aside class="card" id="db-list" aria-label="研究圖表"></aside>
       <section class="card">
         <div class="row db-settings">
           <label>研究標的<select id="db-key"></select></label>
-          <label class="db-mobile">圖表與排名<select id="db-chart"></select></label>
-          <div id="db-options"></div>
+          <label>圖表與排名<select id="db-chart"></select></label>
+          <button id="db-adjust" class="secondary" type="button">調整設定 ↓</button>
           <a id="db-link" href="#overview">前往研究總覽 ↗</a>
         </div>
-        <div id="db-result"></div>
+        <div id="db-result" aria-busy="false"></div>
+        <details id="db-advanced"><summary>進階設定</summary><div class="row" id="db-options"></div></details>
+        <details id="db-catalog"><summary>瀏覽全部 19 張圖表</summary><div id="db-list" aria-label="研究圖表"></div></details>
       </section>
     </div>
 
