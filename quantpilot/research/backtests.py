@@ -508,6 +508,9 @@ def saved(root, op, data):
                 raise ValueError()
         except (ValueError,zlib.error) as exc:
             raise ValueError("回測結果校驗失敗") from exc
+        if op == "teaching":
+            # The dashboard series ends at development. Never load holdout results.
+            return {k: report[k] for k in ("bars", "config", "periodEnd")}
         holdout.info(con,run,report)
         return dict(report, run=run, checksum=row[0], title=row[2], created=row[3])
 
