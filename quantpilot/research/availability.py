@@ -15,7 +15,7 @@ def publication(row, market):
     evidence = row.get("evidence") or {}
     clocks = []
     for source in (row, evidence):
-        for field in ("published_at", "filed", "published"):
+        for field in ("published_at", "filed", "published", "revised_at"):
             value = source.get(field)
             if not value:
                 continue

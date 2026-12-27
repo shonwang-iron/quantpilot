@@ -80,6 +80,7 @@ def local_sources(root, packet, wanted, warnings):
             warnings.append(row["date"]+" 匯入日線僅供參考，請核對標的、還原價、成交量單位、來源、取得時間及公司行動")
             continue
         ref = dict(source=row["source"],url=row["url"],obtained=row["obtained"],actions=[],origin=version)
+        ref.update({k:row[k] for k in ("file_id","version_id","reviewed") if k in row})
         yield row,ref
     for stamp, asset, data, cutoff in stored(root, packet, warnings):
         try:
@@ -143,6 +144,7 @@ def check(row, ref, left, right, region, now):
     if not obtained.tzinfo or not sessions.boundary(date, region) <= obtained <= now:
         raise ValueError("取得時間需含時區且介於當日收盤與現在之間")
     evidence = {k:ref[k] for k in ("source","url","obtained","origin")}
+    evidence.update({k:ref[k] for k in ("file_id","version_id","reviewed") if k in ref})
     evidence["actions"] = []
     transfer_catalog.check_text(catalog.encode(evidence))
     return dict(date=date, **{k:row[k] for k in FIELDS}, unadjusted=False), evidence

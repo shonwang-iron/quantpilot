@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 
 from ..quant import catalog
-from . import data_health, gap_repair, quality, transfer, transfer_catalog
+from . import data_health, gap_repair, quality, transfer, transfer_catalog, verified_inputs
 from .health_observations import CONFLICT, GAP, KINDS
 
 
@@ -16,8 +16,11 @@ def health(root, row, options, step):
     now = datetime.now(timezone.utc)
     result = data_health.inspect(packet, request, now, prior, step=step)
     plan = gap_repair.scope(packet, result, now)
-    if plan and plan["days"]:
-        result["repair"] = dict(plan, fingerprint=fingerprint)
+    if plan:
+        inputs = verified_inputs.audit(packet,plan)
+        result["inputs"] = inputs
+        if plan["days"] or inputs["volume"] or inputs["payments"] or inputs["facts"]:
+            result["repair"] = dict(plan, fingerprint=fingerprint)
     groups = result["groups"]
     conflicts = sum(g["counts"][CONFLICT] for g in groups)
     info = dict(start=result["start"], end=result["end"], records=sum(len(g["calendar"]) for g in groups),

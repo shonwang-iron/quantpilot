@@ -616,12 +616,20 @@ main:has(#dashboard:not([hidden])) #context-label{margin:4px 0 8px}
 #imp-status{color:var(--accent)}
 .imp-gap{margin-bottom:12px}
 .repair-panel{background:var(--tint);padding:16px 20px;border-left:4px solid var(--accent);border-radius:8px;margin:12px 0}
+.input-audit>div{background:var(--card)}
+.input-audit small{overflow-wrap:anywhere}
+.input-facts{margin:10px 0}
+.input-facts summary{cursor:pointer;color:var(--accent);font-weight:600}
 .repair-panel summary{cursor:pointer;color:var(--accent);font-weight:600}
 .repair-panel .row,.repair-result .row{flex-wrap:wrap;margin:10px 0;gap:10px}
 .repair-result h3{margin:16px 0 6px}
 .repair-result .scroll{max-height:320px;overflow:auto}
 .repair-result td{max-width:34ch;overflow-wrap:anywhere;white-space:normal}
 .repair-result p{overflow-wrap:anywhere}
+.repair-result .input-evidence :is(td,th){white-space:nowrap;text-align:left;max-width:none}
+.input-evidence summary{color:var(--accent);cursor:pointer}
+.input-evidence dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-variant-numeric:tabular-nums}
+.input-evidence dd{margin:0;max-width:32ch;white-space:normal;overflow-wrap:anywhere}
 #task-center .row{flex-wrap:wrap;gap:10px;margin:10px 0}
 #task-title{margin-right:auto}
 #task-id{user-select:all;color:var(--muted)}
