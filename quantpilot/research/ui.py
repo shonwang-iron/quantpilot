@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
+from . import academy, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from . import data_tasks, paper, portable, source_manager, standard_import, transfer
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
@@ -533,6 +533,19 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(200, paper.exchange(self.server.root, data))
                     except (KeyError, AttributeError, IndexError, ArithmeticError, sqlite3.Error) as exc:
                         raise ValueError("無法核對模擬帳本，請檢查快照與設定") from exc
+                if path == "/api/academy":
+                    if data.get("op") == "evidence":
+                        key, stamp = data.get("key"), data.get("stamp")
+                        if not isinstance(key,str) or not isinstance(stamp,str):
+                            raise ValueError("請指定學堂快照")
+                        folder = safe_path(self.server.root,key,stamp)
+                        if folder != self.server.root / key / stamp:
+                            raise ValueError("研究路徑無效")
+                        try:
+                            return self.json(200, academy.evidence(folder))
+                        except (KeyError, AttributeError, IndexError) as exc:
+                            raise ValueError("快照缺少可核對的資料") from exc
+                    return self.json(200, academy.exchange(data))
                 if path == "/api/tracking":
                     try:
                         return self.json(200, tracking.exchange(self.server.root, data))

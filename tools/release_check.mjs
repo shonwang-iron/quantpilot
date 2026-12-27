@@ -23,6 +23,51 @@ async function until(expr){
 }
 
 // Exercise real chart endpoints on an isolated, fully populated synthetic research root.
+async function verifyAcademy(){
+  const state="JSON.stringify([location.hash,history.state,q('#db-chart').value,q('#db-start')?.value,q('#db-end')?.value])";
+  const before=await ev(state);
+  await ev("q('#dashboard [data-lesson=chart]').click()");
+  await until("q('#academy').open && !!q('#ac-frame')");
+  assert.equal(await ev("document.querySelectorAll('#ac-list button').length"),22);
+  assert.match(await ev("q('.ac-candle').innerText"),/3%.*-1.9%/);
+  await ev("q('#ac-previous').value=99;q('#ac-previous').dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.match(await ev("q('.ac-candle').innerText"),/4.04%/);
+  await ev("q('#ac-sample').value='jump';q('#ac-sample').dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.match(await ev("q('.ac-lab').innerText"),/缺口 6 元/);
+  await ev("q('#ac-frame').value=1;q('#ac-basis').value=0.9;q('#ac-basis').dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.match(await ev("q('.ac-candle').innerText"),/90.9/);
+  await ev("q('#ac-sample').value='gap';q('#ac-sample').dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.match(await ev("q('.ac-lab').innerText"),/缺交易日/);
+  await ev("q('#ac-search').value='RSI';q('#ac-search').oninput();q('#ac-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
+  await until("!!q('#ac-count') && !!q('.ac-lab table')");
+  await ev("q('#ac-count').value=3;q('#ac-count').dispatchEvent(new Event('change',{bubbles:true}))");
+  await until("q('.ac-lab').innerText.includes('暖機不足')");
+  await ev("q('#ac-search').value='';q('#ac-search').oninput();q('[data-course=index]').click()");
+  assert.match(await ev("q('.ac-result').textContent"),/2.9%/);
+  await ev("q('[data-course=risk]').click()");
+  assert.match(await ev("q('.ac-lab').innerText"),/25%/);
+  await ev("q('[data-course=performance]').click()");
+  assert.match(await ev("q('.ac-result').textContent"),/80%.*-30/);
+  await ev("q('[data-answer=\"8\"]').click()");
+  assert.match(await ev("q('#ac-progress').textContent"),/完成 0 /);
+  await ev("q('[data-answer=\"7\"]').click()");
+  assert.match(await ev("q('#ac-progress').textContent"),/完成 1 /);
+  for(const key of await ev("Array.from(document.querySelectorAll('#ac-list button'),b=>b.dataset.course)")){
+    await ev(`q('[data-course=${key}]').click()`);
+    assert.equal(await ev("document.querySelectorAll('.ac-quiz button').length"),2,key);
+    assert.ok(await ev("q('#ac-lesson footer a')?.href.startsWith('https://')"),key);
+    if(await ev("!!q('#ac-run')")){
+      await ev("q('#ac-run').click()");
+      await until("!q('#ac-run').disabled && !!q('.ac-lab td')");
+    }
+    assert.equal(await ev("q('#ac-lesson').scrollWidth<=q('#ac-lesson').clientWidth+1"),true,key);
+  }
+  await call("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+  await call("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+  await until("!q('#academy').open");
+  assert.equal(await ev(state),before);
+}
+
 async function verifyCharts(){
   await call("Page.navigate",{url:"http://127.0.0.1:"+chartPort+"/#dashboard?key=TW-2330"});
   await until("document.querySelectorAll('#db-list button').length===19");
@@ -69,6 +114,7 @@ async function verifyCharts(){
         !data.timed||!q('#db-end')||data.rows.length===(+q('#db-end').value- +q('#db-start').value+1)];
     })()`);
     assert.deepEqual(checks,[id,11,true,true,true,true,true,true,true,true],"table and exports "+id);
+    if(id===1)await verifyAcademy();
     if(id===8||id===9)assert.equal(await ev("document.querySelectorAll('#db-result [data-scale]').length"),2);
     if(id===8){
       await until("q('#section-fact').textContent.includes('TW-2330') && q('#section-fact').textContent.includes('3 筆')");
@@ -415,6 +461,14 @@ try {
   assert.equal(await ev("q('#bt-steps [aria-current=step]').dataset.step"),"1");
   await ev("q('#bt-next').click();q('#bt-preset').value='income';q('#bt-apply').click()");
   assert.equal(await ev("q('#bt-fast').disabled && q('#bt-fields [value=drip]').checked"),true);
+  const formSnapshot="JSON.stringify([location.hash,history.state,Array.from(new FormData(q('#bt-form'))),q('#bt-initial').value])";
+  const priorForm=await ev(formSnapshot);
+  await ev("q('#bt-fields [value=drip]').closest('.ac-strategy').querySelector('button').click()");
+  assert.equal(await ev("q('#ac-name').textContent"),"股息再投入");
+  await ev("q('#ac-volume').value=0;q('#ac-run').click()");
+  await until("!q('#ac-run').disabled && q('.ac-lab').innerText.includes('拒單')");
+  await ev("q('#ac-close').click()");
+  assert.equal(await ev(formSnapshot),priorForm);
   await ev("q('#bt-preset').value='oscillator';q('#bt-apply').click();q('#bt-rsiDays').value='0'");
   await ev("q('#bt-preset').value='basic';q('#bt-apply').click();q('#bt-fast').value='30';q('#bt-next').click()");
   assert.equal(await ev("q('#bt-rsiDays').disabled"),true);

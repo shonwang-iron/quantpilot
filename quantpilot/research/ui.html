@@ -44,6 +44,9 @@
       <a href="#data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0"/></svg>資料管理中心</a>
     </nav>
     <div class="maintenance" role="group" aria-label="說明與維護">
+      <button type="button" id="academy-open" aria-haspopup="dialog" aria-controls="academy" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v8"/></svg>投資學堂
+      </button>
       <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
@@ -119,7 +122,7 @@
     </div>
     <div id="backtest" class="view" hidden>
       <section class="card">
-        <div class="row heading"><h2>策略與時序驗證</h2><span class="bt-badge">本機歷史試算</span></div>
+        <div class="row heading"><h2>策略與時序驗證</h2><button class="quiet ac-help" type="button" data-lesson="strategy">怎麼看策略？</button><span class="bt-badge">本機歷史試算</span></div>
         <p class="muted">僅使用本機資料。一般訊號收盤產生，最早次日開盤成交。停利停損另依開盤及盤中觸價處理。過去表現不保證未來報酬。</p>
         <div class="row bt-saved"><select id="bt-library" aria-label="已儲存回測"></select><button id="bt-open" class="secondary">重開紀錄</button></div>
         <div class="row" id="bt-steps" role="group" aria-label="回測步驟">
@@ -147,7 +150,7 @@
               <label>目標配置（%）<input id="bt-allocation" type="number" value="100" min="0.01" step="0.01" max="100" required></label>
             </div>
             </div>
-            <div id="bt-strategy-page" data-stage="2" hidden>
+            <div id="bt-strategy-page" data-stage="2" hidden><button class="quiet ac-help" type="button" data-lesson="strategy">怎麼看策略？</button>
             <div class="row bt-template">
               <label>常用範本 <select id="bt-preset">
                 <option value="basic">持有、定期定額與均線</option>
@@ -280,7 +283,7 @@
         <p id="bt-status" role="status"></p>
         <div id="bt-preflight"></div><div id="bt-notes"></div>
       </section>
-      <div id="bt-result" data-section="results" data-heading="回測結果"></div>
+      <div id="bt-result" data-section="results" data-heading="回測結果"></div><button class="quiet ac-help" type="button" data-lesson="performance">怎麼看績效？</button>
     </div>
     <div id="decision" class="view" hidden>
       <div id="dc-controls" class="row card"></div>
@@ -290,7 +293,7 @@
       <section class="card">
         <div class="row db-settings">
           <label>研究標的<select id="db-key"></select></label>
-          <label>圖表與排名<select id="db-chart"></select></label>
+          <label>圖表與排名<select id="db-chart"></select></label><button class="quiet ac-help" type="button" data-lesson="chart">怎麼看？</button>
           <button id="db-adjust" class="secondary" type="button">調整設定 ↓</button>
           <a id="db-link" href="#overview">前往研究總覽 ↗</a>
         </div>
@@ -302,7 +305,7 @@
 
     <div id="events" class="view analytics" hidden>
       <section class="card">
-        <div class="row heading"><h2>事件研究設定</h2><button id="ev-export" class="secondary" disabled>匯出 JSON</button></div>
+        <div class="row heading"><h2>事件研究設定</h2><button class="quiet ac-help" type="button" data-lesson="mood">怎麼看？</button><button id="ev-export" class="secondary" disabled>匯出 JSON</button></div>
         <div class="lab-grid">
           <label>研究標的<select id="ev-key"></select></label>
           <label>事件類別<select id="ev-kind"><option value="sentiment">市場情緒</option><option value="industry">產業指標</option><option value="source">官方與傳聞</option></select></label>
@@ -584,7 +587,7 @@
     </div>
     <div id="tracking" class="view" hidden>
       <section class="card">
-        <div class="row heading"><h2>預測設定</h2><button id="ft-export" class="secondary" disabled>匯出 JSON</button></div>
+        <div class="row heading"><h2>預測設定</h2><button class="quiet ac-help" type="button" data-lesson="performance">怎麼看績效？</button><button id="ft-export" class="secondary" disabled>匯出 JSON</button></div>
         <div class="lab-grid">
           <label>標的<select id="ft-key"></select></label>
           <label>預測期限<select id="ft-term">
@@ -665,7 +668,7 @@
       </section>
     </div>
     <section class="card view" id="archive" hidden>
-      <div class="row heading"><h2 id="archive-title">所有報告</h2><span id="total" class="muted"></span></div>
+      <div class="row heading"><h2 id="archive-title">所有報告</h2><button class="quiet ac-help" type="button" data-lesson="asset">怎麼看？</button><span id="total" class="muted"></span></div>
       <div class="filters"><input type="search" id="search" placeholder="搜尋名稱、代號或日期" aria-label="搜尋研究報告">
         <select id="market" aria-label="市場"><option value="">全部市場</option><option>TW</option><option>US</option></select>
         <select id="filter" aria-label="報告篩選"><option value="">全部報告</option><option value="favorite">自選股</option><option value="manual">已存 AI 回覆</option><option value="latest">每檔最新</option></select></div>
@@ -722,9 +725,24 @@
       <h2>待確認投資論點</h2><p class="muted">請先閱讀研究報告及 L3 補充研究。確認後只更新本機正式論點。</p>
       <div id="pending"></div>
     </section>
+    <dialog id="academy" aria-labelledby="ac-title" data-version="__QP_VERSION__">
+      <header class="row"><h2 id="ac-title">投資學堂</h2><span id="ac-progress"></span>
+        <button type="button" id="ac-guide" class="quiet">功能介紹</button>
+        <button type="button" id="ac-close" class="quiet" aria-label="關閉投資學堂">關閉 ×</button>
+      </header>
+      <div class="ac-body">
+        <div class="ac-paths">
+          <input type="search" id="ac-search" aria-label="搜尋術語或課程" placeholder="搜尋術語或課程" autocomplete="off">
+          <div id="ac-list" role="group" aria-label="學習路線"></div>
+          <button type="button" class="quiet" id="ac-reset">清除學習進度</button>
+        </div>
+        <article id="ac-lesson" aria-labelledby="ac-name"></article>
+      </div>
+    </dialog>
     <dialog id="guide" aria-labelledby="guide-title">
       <div class="guide-head">
         <h2 id="guide-title" tabindex="-1">功能介紹</h2>
+        <button class="quiet" type="button" id="guide-academy">投資學堂</button>
         <button class="quiet" type="button" id="guide-history" aria-controls="release-panel">版本紀錄</button>
         <button class="quiet" type="button" id="guide-index" aria-controls="guide-topics" aria-expanded="false">功能目錄</button>
         <button class="quiet" type="button" id="guide-close" aria-label="關閉視窗" autofocus>×</button>
@@ -939,6 +957,10 @@
         file = "guide.js";
         await load(file, "__SRI_GUIDE__");
         if (typeof initGuide !== "function") throw new Error();
+        file = "curriculum.js";
+        await load(file, "__SRI_CURRICULUM__");
+        file = "academy.js";
+        await load(file, "__SRI_ACADEMY__");
         file = "ui.js";
         await load(file, "__SRI_UI__");
         if (!ready) throw new Error();
