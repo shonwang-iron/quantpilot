@@ -913,7 +913,7 @@ research_output/市場-代號/時間/，包含 dashboard.html、report.md、repo
 ## 研究工具
 
 1. 先在研究中心新增或更新標的，再進入 [研究工具](http://127.0.0.1:8765/#lab)。初次進入會優先選用研究總覽的標的。沒有快照時可用「合成示範」練習，示範行情和新聞均來自 examples。
-2. 「套件與模型」會顯示工作程序使用的 Python、套件版本和模型檔案狀態。安裝方式見 [README](README.md#從研究中心開始)。工具優先使用專案根目錄的 .venv，找不到該環境的 Python 時使用啟動 UI 的 Python。安裝套件後可按「重新檢查」。版本檢查無法驗證所有執行期相容性。
+2. 「套件與模型」會顯示工作程序使用的 Python、套件版本和模型檔案狀態。安裝方式見 [安裝進階功能](README.md#安裝進階功能)。工具優先使用專案根目錄的 .venv，找不到該環境的 Python 時使用啟動 UI 的 Python。安裝套件後可按「重新檢查」。版本檢查無法驗證所有執行期相容性。
 3. 選擇引擎與項目，按「執行分析」。分析只讀本機資料，不發出付費 AI 請求，不修改快照、綜合評分或正式論點。一次執行一個工作程序，逾 180 秒會中止。研究報告仍可查閱。
 4. 「下載清洗後新聞」匯出 JSONL，含無法評分的有效新聞。可再次貼入或交給原有新聞工具。重新選擇資料來源會清空自備新聞。
 
@@ -934,7 +934,7 @@ symbol,available_at,published_at,text,source,label
 
 研究規則使用研究中心的標題分類器。中英文詞典使用原有詞彙、否定詞和極性分數。未命中詞典或規則無法判讀的樣本會另列。NLP 對含漢字文字使用 SnowNLP，其餘用 VADER。不同引擎的 −1 至 1 分數定義不同，平均值只描述該批已判讀文字。工具每次最多評分 1,500 筆，深度模型最多 150 筆。
 
-深度模型需在啟動 UI 前將環境變數 `QUANTPILOT_SENTIMENT_MODEL` 設為可信任的本機模型資料夾絕對路徑。需有 config.json、model.safetensors、相容的 tokenizer 與明確的 positive、neutral、negative 標籤。工作程序採離線模式，不下載權重。未設定時可選其他引擎。聊天和強化學習仍使用 [原有命令列操作](README.md)。
+深度模型需在啟動 UI 前將環境變數 `QUANTPILOT_SENTIMENT_MODEL` 設為可信任的本機模型資料夾絕對路徑。需有 config.json、model.safetensors、相容的 tokenizer 與明確的 positive、neutral、negative 標籤。工作程序採離線模式，不下載權重。未設定時可選其他引擎。聊天和強化學習仍使用 [命令列工具手冊](docs/CLI.md)。
 
 ### 逐期驗證與交易回測
 
