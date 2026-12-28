@@ -54,7 +54,7 @@
       </button>
       <button type="button" id="restart" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7 M4 4v6h6"/></svg>重新啟動服務</button>
       <button type="button" id="version" aria-haspopup="dialog" aria-controls="guide" disabled
-        title="查看各版本新增功能。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
+        title="檢查更新及查看版本紀錄。星號代表研究模組有未提交的修改。"><span>v__QP_VERSION__ · 版本紀錄</span><small>Git __QP_COMMIT__</small></button>
     </div>
   </aside>
   <div class="wrap">
@@ -780,6 +780,20 @@
         <button class="quiet" type="button" id="guide-close" aria-label="關閉視窗" autofocus>×</button>
       </div>
       <section id="release-panel" aria-label="各版本新增功能" data-releases="__QP_RELEASES__" hidden>
+        <details id="version-check">
+          <summary>檢查更新 <small>預設離線 · 僅比對版本</small></summary>
+          <div id="vc-local"></div>
+          <div class="row">
+            <button type="button" id="vc-import">匯入版本清單</button>
+            <input type="file" id="vc-file" accept=".json,application/json" hidden>
+            <button type="button" class="secondary" id="vc-export" disabled>匯出本版清單</button>
+            <button type="button" class="secondary" id="vc-cache">檢查本機 Git 快取</button>
+            <button type="button" class="secondary" id="vc-online">連網檢查 GitHub ↗</button>
+          </div>
+          <p id="vc-status" role="status" aria-live="polite"></p>
+          <div id="vc-result"></div>
+          <small>離線電腦可匯入另一台電腦匯出的版本 JSON。請自行核對檔案來源，清單不含安裝檔。此處不會安裝、降版或重啟。</small>
+        </details>
         <details id="release-health">
           <summary>建置與資料庫維護</summary>
           <div id="release-build" role="status"></div>

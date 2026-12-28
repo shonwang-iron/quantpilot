@@ -335,6 +335,77 @@ $("research-form").addEventListener("submit", event => {
 $("update").addEventListener("click", () => action("/api/run", {query:"更新研究", ai:$("ai").checked, scoreMonths:Number($("score-months").value)||null}));
 $("cancel").addEventListener("click", () => action("/api/cancel", {}));
 $("refresh").addEventListener("click", () => loadReports().catch(error => showError(error.message)));
+function initUpdateCheck(){
+  const el=k=>$("vc-"+k),panel=$("version-check"),message=el("status"),result=el("result");
+  const file=el("file"),local=el("local");
+  const sources={cached:"本機 Git 快取 · origin/main",online:"GitHub · main",import:"外部版本清單"};
+  const states={newer:"有較新版本可供核對",older:"執行版本較新，無需降版",same:"與執行版號相同",
+    restart:"磁碟已有此版本或更新版本，請於閒置時重新啟動服務"};
+  let running=null,checking=false;
+  function save(item){
+    const blob=new Blob([JSON.stringify(item,null,2)],{type:"application/json"});
+    transferDesk.save(blob,"quantpilot-version-"+item.version+".json");
+  }
+  function render(data){
+    running=data.current;
+    local.replaceChildren(element("strong","執行中 v"+running.version),
+      element("span","　磁碟 "+(data.disk?"v"+data.disk:"無法核對")+"　·　建置 "+data.build));
+    if(!data.diskBuild||!data.disk)local.append(element("p","磁碟資料無法核對，請先檢查程式目錄。","quality-warn"));
+    else if(data.changed||data.disk!==running.version)local.append(element("p",
+      "啟動後程式已有變動。請先確認本機修改與備份，待作業完成再重新啟動服務。","quality-warn"));
+    const other=data.candidate;
+    if(!other){
+      message.textContent="尚未比對其他版本。可匯入清單或檢查上次同步的 Git 紀錄。";
+      return;
+    }
+    message.textContent=sources[data.source]+" · "+new Date(data.checked).toLocaleString("zh-TW")+" 比對";
+    const list=element("ul"),actions=element("div",undefined,"row");
+    for(const text of other.changes)list.append(element("li",text));
+    result.append(element("strong",states[data.status]+"　·　v"+other.version+" "+other.title),list);
+    if(data.source==="cached")result.append(element("p","僅比對上次同步的分支內容，未查詢遠端。","muted"));
+    if(data.source==="import")result.append(element("p","此為使用者提供的清單，未驗證發行者或時效。","muted"));
+    if(data.source==="online")result.append(element("p","比對 GitHub main 已合併的版本紀錄。相同版號仍可能有不同建置。","muted"));
+    if(data.status==="newer"||data.status==="restart"){
+      result.append(element("p","更新前請備份完整研究資料。手動更新程式後，重新啟動服務並核對版號。"));
+      actions.append(button("前往完整備份",()=>$("release-transfer").click()));
+    }
+    if(data.source!=="import")actions.append(button("匯出比對版清單",()=>save(other)));
+    if(actions.childElementCount)result.append(actions);
+  }
+  async function check(op,selected){
+    if(checking)return;
+    if(op==="online"&&!confirm("本次將連線至 raw.githubusercontent.com，讀取 shonwang-iron/quantpilot 的 main 版本紀錄。對方可見網路連線資訊。不傳送研究資料或 API 金鑰。是否繼續？"))return;
+    checking=true;
+    result.replaceChildren();message.className="";
+    message.textContent=op==="online"?"正在查詢 GitHub…":"正在核對本機資料…";
+    panel.setAttribute("aria-busy","true");
+    const buttons=[...panel.querySelectorAll("button")];
+    for(const b of buttons)b.disabled=true;
+    try{
+      const body={op};
+      if(op==="online")body.confirm=true;
+      if(op==="import"){
+        if(!selected||selected.size>16000)throw Error("請選擇 16 KB 以內的版本清單 JSON。");
+        body.manifest=JSON.parse((await selected.text()).replace(/^\uFEFF/,""));
+      }
+      render(await request("/api/updates",body));
+    }catch(e){
+      message.className="quality-warn";
+      message.textContent=e instanceof SyntaxError?"無法讀取 JSON，請重新匯出版本清單。":e.message;
+    }finally{
+      for(const b of buttons)b.disabled=false;
+      el("export").disabled=!running;
+      panel.setAttribute("aria-busy","false");checking=false;
+    }
+  }
+  panel.ontoggle=()=>{if(panel.open)check("local");};
+  el("import").onclick=()=>file.click();
+  file.onchange=()=>{const f=file.files[0];file.value="";if(f)check("import",f);};
+  el("export").onclick=()=>save(running);
+  el("cache").onclick=()=>check("cached");
+  el("online").onclick=()=>check("online");
+}
+initUpdateCheck();
 function initMaintenance(){
   const box=$("release-health"),refresh=$("release-refresh"),backup=$("release-backup");
   const build=$("release-build"),catalog=$("release-catalog");
