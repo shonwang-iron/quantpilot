@@ -204,8 +204,9 @@ def phases(mode, executable, evidence):
         return live()
     sys.addaudithook(restrict_network)
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence),
-                 bench=lambda: browser(executable, evidence, bench=True))
+    if mode == "bench":
+        return browser(executable, evidence, bench=True)
+    tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence))
     if mode != "release":
         return tasks[mode]()
     results = {}
