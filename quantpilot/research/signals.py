@@ -6,7 +6,7 @@ from datetime import date
 from . import availability, event_stream as stream, sessions
 from .quality import day, positive
 
-LABELS = {"growth":"基本面成長","value":"估值區間","cycle":"產業景氣循環","mood":"市場情緒"}
+from ..domain.metrics import LABELS
 GAPS = {"growth":"需可得的同季營收、淨利、營益率與營業現金流",
         "value":"需 12 筆先前 PE、PB 及當日正倍數，請核對訓練窗",
         "cycle":"需有可得時間的連續三季產業營收年增率",

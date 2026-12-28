@@ -4,7 +4,7 @@ from functools import lru_cache
 from math import isfinite, sqrt
 from statistics import fmean, pstdev
 
-from ...research import evaluation
+from ...domain import evaluation
 
 NAMES = ("單日報酬", "5 日動能", "20 日動能", "20 日波動")
 MINIMUM = 100

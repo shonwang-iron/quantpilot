@@ -3,9 +3,8 @@
 import base64
 import hashlib
 import json
-import re
 import secrets
-import subprocess
+from ..domain.ports import git_revision
 import threading
 import time
 from html import escape
@@ -23,20 +22,6 @@ FILES = {"classroom.js":"text/javascript", "learning.js":"text/javascript", "mai
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
          "reviewboard.js": "text/javascript", "analytics.js": "text/javascript", "scenario.js": "text/javascript",
          "guide.js": "text/javascript", "quant.js": "text/javascript", "desk.js": "text/javascript", "explore.js": "text/javascript", "ui.css": "text/css"}
-
-
-def git_revision():
-    def git(*args):
-        return subprocess.run(["git", "-C", str(ASSETS), *args], capture_output=True,
-                              timeout=5, check=True).stdout.decode("ascii", errors="replace").strip()
-
-    try:
-        commit = git("rev-parse", "--short=10", "HEAD")
-        if re.fullmatch("[a-f0-9]{10,40}", commit):
-            return commit + ("*" if git("status", "--porcelain", "--", "..") else "")
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "未知"
 
 
 def signature():

@@ -5,8 +5,8 @@ from math import expm1, log, sqrt
 from random import Random
 from statistics import fmean, pstdev
 
-from ...research import evaluation, sessions, simulation
-from ...research.analysis import HORIZONS
+from ...domain import evaluation, sessions, simulation
+from ...domain.metrics import HORIZONS
 
 DAYS = (5, 20, 60, 120, 250)
 MODELS = {

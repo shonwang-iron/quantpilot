@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal, localcontext
 
-from ...research import sessions
+from ...domain import price_basis, sessions
 from .rules import ZERO, Rule, clock, day, events, integer, monthly_dates, number, series
 
 
@@ -191,6 +191,9 @@ class Account:
     def close(self, bar, prev, deposit):
         market_value = self.rule.money(self.qty * number(bar["close"], True)) if self.qty else ZERO
         receivable = sum((max(ZERO, r["amount"]) for r in self.unsettled), ZERO)
+        unpaid = sum((r["amount"] for r in self.unsettled if r["kind"] == "dividend"), ZERO)
+        if self.income - self.paid != unpaid:
+            raise ArithmeticError("股息應收與實付不符")
         equity = self.cash+receivable+market_value
         unrealized = market_value-self.basis
         if min(self.cash, self.qty, self.basis) < 0 or equity != self.contributed+self.realized+unrealized+self.income:
@@ -232,6 +235,7 @@ def _simulate(asset, bars, orders, actions, settings, decide, calendar):
     dates = [row["date"] for row in bars]
     if (not rules or rules[0].start > dates[0] or len(set(r.start for r in rules)) != len(rules)):
         raise ValueError("需提供自首日起生效且無重複日期的交易規則")
+    price_basis.check_execution(bars)
     actions = events(actions, dates, asset["currency"])
     if decide and orders:
         raise ValueError("策略與手動委託不得混用")

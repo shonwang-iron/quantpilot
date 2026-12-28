@@ -5,7 +5,7 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 const [debug,port,chartPort,evidence]=process.argv.slice(2);
 const captures=[],blocked=[];
-let cancelledLocal=0;
+let cancelledLocal=0, requests=0;
 const hash=data=>createHash("sha256").update(data).digest("hex");
 async function capture(name){
   const data=Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64");
@@ -318,6 +318,7 @@ try {
       const {requestId,request}=d.params;
       const target=new URL(request.url);
       const local=[url,"http://127.0.0.1:"+chartPort].includes(target.origin);
+      if(local)requests++;
       if(!local)blocked.push(target.protocol);
       call(local?"Fetch.continueRequest":"Fetch.failRequest",local?{requestId}:{requestId,errorReason:"BlockedByClient"})
         .catch(e=>{
@@ -327,12 +328,21 @@ try {
           else errs.push(e.message);
         });
     }
-    if(d.method==="Runtime.exceptionThrown")errs.push(d.params.exceptionDetails.text);
+    if(d.method==="Runtime.exceptionThrown")errs.push(d.params.exceptionDetails.exception?.description||d.params.exceptionDetails.text);
   });
   await call("Fetch.enable",{patterns:[{urlPattern:"http://*"}, {urlPattern:"https://*"}]});
   await call("Runtime.enable");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  if(process.argv[6]==="bench"){
+    const {bench}=await import("./ui_bench.mjs");
+    const result=await bench({ev,call,until,hash,chartPort,requests:()=>requests});
+    assert.deepEqual(blocked,[]);
+    assert.deepEqual(errs,[]);
+    console.log(JSON.stringify({...result,ok:true,blocked:0,browser:(await call("Browser.getVersion")).product}));
+  }else await acceptance();
+
+  async function acceptance(){
   await verifyCharts();
   await verifyInputs();
   await call("Page.navigate",{url:url+"/#overview"});
@@ -839,6 +849,7 @@ try {
   assert.deepEqual(blocked,[]);
   console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys,chartViews:19,
     blocked:blocked.length,cancelledLocal,backupDigest,restored,originalTrace,restoredTrace,captures}));
+  }
 } catch(e) {
   console.error(e.stack,errs);
   if(ws?.readyState===1)console.error(await ev("[location.hash,document.activeElement?.id,document.querySelector('#menu-toggle')?.ariaExpanded,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));

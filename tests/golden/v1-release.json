@@ -1,0 +1,47 @@
+{
+  "reports": [
+    "2036cb0e22e10d6dd405779c48a4e96b7a9b91d251c57d2602b4ab156ce9aa58",
+    "a98c54a9b8033281d55ff52b19b8ff55ef95be899ea55d28486a85a9811219c8"
+  ],
+  "stable": {
+    "version": "1.49.0",
+    "commit": "41ba924822",
+    "build": "e2de187fbd458d5e",
+    "suiteDigest": "1697dccb6bb618209b3c53a9cdcabd44377e498a3b8eedc303105a8c793e0fc6",
+    "schema": 5,
+    "python": "3.14.9",
+    "sqlite": "3.54.1",
+    "node": "v24.24.0",
+    "tests": 544,
+    "scripts": 38,
+    "inputDigest": "504bb9452ea8d00edeca86e96cf6dfa2e7fb7f186ff30011276d92dd0b6a1e0d",
+    "batch": {
+      "count": 20,
+      "sha256": "bd9788c3b76a588d589806e9f04f80b838edc63eb511522eb6e2138b453bea3a"
+    },
+    "candidates": {
+      "count": 100,
+      "sha256": "aa84db8fc09ac3bf6e62bed4f16d4146b988f739ad6c848b44dff8f904477c67"
+    },
+    "browser": "Edg/159.0.4402.78",
+    "chartViews": 19,
+    "views": [
+      {
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "width": 1440,
+        "theme": "dark"
+      }
+    ],
+    "keys": [
+      "TW-2330",
+      "US-AAPL",
+      "TW-0050",
+      "US-SPX"
+    ],
+    "html": "0db700bdcb433516b5d202b778a6ec006134b572a93ce1e80bb6d570eaa32307",
+    "trade": "f90bdb2fbc7a8b5ccc86feb6b6dc19d568bc5f4b4aabc7e2528a0839a540cc87"
+  }
+}

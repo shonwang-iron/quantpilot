@@ -80,5 +80,5 @@ def ledger(asset, data, report):
 def audit_summary(asset, data, cutoff):
     market = asset["market"]
     close = sessions.boundary(cutoff, market)
-    actual = availability.known(data, cutoff, market, decision=close.isoformat()) if close else []
+    actual = availability.known(data, cutoff, market, decision=close.isoformat(), inclusive=False) if close else []
     return dict(signalCount=len(actual), signalClose=close.isoformat() if close else None)

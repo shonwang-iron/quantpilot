@@ -1,6 +1,7 @@
 """Point-in-time checks. Keep the source payload intact for audit and retries."""
 
 from datetime import date
+from ..domain.metrics import day, positive
 import math
 import os
 
@@ -64,17 +65,6 @@ def event_provider(row):
 def fact_provider(row):
     name = row.get("evidence", {}).get("source", "")
     return "sec" if name == "SEC EDGAR" else "finmind" if name.startswith("FinMind") else "tw"
-
-
-def day(value):
-    try:
-        return date.fromisoformat(value).isoformat()
-    except (ValueError, TypeError):
-        return None
-
-
-def positive(value):
-    return type(value) in (float, int) and math.isfinite(value) and value > 0
 
 
 def clean(rows, today):

@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("1.50.0", "V2 研究與重播基礎",
+            ("研究圖表與策略共用新版 MACD，保留舊版起算規則。", "start"),
+            ("新增離線日曆差異預覽與執行清單，記錄輸入、時點、價格口徑與程式版本。", "data")),
     release("1.49.0", "離線版更新檢查",
             ("核對服務與磁碟版本。可查本機 Git 紀錄，或匯出及匯入版本清單，在離線電腦比對。", "start"),
             ("逐次確認後才查詢 GitHub main，查看新版本摘要及更新前的備份提醒。", "data")),

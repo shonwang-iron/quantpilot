@@ -2,7 +2,7 @@
 from datetime import datetime
 from math import isfinite
 
-from ...research import sessions
+from ...domain import sessions
 from ..execution.rules import integer
 
 DEFAULTS = dict(mode="explore", folds=3, window=30, train=60, reserve=40, horizon=1, gap=1,

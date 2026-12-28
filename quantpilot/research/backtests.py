@@ -13,7 +13,8 @@ from ..quant.catalog import frozen, recovery
 from ..quant.execution import simulate, rules
 from ..quant.strategies import LABELS, Strategy, drawdowns, hybrid, factors
 from . import comparison, completion, event_inputs, experiments, holdout, market, quality, sessions, signals
-from .ui_bundle import git_revision
+from ..domain.ports import git_revision
+from ..domain import manifest, price_basis
 
 NOTICE = "歷史探索 · 未經樣本外驗證，過去表現不保證未來報酬"
 STOCK_ONLY = frozenset({"growth","value","qualityTrend"})
@@ -443,6 +444,8 @@ def execute(root, cfg, progress):
         config["baseVersion"] = versions[1]
     settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
                     seed=None, packages="Python 標準函式庫", engine="31.1.0")
+    settings["runManifest"] = manifest.build(settings, versions, dict(
+        engine=settings["engine"], strategies=cfg["strategies"], factors=cfg.get("factorRecipe")))
     with catalog.execution(root, settings) as (con, run):
         n = len(specs[0]["bars"])
         names = [k for k in cfg["strategies"] if k not in specs[0]["missing"]]
@@ -464,7 +467,8 @@ def execute(root, cfg, progress):
         if plan or cfg["sensitivity"] or cfg["stop"] or cfg["take"]:
             experiment=experiments.run_trials(con,run,objects,dict(cfg,strategies=names),plan,progress)
         progress(92, "核對每日權益並儲存")
-        report = dict(config=config, experiment=experiment, periodEnd=specs[0]["bars"][-1]["date"],
+        report = dict(config=config, runManifest=settings["runManifest"],
+                      priceBasis=price_basis.describe(specs[0]["bars"]), experiment=experiment, periodEnd=specs[0]["bars"][-1]["date"],
                       notice="開發期間試算 · 分折結果另列，未包含最終保留集" if plan else NOTICE, sources=[p["note"] for p in specs], results=results,
                       bars=specs[0]["bars"], benchmark=benchmark, reference=reference(objects[0], specs[0]["bars"]),
                       calendar=sessions.VERSION, engine=settings["engine"], revision=settings["revision"])
@@ -512,6 +516,7 @@ def saved(root, op, data):
             # The dashboard series ends at development. Never load holdout results.
             return {k: report[k] for k in ("bars", "config", "periodEnd")}
         holdout.info(con,run,report)
+        report["runManifest"] = manifest.read(report)
         return dict(report, run=run, checksum=row[0], title=row[2], created=row[3])
 
 

@@ -1,0 +1,130 @@
+{
+  "commit": "41ba924822",
+  "suiteDigest": "34865d8a5bbf303114cff68def40c3b5636b46cdbe3f440edada9dcd0d0f4573",
+  "node": "v24.24.0",
+  "browser": "Edg/159.0.4402.78",
+  "host": {
+    "os": "win32",
+    "release": "10.0.26300",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i5-9600K CPU @ 3.70GHz",
+    "cores": 6,
+    "ramBytes": 34195705856,
+    "viewport": [
+      1440,
+      960
+    ],
+    "gpu": false
+  },
+  "fixture": "six-svg-v1",
+  "inputDigest": "9aa07fadb699c8fe208a349283ae438a17d10e77584bdeb5ef1edb274774487a",
+  "blocked": 0,
+  "unit": "ms",
+  "stats": {
+    "cold": {
+      "mount": {
+        "n": 3,
+        "p50": 42.2,
+        "p95": 44.1
+      },
+      "cursor": {
+        "n": 150,
+        "p50": 33.4,
+        "p95": 34.4
+      },
+      "pan": {
+        "n": 30,
+        "p50": 50,
+        "p95": 52.4
+      },
+      "longTasks": {
+        "n": 0,
+        "p50": null,
+        "p95": null
+      }
+    },
+    "warm": {
+      "mount": {
+        "n": 3,
+        "p50": 31.7,
+        "p95": 33.5
+      },
+      "cursor": {
+        "n": 150,
+        "p50": 33.4,
+        "p95": 48.7
+      },
+      "pan": {
+        "n": 30,
+        "p50": 50.1,
+        "p95": 82.8
+      },
+      "longTasks": {
+        "n": 4,
+        "p50": 56,
+        "p95": 76
+      }
+    }
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "cache": "cold",
+      "requests": 48,
+      "interactionRequests": 1,
+      "mount": 42.2,
+      "charts": 6,
+      "longTasks": []
+    },
+    {
+      "round": 1,
+      "cache": "warm",
+      "requests": 2,
+      "interactionRequests": 2,
+      "mount": 28.7,
+      "charts": 6,
+      "longTasks": []
+    },
+    {
+      "round": 2,
+      "cache": "cold",
+      "requests": 48,
+      "interactionRequests": 1,
+      "mount": 44.1,
+      "charts": 6,
+      "longTasks": []
+    },
+    {
+      "round": 2,
+      "cache": "warm",
+      "requests": 2,
+      "interactionRequests": 2,
+      "mount": 31.7,
+      "charts": 6,
+      "longTasks": [
+        75,
+        56,
+        76,
+        52
+      ]
+    },
+    {
+      "round": 3,
+      "cache": "cold",
+      "requests": 48,
+      "interactionRequests": 2,
+      "mount": 37.4,
+      "charts": 6,
+      "longTasks": []
+    },
+    {
+      "round": 3,
+      "cache": "warm",
+      "requests": 1,
+      "interactionRequests": 1,
+      "mount": 33.5,
+      "charts": 6,
+      "longTasks": []
+    }
+  ]
+}

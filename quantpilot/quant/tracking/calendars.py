@@ -3,7 +3,7 @@ from bisect import bisect_right
 from datetime import date, timedelta
 
 from .. import catalog
-from ...research import sessions
+from ...domain import sessions
 
 
 class Calendar:
