@@ -1,6 +1,7 @@
 """Common-origin non-overlapping validation, with explicit coverage and failure logs."""
 from collections import Counter
 from statistics import fmean
+from time import perf_counter
 
 from . import metrics, optional
 from .features import Panel, MINIMUM, WINDOW, MIX, RIDGE, estimate, valid
@@ -109,7 +110,7 @@ def expand(result, rows, region, basis, h, extra, splits):
 
     regimes = {panel.dates[i]:regime(i) for i in origins}
     attempts = []
-    runtime = {}
+    runtime = {"models": {}}
     specs = dict(CORE)
     package = None
     for key,(label,library,minimum) in optional.SPECS.items():
@@ -121,6 +122,7 @@ def expand(result, rows, region, basis, h, extra, splits):
         attempts.append(dict(model=key,method=label,library=library,minimum=minimum,reason=reason,
                              package=package if key==extra else None))
     for key,(label,assumption) in specs.items():
+        started = perf_counter()
         points,skips = [],Counter()
         current,why = {},None
         for i in origins:
@@ -174,6 +176,10 @@ def expand(result, rows, region, basis, h, extra, splits):
             direction=None if center is None else "上漲" if center>0 else "下跌" if center<0 else "持平",
             calibration=check,status=status,points=points,stats=metrics(points),
             testStats=metrics(points[evaluation.CALIBRATION:])))
+        elapsed = perf_counter() - started
+        if key == extra:
+            elapsed += runtime.get("elapsed", 0)
+        runtime["models"][key] = round(elapsed, 6)
     result.update(comparison=compare(result["models"],regimes),regime=regime(now),optional=attempts,runtime=runtime,
                   recipe=dict(version="walk-v1",seed=optional.SEED,extra=extra,minimum=MINIMUM,
                               window=WINDOW,weights=MIX,penalty=RIDGE,timeout=optional.TIMEOUT))

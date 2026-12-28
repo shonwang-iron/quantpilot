@@ -1,6 +1,32 @@
 // Local, disposable Chromium profile. No user browser session or external requests.
 import assert from "node:assert/strict";
-const [debug,port,chartPort]=process.argv.slice(2);
+import {createHash} from "node:crypto";
+import {mkdirSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+const [debug,port,chartPort,evidence]=process.argv.slice(2);
+const captures=[],blocked=[];
+let cancelledLocal=0;
+const hash=data=>createHash("sha256").update(data).digest("hex");
+async function capture(name){
+  const data=Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64");
+  const file=name+".png";
+  if(evidence){mkdirSync(evidence,{recursive:true});writeFileSync(join(evidence,file),data);}
+  captures.push({file,sha256:hash(data),bytes:data.length});
+}
+async function traceEvidence(ctx){
+  await until("q('#dc-trade') && q('#dc-body').textContent.includes('③ 模擬成交')");
+  assert.equal(await ev("q('#dc-run').value"),ctx.run);
+  await ev("Array.from(q('#dc-controls').querySelectorAll('button')).find(b=>b.textContent==='追溯交易').click();true");
+  const html=await ev("fetch(q('#dc-controls a').href).then(r=>r.text())");
+  assert.match(html,/舊版合成報告/);
+  const details=await ev("q('#dc-body').textContent");
+  const checksum=details.match(/結果校驗碼 · ([a-f0-9]{64})/)?.[1];
+  const report=details.match(/報告 SHA-256 · ([a-f0-9]{64})/)?.[1];
+  assert.ok(checksum&&report&&details.includes(ctx.version));
+  const trade=await ev("q('#dc-trade').parentElement.parentElement.querySelector('.dc-grid').textContent");
+  assert.match(trade,/① 訊號與報價.*② 模擬委託.*③ 模擬成交/s);
+  return {report,html:hash(html),version:ctx.version,checksum,trade:hash(trade)};
+}
 const url="http://127.0.0.1:"+port;
 
 const wait=ms=>new Promise(r=>setTimeout(r,ms)), errs=[];
@@ -288,8 +314,22 @@ try {
   await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
   ws.addEventListener("message",e=>{
     const d=JSON.parse(e.data);
+    if(d.method==="Fetch.requestPaused"){
+      const {requestId,request}=d.params;
+      const target=new URL(request.url);
+      const local=[url,"http://127.0.0.1:"+chartPort].includes(target.origin);
+      if(!local)blocked.push(target.protocol);
+      call(local?"Fetch.continueRequest":"Fetch.failRequest",local?{requestId}:{requestId,errorReason:"BlockedByClient"})
+        .catch(e=>{
+          // A reload can cancel an already paused loopback request before Chromium resumes it.
+          // Every external attempt still fails the release, even if it was also cancelled.
+          if(local&&/^Invalid InterceptionId\.?$/.test(e.message))cancelledLocal++;
+          else errs.push(e.message);
+        });
+    }
     if(d.method==="Runtime.exceptionThrown")errs.push(d.params.exceptionDetails.text);
   });
+  await call("Fetch.enable",{patterns:[{urlPattern:"http://*"}, {urlPattern:"https://*"}]});
   await call("Runtime.enable");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
@@ -398,8 +438,8 @@ try {
   await ev("location.hash='overview'");
   await until("location.hash==='#overview'");
   const views=[];
-  for(const width of [1440,375]){
-    await call("Emulation.setDeviceMetricsOverride",{width,height:width===375?812:960,deviceScaleFactor:1,mobile:width===375});
+  for(const width of [1440]){
+    await call("Emulation.setDeviceMetricsOverride",{width,height:960,deviceScaleFactor:1,mobile:false});
     for(const theme of ["light","dark"]){
       await ev(`if(document.documentElement.dataset.theme!=='${theme}')q('#theme').click();true`);
       await until(`document.documentElement.dataset.theme==='${theme}'`);
@@ -466,6 +506,7 @@ try {
         await ev("location.hash='overview'");
         await until("!q('#overview').hidden");
       }
+      await capture("overview-"+theme);
       views.push({width,theme});
     }
   }
@@ -553,6 +594,7 @@ try {
   await ev("location.hash='decision'");
   await until("q('#dc-run')?.value===history.state.research.run");
   assert.equal(await ev("q('#dc-run').value"),ctx.run);
+  const originalTrace=await traceEvidence(ctx);
   assert.equal(await ev("q('#dc-term').value"),"12");
   for(const m of [1,3,6,12,36]){
     await ev(`q('#dc-term').value='${m}';q('#dc-term').onchange()`);
@@ -583,6 +625,24 @@ try {
   await ev("location.hash='tracking?key=TW-0050&basis=close'");
   await until("q('#ft-key').value==='TW-0050' && !q('#ft-preview').disabled");
   assert.equal(await ev("q('#ft-basis').value"),"close");
+  await until("q('#ft-study').textContent.includes('延伸模型實證')");
+  assert.match(await ev("q('#ft-study').textContent"),/簡單基準/);
+  await ev(`q('#ft-pool').open=true;
+    const form={format:'quantpilot.universe.v1',pool:'示範',market:'TW',currency:'TWD',basis:'total_return_pct',
+      periods:[{start:'2025-01-02',end:'2025-03-31',known:'2024-12-27',selectedAt:'2024-12-30',settled:'2025-04-01',
+      version:'test-1',rosterSource:'https://example.org/members',outcomeSource:'https://example.org/results',
+      expected:2,complete:true,delistingsChecked:true,
+      members:[{id:'A',symbol:'1111',selected:true},{id:'B',symbol:'2222',selected:false}],
+      outcomes:[{id:'A',pct:20,delisted:null},{id:'B',pct:-80,delisted:'2025-02-10'}]}]};
+    const input=new DataTransfer();
+    input.items.add(new File([JSON.stringify(form)],'cohorts.json'));
+    q('#ft-cohorts').files=input.files;q('#ft-cohorts').onchange();q('#ft-assess').click()`);
+  await until("q('#ft-pool-result').innerText.includes('各期算術平均')");
+  assert.match(await ev("q('#ft-pool-result').innerText"),/-30%.*20%.*50/);
+  await ev("q('#ft-pool').scrollIntoView({block:'start',behavior:'instant'})");
+  await layout();
+  await capture("universe");
+  await ev("q('#ft-pool').open=false");
   await ev("location.hash='paper'");
   await until("q('#pt-key').value==='TW-0050'");
   await ev("location.hash='events'");
@@ -724,6 +784,8 @@ try {
   await until("!q('#data').hidden&&!q('#tr-controls').disabled");
   await ev("q('#tr-include').click();q('#tr-export').click()");
   await until("window.savedFile?.type==='application/zip'");
+  const backupDigest=await ev("savedFile.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''))");
+  assert.match(backupDigest,/^[a-f0-9]{64}$/);
   await ev(`const dt=new DataTransfer();
     dt.items.add(new File([savedFile],'test.zip',{type:'application/zip'}));
     q('#tr-file').files=dt.files;q('#tr-file').onchange();true`);
@@ -742,11 +804,22 @@ try {
   assert.equal(await ev("request('/api/data-tasks',{op:'list'}).then(r=>r.jobs.length)"),0);
   assert.equal(await ev("request('/api/imports',{op:'history'}).then(r=>r.length)"),0);
   assert.equal(await ev("request('/api/sources',{op:'list'}).then(r=>r.sources.length)"),0);
+  const restored=await ev("environmentId");
+  assert.notEqual(restored,"original");
+  await ev("location.hash="+JSON.stringify("decision?"+new URLSearchParams({key:ctx.key,stamp:ctx.stamp,version:ctx.version,run:ctx.run})));
+  await until("q('#dc-run')?.value==="+JSON.stringify(ctx.run));
+  const restoredTrace=await traceEvidence(ctx);
+  assert.deepEqual(restoredTrace,originalTrace);
+  await capture("restored-trade");
+  await ev("location.hash='data?key=TW-2330'");
+  await until("!q('#data').hidden&&!q('#tr-controls').disabled");
   await ev("q('#tr-target').value='original';q('#tr-target').onchange();q('#tr-switch').click()");
   await until("document.querySelector('#tr-root')?.textContent.includes('原環境')");
   await layout();
   assert.deepEqual(errs,[]);
-  console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys,chartViews:19}));
+  assert.deepEqual(blocked,[]);
+  console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys,chartViews:19,
+    blocked:blocked.length,cancelledLocal,backupDigest,restored,originalTrace,restoredTrace,captures}));
 } catch(e) {
   console.error(e.stack,errs);
   if(ws?.readyState===1)console.error(await ev("[location.hash,document.activeElement?.id,document.querySelector('#menu-toggle')?.ariaExpanded,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));

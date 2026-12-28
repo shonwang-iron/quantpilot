@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from ..quant import catalog, models, tracking
 from ..quant.catalog import frozen
-from ..quant.models import walk
+from ..quant.models import competition, walk
 from ..quant.tracking import calendars, journal, monitor
 from .ui_bundle import git_revision
 from . import backtests, market, quality, sessions
@@ -99,9 +99,8 @@ def preview(obj, data, now):
         raise ValueError("沒有可用的已收盤行情，請更新研究或改選收盤價")
     origin = rows[-1]["date"]
     target = models.target(origin,region,h)
-    blocked = window(origin,region,now)
-    if not target:
-        blocked = "到期日超出已核對的交易日曆，僅提供歷史重播"
+    registration = window(origin,region,now) if target else "到期日超出已核對的交易日曆，僅提供歷史重播"
+    blocked = ""
     if captured(obj)>now:
         blocked = "快照時間晚於系統時間，請核對電腦時鐘"
     if bad and bad[-1]>=origin:
@@ -130,7 +129,7 @@ def preview(obj, data, now):
                 unit=unit, length=length, days=h, basis=basis, calendar=sessions.VERSION,
                 origin=origin, price=rows[-1]["close"], start=rows[0]["date"], target=target,
                 due=sessions.boundary(target,region).isoformat() if target else None,
-                blocked=blocked, invalid=len(bad), source=ref.get("source") or "本機日線",
+                blocked=blocked or registration, evidenceBlock=blocked, invalid=len(bad), source=ref.get("source") or "本機日線",
                 url=ref.get("url"), stamp=obj["stamp"], fingerprint=signature)
 
 
@@ -321,6 +320,7 @@ def exchange(root, data):
     # Computed for display only. Keep archived studies and fingerprints unchanged.
     if comparison := result.get("view", {}).get("comparison"):
         result["rankings"] = walk.rankings(comparison)
+        result["competition"] = competition.compare(result["view"])
     entries = tracking.ledger(root,key,now)
     if entries:
         with backtests.connection(root) as con:

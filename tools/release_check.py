@@ -1,8 +1,9 @@
-"""Run from the repository root with python -m tools.release_check [offline|browser|live]."""
+"""Run from the repository root with python -m tools.release_check [release|offline|browser|stress|live]."""
 import argparse
 from contextlib import contextmanager
 from datetime import date
 import json
+import hashlib
 from importlib import metadata
 import os
 from pathlib import Path
@@ -24,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def restrict_network(event, args):
-    if event in ("socket.connect", "socket.getaddrinfo"):
-        address = args[1] if event == "socket.connect" else args[0]
+    if event in ("socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.gethostbyname", "socket.gethostbyaddr"):
+        address = args[1] if event in ("socket.connect", "socket.sendto") else args[0]
         host = address[0] if isinstance(address, tuple) else address
         if host not in ("127.0.0.1", "::1", "localhost", None):
             raise PermissionError("離線驗收禁止外部連線")
@@ -134,7 +135,7 @@ def chart_server():
         case.doCleanups()
 
 
-def browser(executable):
+def browser(executable, evidence=None):
     from quantpilot.research.ui import Server
     from tests.test_research_history import TW, US, document
     assets = [TW, US, dict(TW, symbol="0050", type="ETF"), dict(US, symbol="SPX", type="指數")]
@@ -145,6 +146,8 @@ def browser(executable):
             dest = root / key / "20261218T210000000000Z"
             dest.mkdir(parents=True)
             legacy = document(asset)
+            for bar in legacy["research"]["data"]["prices"]:
+                bar["volume"] = 100000
             (dest / "report.json").write_text(json.dumps(legacy), encoding="utf8")
             (dest / "dashboard.html").write_text("<main>舊版合成報告</main>", encoding="utf8")
         with catalog.execution(root, dict(task="fixture")):
@@ -154,15 +157,16 @@ def browser(executable):
             thread.start()
             try:
                 with chart_server() as charts:
-                    return browser_check(executable, profile, server.server_port, charts)
+                    return browser_check(executable, profile, server.server_port, charts, evidence)
             finally:
                 server.shutdown()
                 thread.join()
 
 
-def browser_check(executable, profile, port, charts):
+def browser_check(executable, profile, port, charts, evidence=None):
     args = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-            "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            "--disable-background-networking", "--disable-quic", "--proxy-server=http://127.0.0.1:1",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
             "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank"]
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -173,8 +177,9 @@ def browser_check(executable, profile, port, charts):
                 break
             time.sleep(.1)
         debug = int(active.read_text().splitlines()[0])
-        result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts)],
-                                check=True, stdout=subprocess.PIPE, timeout=120)
+        result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts),
+                                 str(evidence) if evidence else ""],
+                                check=True, stdout=subprocess.PIPE, timeout=180)
         return json.loads(result.stdout)
     finally:
         try:
@@ -184,9 +189,38 @@ def browser_check(executable, profile, port, charts):
             proc.wait(timeout=5)
 
 
+def suite_digest():
+    inputs = [ROOT / "requirements-acceptance.txt"]
+    for folder in ("tests", "tools"):
+        inputs.extend(sorted((ROOT / folder).glob("*.py")))
+    inputs.append(Path(__file__).with_suffix(".mjs"))
+    return catalog.digest([(p.relative_to(ROOT).as_posix(), recovery.sha256(p)) for p in inputs])
+
+
+def phases(mode, executable, evidence):
+    from . import release_stress
+    if mode == "live":
+        return live()
+    sys.addaudithook(restrict_network)
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence))
+    if mode != "release":
+        return tasks[mode]()
+    results = {}
+    for key, task in tasks.items():
+        start = time.perf_counter()
+        try:
+            results[key] = task()
+        except Exception as exc:
+            print(key, exc, file=sys.stderr)
+            results[key] = dict(ok=False, error=type(exc).__name__)
+        results[key]["seconds"] = round(time.perf_counter()-start, 3)
+    return dict(ok=all(r["ok"] for r in results.values()), stages=results)
+
+
 def main():
     parser = argparse.ArgumentParser(description="QuantPilot 發布驗收")
-    parser.add_argument("mode", choices=("offline","browser","live"), default="offline", nargs="?")
+    parser.add_argument("mode", choices=("offline","browser","stress","release","live"), default="offline", nargs="?")
     parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
     args = parser.parse_args()
     os.chdir(ROOT)
@@ -195,26 +229,30 @@ def main():
             del os.environ[key]
     report = dict(mode=args.mode, started=catalog.now(), version=ui_bundle.VERSION,
                   commit=ui_bundle.git_revision(), build=ui_bundle.build_id(ui_bundle.signature()),
-                  schema=recovery.VERSION, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
+                  suiteDigest=suite_digest(), schema=recovery.VERSION, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
+    folder = ROOT / "quant_output" / "acceptance"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = report["started"][:19].replace(":", "") + "-" + args.mode + "-" + uuid.uuid4().hex[:8]
     try:
         if args.mode != "live":
             report["node"] = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
-        result = browser(args.browser) if args.mode=="browser" else live() if args.mode=="live" else offline()
+        result = phases(args.mode, args.browser, folder/name)
         report.update(result)
         report["endBuild"] = ui_bundle.build_id(ui_bundle.signature())
         report["endCommit"] = ui_bundle.git_revision()
-        if report["build"] != report["endBuild"] or report["commit"] != report["endCommit"]:
+        report["endSuiteDigest"] = suite_digest()
+        if (report["build"] != report["endBuild"] or report["commit"] != report["endCommit"]
+                or report["suiteDigest"] != report["endSuiteDigest"]):
             report.update(ok=False, error="驗收期間程式版本已變動，請重跑")
     except Exception as exc:
         report.update(ok=False, error=type(exc).__name__)
         print(exc, file=sys.stderr)
     report["finished"] = catalog.now()
-    folder = ROOT / "quant_output" / "acceptance"
-    folder.mkdir(parents=True, exist_ok=True)
-    name = report["started"][:19].replace(":", "") + "-" + args.mode + "-" + uuid.uuid4().hex[:8]
     file = folder / (name + ".json")
     data = json.dumps(report, ensure_ascii=False, indent=2)
     file.write_text(data, encoding="utf8")
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    file.with_suffix(".sha256").write_text(f"{digest}  {file.name}\n", encoding="ascii")
     print(data, file)
     return 0 if report["ok"] else 1
 
