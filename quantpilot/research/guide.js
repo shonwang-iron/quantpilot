@@ -192,9 +192,11 @@ function matchesRelease(entry,query){
     if(/^phase\d/.test(word))return entry.phases.includes(word.slice(5));
     if(entry.phases.includes(word))return true;
     if(/^#\d+$/.test(word))return word==="#"+entry.pr;
-    if(/^v?\d+\.\d+(?:\.\d+)?$/.test(word)){
+    if(/^v?\d+\.\d+(?:\.\d+(?:\.beta\.\d+)?)?$/.test(word)){
       const version=word.replace(/^v/,"");
-      return entry.version===version||entry.version===version+".0"||entry.phases.includes(word);
+      if(version.includes(".beta."))return entry.version===version;
+      const base=entry.version?.split(".beta.")[0];
+      return base===version||base===version+".0";
     }
     return haystack.includes(word);
   });

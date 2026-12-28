@@ -17,10 +17,17 @@ LIMIT = 256 * 1024
 MAX_MANIFEST = 16 * 1024
 
 
+_NUMBER = r"(?:0|[1-9][0-9]{0,5})"
+_VERSION = re.compile(rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})(?:\.beta\.([1-9][0-9]{{0,5}}))?")
+
+
 def version_key(value):
-    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", value):
-        raise ValueError("版本須為三段數字，例如 1.49.0")
-    return tuple(map(int, value.split(".")))
+    """Order beta builds numerically before the stable build of the same version."""
+    match = _VERSION.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError("版本格式須為三段數字，可加上 .beta.正整數，例如 2.0.0 或 2.0.0.beta.1")
+    major, minor, patch, beta = match.groups()
+    return int(major), int(minor), int(patch), beta is None, int(beta or 0)
 
 
 def validate(doc):
