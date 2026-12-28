@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import academy, academy_cases, academy_tutor, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
-from . import data_tasks, maintenance, paper, portable, source_manager, standard_import, task_cleanup, transfer, universe
+from . import data_tasks, maintenance, paper, portable, source_manager, standard_import, task_cleanup, transfer, universe, updates
 from ..quant.catalog import path as catalog_path, recovery
 from .cli import approve
 from .thesis import latest_stamp
@@ -282,6 +282,7 @@ class Server(ThreadingHTTPServer):
         self.cleanup = task_cleanup.Cleanup()
         self.classroom = academy_cases.Classroom()
         self.source_lock = threading.Lock()
+        self.update_lock = threading.Lock()
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
@@ -501,7 +502,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(403, {"error":"請求驗證失敗"})
                 self.connection.settimeout(60)
                 return self.upload(length,token,path)
-            limit = {"/api/sources": standard_import.LIMIT, "/api/imports": standard_import.LIMIT, "/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
+            limit = {"/api/updates": updates.MAX_MANIFEST, "/api/sources": standard_import.LIMIT, "/api/imports": standard_import.LIMIT, "/api/data-tasks": data_tasks.LIMIT, "/api/transfer":portable.MAX_PREFS+8192, "/api/manual/save": 400000, "/api/manual/preview": 16384,
                      "/api/universe": 8 * 1024**2, "/api/events": 4200000, "/api/completion": 4200000, "/api/industry": 1050000, "/api/lab": 4000000}.get(path, 8192)
             if not 0 <= length <= limit:
                 raise ValueError("請求大小無效")
@@ -515,6 +516,16 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
+            if path == "/api/updates":
+                if not self.server.update_lock.acquire(blocking=False):
+                    return self.json(409, {"error": "正在檢查版本，請稍候"})
+                try:
+                    if token != self.server.token or self.server.restart_requested:
+                        return self.json(409, {"error": "環境已變更，請重新載入"})
+                    status = updates.check(self.server.bundle, data)
+                finally:
+                    self.server.update_lock.release()
+                return self.json(200, status)
             if path == "/api/academy" and data.get("op") == "tutor-send":
                 with self.server.operation_lock:
                     if token != self.server.token or self.server.restart_requested:

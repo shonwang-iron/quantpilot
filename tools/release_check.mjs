@@ -448,7 +448,26 @@ try {
         await until(`q('.overview-head')?.innerText.includes('${key}')`);
         await layout();
       }
-      await ev("q('#version').click();q('#release-health').open=true");
+      await ev("q('#version').click();q('#version-check').open=true");
+      await until("!q('#vc-export').disabled && q('#vc-local').textContent.includes('執行中 v')");
+      await ev(`window.originalConfirm=window.confirm;
+        window.confirm=()=>false;q('#vc-online').click();window.confirm=window.originalConfirm;
+        window.loadVersion=value=>{
+          const files=new DataTransfer();
+          files.items.add(new File([JSON.stringify(value)],"version.json"));
+          q('#vc-file').files=files.files;q('#vc-file').onchange();
+        };
+        window.demoVersion={format:"quantpilot.version.v1",app:"quantpilot.research.ui",version:"99.10.0",
+          title:"合成新版",changes:["測試用摘要"]};
+        loadVersion(demoVersion);true`);
+      await until("q('#vc-result').textContent.includes('有較新版本')");
+      assert.match(await ev("q('#vc-result').innerText"),/99.10.0.*合成新版/);
+      await layout();
+      if(!views.length)await capture("version-check");
+      await ev("loadVersion({format:'bad'});true");
+      await until("q('#vc-status').textContent.includes('版本清單 JSON')");
+      assert.equal(await ev("q('#vc-result').children.length"),0);
+      await ev("q('#version-check').open=false;q('#release-health').open=true");
       await until("q('#release-build').textContent.includes('建置一致')&&!q('#release-backup').disabled");
       await layout();
       if(!views.length){

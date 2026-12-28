@@ -19,7 +19,7 @@ import uuid
 
 from quantpilot.quant import catalog
 from quantpilot.quant.catalog import recovery
-from quantpilot.research import providers, ui_bundle
+from quantpilot.research import providers, ui_bundle, updates
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -244,6 +244,10 @@ def main():
         if (report["build"] != report["endBuild"] or report["commit"] != report["endCommit"]
                 or report["suiteDigest"] != report["endSuiteDigest"]):
             report.update(ok=False, error="驗收期間程式版本已變動，請重跑")
+        if report["ok"] and args.mode == "release":
+            manifest = folder / name / "quantpilot-version.json"
+            manifest.write_text(json.dumps(updates.current(), ensure_ascii=False, indent=2), encoding="utf8")
+            report["versionFile"] = dict(file=manifest.name, sha256=recovery.sha256(manifest))
     except Exception as exc:
         report.update(ok=False, error=type(exc).__name__)
         print(exc, file=sys.stderr)
