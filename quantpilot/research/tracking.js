@@ -120,9 +120,62 @@ const trackingPage=(()=>{
       ["P5","P25","P50","P75","P95"],source,v.origin,true));
     return grid;
   }
+  function setupPool(){
+    const market=el("market"),input=el("cohorts"),check=el("assess"),save=el("diagnostic");
+    const message=el("pool-status"),out=el("pool-result");
+    let result=null;
+    const download=(data,file)=>transferDesk.save(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),file);
+    const reset=()=>{result=null;save.disabled=true;out.replaceChildren();message.textContent="尚未核對，維持單標的探索。";};
+    input.onchange=market.onchange=reset;
+    el("template").onclick=async()=>{
+      try{download(await request("/api/universe",{op:"template",market:market.value}),"universe-"+market.value+".json");}
+      catch(e){message.textContent=e.message;}
+    };
+    save.onclick=()=>{if(result)download(result,"universe-audit-"+result.digest.slice(0,12)+".json");};
+    check.onclick=async()=>{
+      reset();check.disabled=input.disabled=market.disabled=true;
+      try{
+        const file=input.files[0];
+        if(!file||file.size>7500000)throw Error("請選擇不超過 7.5 MB 的標的池 JSON。");
+        const document=JSON.parse(await file.text());
+        const r=await request("/api/universe",{op:"assess",market:market.value,document});
+        const summary=r.averages;
+        message.textContent=r.market+" · "+r.pool+" · "+r.scope+" · "+r.periods.length+" 期 · 核對日 "+r.asof;
+        const values=x=>x?[pct(x.full),pct(x.selected),pct(x.survivors),num(x.selectionGap),num(x.survivorGap)]:Array(5).fill("—");
+        const rows=r.periods.map(t=>[t.start+" 至 "+t.end,t.members,t.picked,t.exits.length,...values(t.returns)]);
+        if(summary)rows.push(["各期算術平均","—","—","—",...values(summary)]);
+        out.append(p("標準化內容 SHA-256　"+r.digest),modelTable(["期間","成分","入選","下市","全體","入選組","僅存續","選股差","存活差"],rows),
+          p("每期等權。選股差與存活差分別是入選組、僅存續組減全體的百分點差額。各期平均未複利，不能證明選股能力。"));
+        for(const t of r.periods){
+          out.append(detail(t.start+" · 名單版本 "+(t.version||"待核對"),p("可用 "+t.known+" · 選入 "+t.selectedAt+" · 結算 "+t.settled)));
+          if(t.gaps.length)out.append(p(t.start+" · "+t.gaps.join("、")+(t.missing.length?" · 缺少 "+t.missing.join("、"):""),"ft-warn"));
+          if(t.exits.length)out.append(detail(t.start+" · 下市成分 "+t.exits.length+" 檔",
+            modelTable(["識別碼","當期代號","下市日","清算後報酬"],t.exits.map(x=>[x.id,x.symbol,x.date,pct(x.pct)]))));
+        }
+        out.append(p("僅核對使用者提供的日期、筆數及欄位，不連外查證名單真實性。未將本檔當成跨標的模型驗證。"));
+        result=r;save.disabled=false;
+      }catch(e){message.textContent=(e instanceof SyntaxError?"JSON 無法解析，請核對範本。":e.message)+" 維持單標的探索。";}
+      finally{check.disabled=input.disabled=market.disabled=false;}
+    };
+  }
+  function competition(box){
+    const r=doc?.competition;
+    if(!r)return;
+    box.append(element("h3","延伸模型實證 · 單標的探索"),
+      p(r.candidate?"可再驗證 "+r.candidate+"，不自動替換基準。":"保留簡單基準，尚無穩定增益。","ac-result"),
+      p("共同測試 "+r.n+"／"+r.minimum+" 筆 · 簡單基準 "+(r.base||"樣本不足")+" · MAE "+num(r.baseMAE)+" 百分點"),
+      modelTable(["模型","可用／範圍","可用率","共同 MAE","耗時（秒）","核對結果"],r.rows.map(x=>[
+        x.method,x.available+"／"+x.capacity,x.coverage==null?"—":pct(x.coverage*100),num(x.mae),
+        x.seconds==null?"—":x.seconds.toFixed(4),x.reasons.join("、")||"可再驗證"])),
+      p("比較校準後相同日期，以隨機漫步、歷史平均與中位數中 MAE 最低者為基準。整段與最近三個不重疊的 10 筆窗口均須較低。可用率至少 "+pct(r.threshold*100)+"，耗時不超過 "+r.seconds+" 秒，缺測不列入。"),
+      p("核心模型以全部基準重播為分母，額外選用模型限最近 90 筆。耗時含個別計算與選用工作，不含共同特徵準備，受硬體負載影響。通過後依誤差、可用率、耗時排序。"),
+      detail("最近三窗誤差與版本",modelTable(["候選","版本","起訖日","MAE","基準 MAE"],
+        r.rows.flatMap(x=>x.windows.map(w=>[x.method,x.version,w.start+" 至 "+w.end,num(w.mae),num(w.base)])))));
+  }
   function compare(v,m,source){
     const c=v.comparison, box=card("共同日期與模型穩健性");
     const current=c.rows.find(r=>r.model===m.model);
+    competition(box);
     box.append(p(v.key+" · "+v.assetType+" · "+u(v)+" · "+basis(v.basis)+" · "+v.regime+" · 未扣交易成本"),
       p("基準重播 "+c.total+" 筆，已執行模型共同 "+c.origins.length+" 筆，扣除各自校準期後共同測試 "+c.testOrigins.length+" 筆。可用率以基準重播為分母。"),
       modelTable(["模型","個別可用率","排除","共同筆數","MAE","RMSE","方向命中","共同測試 MAE","穩健性"],
@@ -398,6 +451,7 @@ const trackingPage=(()=>{
   return async ()=>{
     if(busy){refreshPending=true;return;}
     if(!initialized){
+      setupPool();
       for(const k of ["key","term","basis","extra"])el(k).onchange=()=>{
         researchContext.choose(el("key").value,{basis:el("basis").value,study:"",term:el("term").value,extra:el("extra").value});
         tab(false);perform("preview");

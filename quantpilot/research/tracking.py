@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from ..quant import catalog, models, tracking
 from ..quant.catalog import frozen
-from ..quant.models import walk
+from ..quant.models import competition, walk
 from ..quant.tracking import calendars, journal, monitor
 from .ui_bundle import git_revision
 from . import backtests, market, quality, sessions
@@ -321,6 +321,7 @@ def exchange(root, data):
     # Computed for display only. Keep archived studies and fingerprints unchanged.
     if comparison := result.get("view", {}).get("comparison"):
         result["rankings"] = walk.rankings(comparison)
+        result["competition"] = competition.compare(result["view"])
     entries = tracking.ledger(root,key,now)
     if entries:
         with backtests.connection(root) as con:

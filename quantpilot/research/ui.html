@@ -624,6 +624,23 @@
         <p id="ft-info" class="muted"></p>
         <p id="ft-status" role="status"></p>
       </section>
+      <details id="ft-pool" class="card">
+        <summary>歷史標的池 · 選股與存活者偏差</summary>
+        <p>預設維持單標的探索。可匯入歷史成分與下市結果，獨立檢查當期選股偏差。只在本機試算，不改寫研究或模型。</p>
+        <div class="row">
+          <label>市場<select id="ft-market"><option value="TW">台股 · TWD</option><option value="US">美股 · USD</option></select></label>
+          <button id="ft-template" class="secondary">下載 JSON 範本</button>
+          <label>標的池 JSON<input type="file" id="ft-cohorts" accept=".json,application/json"></label>
+          <button id="ft-assess">核對標的池</button>
+          <button id="ft-diagnostic" class="secondary" disabled>匯出核對結果</button>
+        </div>
+        <details><summary>填寫方式及必要欄位</summary>
+          <p>填 pool 名稱，periods 按時間排列，各期不得重疊。日期用 YYYY-MM-DD。known 是歷史名單可用日，selectedAt 是決策日，兩者均須早於 start。end 為迄日，settled 為結果確認日。</p>
+          <p>填 version、名單與結果的 HTTPS 原件連結 rosterSource、outcomeSource，以及應有成分數 expected。核實完整名單和下市紀錄後，才將 complete 及 delistingsChecked 設為 true。</p>
+          <p>members 逐筆填穩定 id、當期 symbol、事前是否選入 selected。outcomes 按 id 對應，填含息報酬 pct（5 表示 5%）和下市日 delisted（存續填 null）。下市報酬須含清算價值，未知填 null。不要刪掉無報價的成分。</p>
+        </details>
+        <p id="ft-pool-status" role="status"></p><div id="ft-pool-result"></div>
+      </details>
       <div class="row ft-tabs">
         <button id="ft-replay" class="secondary" aria-pressed="true">歷史重播</button>
         <button id="ft-forward" class="secondary" aria-pressed="false">正式追蹤</button>
