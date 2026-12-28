@@ -136,6 +136,13 @@ class CompetitionTests(unittest.TestCase):
             self.assertIsNone(result["candidate"],attr)
             self.assertTrue(result["rows"][0]["reasons"],attr)
 
+    def test_registration_window_and_historical_quality_are_separate(self):
+        view=study()
+        view.update(blocked="已超過登記時段", evidenceBlock="")
+        self.assertEqual(competition.compare(view)["candidate"], "ridge")
+        view["evidenceBlock"]="行情不可用"
+        self.assertIsNone(competition.compare(view)["candidate"])
+
     def test_optional_failure_stays_visible(self):
         view=study()
         view["optional"]=[dict(method="選用",model="forest",reason="缺少套件")]

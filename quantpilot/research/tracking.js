@@ -147,7 +147,10 @@ const trackingPage=(()=>{
         out.append(p("標準化內容 SHA-256　"+r.digest),modelTable(["期間","成分","入選","下市","全體","入選組","僅存續","選股差","存活差"],rows),
           p("每期等權。選股差與存活差分別是入選組、僅存續組減全體的百分點差額。各期平均未複利，不能證明選股能力。"));
         for(const t of r.periods){
-          out.append(detail(t.start+" · 名單版本 "+(t.version||"待核對"),p("可用 "+t.known+" · 選入 "+t.selectedAt+" · 結算 "+t.settled)));
+          const evidence=detail(t.start+" · 名單版本 "+(t.version||"待核對"),
+            p("可用 "+t.known+" · 選入 "+t.selectedAt+" · 結算 "+t.settled));
+          for(const [k,url] of Object.entries(t.sources))evidence.append(p((k==="rosterSource"?"成分來源　":"結果來源　")+url));
+          out.append(evidence);
           if(t.gaps.length)out.append(p(t.start+" · "+t.gaps.join("、")+(t.missing.length?" · 缺少 "+t.missing.join("、"):""),"ft-warn"));
           if(t.exits.length)out.append(detail(t.start+" · 下市成分 "+t.exits.length+" 檔",
             modelTable(["識別碼","當期代號","下市日","清算後報酬"],t.exits.map(x=>[x.id,x.symbol,x.date,pct(x.pct)]))));

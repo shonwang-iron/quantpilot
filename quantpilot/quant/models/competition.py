@@ -58,8 +58,9 @@ def compare(view):
         score = None
         if key not in meta:
             reasons.append("未列入同版共同測試")
-        if view.get("blocked"):
-            reasons.append(view["blocked"])
+        # An expired registration window does not invalidate historical observations.
+        if view.get("evidenceBlock"):
+            reasons.append(view["evidenceBlock"])
         if m.get("failure"):
             reasons.append(m["failure"])
         if not valid or not paired(key):

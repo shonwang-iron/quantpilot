@@ -92,6 +92,7 @@ def cohort(row, today):
         exits = []
     result = dict(start=start, end=end, members=len(roster), picked=len(picked), missing=missing,
                   version=row.get("version") if identifier(row.get("version")) else None,
+                  sources={k:row[k] for k in ("rosterSource","outcomeSource") if source(row.get(k))},
                   known=known, selectedAt=selected, settled=settled, exits=exits, gaps=gaps, returns=None)
     if not gaps:
         def mean(keys):

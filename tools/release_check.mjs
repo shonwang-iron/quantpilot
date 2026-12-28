@@ -5,6 +5,7 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 const [debug,port,chartPort,evidence]=process.argv.slice(2);
 const captures=[],blocked=[];
+let cancelledLocal=0;
 const hash=data=>createHash("sha256").update(data).digest("hex");
 async function capture(name){
   const data=Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64");
@@ -319,7 +320,12 @@ try {
       const local=[url,"http://127.0.0.1:"+chartPort].includes(target.origin);
       if(!local)blocked.push(target.protocol);
       call(local?"Fetch.continueRequest":"Fetch.failRequest",local?{requestId}:{requestId,errorReason:"BlockedByClient"})
-        .catch(e=>errs.push(e.message));
+        .catch(e=>{
+          // A reload can cancel an already paused loopback request before Chromium resumes it.
+          // Every external attempt still fails the release, even if it was also cancelled.
+          if(local&&/^Invalid InterceptionId\.?$/.test(e.message))cancelledLocal++;
+          else errs.push(e.message);
+        });
     }
     if(d.method==="Runtime.exceptionThrown")errs.push(d.params.exceptionDetails.text);
   });
@@ -813,7 +819,7 @@ try {
   assert.deepEqual(errs,[]);
   assert.deepEqual(blocked,[]);
   console.log(JSON.stringify({ok:true,browser:(await call("Browser.getVersion")).product,views,keys,chartViews:19,
-    blocked:blocked.length,backupDigest,restored,originalTrace,restoredTrace,captures}));
+    blocked:blocked.length,cancelledLocal,backupDigest,restored,originalTrace,restoredTrace,captures}));
 } catch(e) {
   console.error(e.stack,errs);
   if(ws?.readyState===1)console.error(await ev("[location.hash,document.activeElement?.id,document.querySelector('#menu-toggle')?.ariaExpanded,document.querySelector('#bt-range')?.textContent,document.querySelector('#bt-status')?.textContent,document.querySelector('#bt-form :invalid')?.id,history.state]").catch(()=>""));
