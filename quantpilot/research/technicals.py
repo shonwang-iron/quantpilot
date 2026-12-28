@@ -6,6 +6,7 @@ from math import isfinite, log, sqrt
 from statistics import pstdev
 
 from .analysis import ema
+from ..domain.indicators import MACD, VERSION
 from . import availability, sessions
 from .quality import positive
 
@@ -81,24 +82,23 @@ def directional(rows):
         yield obs
 
 
-def timeline(rows, events=(), facts=(), market="TW"):
+def timeline(rows, events=(), facts=(), market="TW", *, indicator_version=VERSION):
     news = markers([r["date"] for r in rows], events, facts, market)
     result = []
     start = 0
     for i in range(1, len(rows)):
         if not sessions.continuous(rows[i-1], rows[i], market):
-            result.extend(_segment(rows[start:i], news))
+            result.extend(_segment(rows[start:i], news, indicator_version))
             start = i
     if rows:
-        result.extend(_segment(rows[start:], news))
+        result.extend(_segment(rows[start:], news, indicator_version))
     return result
 
 
-def _segment(rows, news):
+def _segment(rows, news, version=VERSION):
     prices = [r["adjusted"] for r in rows]
     volumes = [r.get("volume") for r in rows]
-    dif = [a-b for a, b in zip(ema(prices, 12), ema(prices, 26))]
-    signal = ema(dif, 9)
+    macd = MACD(version=version)
     returns = [log(b/a) for a, b in zip(prices, prices[1:])]
     line = []
     gain = loss = 0
@@ -126,8 +126,9 @@ def _segment(rows, news):
             t["obv"] = obv
         else:
             obv = None
-        if i >= 34:
-            t.update(dif=dif[i], signal=signal[i], histogram=dif[i]-signal[i])
+        point = macd.push(prices[i])
+        if point is not None:
+            t.update(dif=point[0], signal=point[1], histogram=point[2], macd_version=version)
         if i >= 20:
             prior = prices[i-20:i]
             t.update(support=min(prior), resistance=max(prior),

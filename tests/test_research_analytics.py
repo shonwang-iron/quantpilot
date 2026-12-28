@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 from tests.session_samples import dates
 from quantpilot.research import (analytics, capital, industry, quality, refresh,
-                                technicals, ui_bundle)
+                                technicals, ui_bundle, updates)
 
 
 END = "2025-03-31"
@@ -157,9 +157,9 @@ class SeriesTests(unittest.TestCase):
     def test_release_history_matches_service_and_preserves_early_updates(self):
         releases = ui_bundle.RELEASES
         self.assertEqual(releases[0]["version"], ui_bundle.VERSION)
-        numbered = [tuple(map(int, r["version"].split("."))) for r in releases if r["version"]]
+        numbered = [updates.version_key(r["version"]) for r in releases if r["version"]]
         self.assertEqual(numbered, sorted(set(numbered), reverse=True))
-        self.assertTrue({(1, i, 0) for i in range(1, 16)}.issubset(numbered))
+        self.assertTrue({updates.version_key(f"1.{i}.0") for i in range(1, 16)}.issubset(numbered))
         self.assertEqual([r["pr"] for r in releases if not r["version"]], [6, 5])
         self.assertTrue(set(range(5, 21)).issubset({r["pr"] for r in releases}))
         for entry in releases:
@@ -184,6 +184,9 @@ for(const query of ["V1.14.0","1.14","phase 24","Phase 23～24","PR #20","＃２
   assert.deepEqual(found(query),[20]);
 }
 assert.deepEqual(found("v1.1"),[7]);
+const beta={...releases[0],version:"2.0.0.beta.10",phases:[]};
+for(const q of ["v2.0","2.0.0","V2.0.0.BETA.10"])assert.ok(matchesRelease(beta,q));
+assert.ok(!matchesRelease(beta,"v2.0.0.beta.1"));
 assert.deepEqual(found("Phase 10"),[11]);
 assert.deepEqual(found("Phase 10.5"),[12]);
 assert.deepEqual(found("PR #5"),[5]);

@@ -2,7 +2,7 @@
 from decimal import Decimal
 from .technical import Indicator, lookback
 from . import hybrid, factors
-from ...research.signals import LABELS as EXTERNAL
+from ...domain.metrics import LABELS as EXTERNAL
 from collections import deque
 
 from ..execution.rules import ZERO, number

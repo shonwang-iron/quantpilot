@@ -4,7 +4,7 @@ from datetime import date, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from fractions import Fraction
 
-from ...research import sessions
+from ...domain import sessions
 
 ZERO = Decimal(0)
 BPS = Decimal(10000)

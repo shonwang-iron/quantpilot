@@ -6,21 +6,14 @@ import calendar
 from datetime import date
 from statistics import mean, pstdev
 
+from ..domain.indicators import MACD, VERSION
+from ..domain.metrics import HORIZONS, quantile, validation
 from .ai import SCORE_KEYS
 from .intelligence import prepare_events, sentiment, sentiment_score
 
 WEIGHTS = dict(zip(SCORE_KEYS, (20, 20, 15, 15, 15, 5, 5, 5)))
 LABELS = dict(zip(SCORE_KEYS, ("公司基本面", "產業成長性", "財務健康程度", "競爭優勢",
                               "股價估值合理性", "市場情緒", "技術面", "總體經濟環境")))
-
-
-def quantile(values, p):
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = (len(ordered) - 1) * p
-    lo = int(index)
-    return ordered[lo] + (ordered[min(lo + 1, len(ordered) - 1)] - ordered[lo]) * (index - lo)
 
 
 def ema(values, span):
@@ -33,7 +26,7 @@ def ema(values, span):
     return result
 
 
-def technical(prices, benchmark=None):
+def technical(prices, benchmark=None, *, indicator_version=VERSION):
     if not prices:
         return {}
     prices = sorted(prices, key=lambda r: r["date"])
@@ -50,11 +43,10 @@ def technical(prices, benchmark=None):
         for x in changes[14:]:
             gain, loss = (13 * gain + max(x, 0)) / 14, (13 * loss + max(-x, 0)) / 14
         rsi = (100 if gain else 50) if loss == 0 else 100 - 100 / (1 + gain / loss)
-    macd = signal = histogram = None
-    if len(closes) >= 35:
-        line = [a - b for a, b in zip(ema(closes, 12), ema(closes, 26))]
-        macd, signal = line[-1], ema(line, 9)[-1]
-        histogram = macd - signal
+    stream = MACD(version=indicator_version)
+    for value in closes:
+        last = stream.push(value)
+    macd, signal, histogram = last or (None, None, None)
     bands = None
     if len(closes) >= 20:
         center, sd = mean(closes[-20:]), pstdev(closes[-20:])
@@ -90,6 +82,7 @@ def technical(prices, benchmark=None):
                 relative[str(n)] = ((paired[-1][1] / paired[-n-1][1]) /
                                     (paired[-1][2] / paired[-n-1][2]) - 1) * 100
     return {"date": prices[-1]["date"], "averages": averages, "rsi14": rsi,
+            "macd_version": stream.version, "macd_first_bar": stream.first,
             "macd": macd, "macd_signal": signal, "macd_histogram": histogram,
             "bollinger20": bands, "support": quantile(closes[-60:], .1) if len(closes) >= 60 else None,
             "resistance": quantile(closes[-60:], .9) if len(closes) >= 60 else None,
@@ -214,20 +207,6 @@ def financials(facts, price=None):
     return {"latest": current, "derived": derived, "comparisons": comparisons}
 
 
-HORIZONS = {1: 21, 3: 63, 6: 126, 12: 252, 36: 756}
-
-
-def validation(points):
-    # Percentage points. Flat return is the out-of-sample baseline.
-    errors = [pred-actual for pred, actual, lo, hi in points]
-    def direction(x):
-        return (x > 0) - (x < 0)
-    return dict(origins=len(points), mae_pct=mean(map(abs, errors)) if points else None,
-                rmse_pct=math.sqrt(mean(x*x for x in errors)) if points else None,
-                coverage=mean(lo <= actual <= hi for _, actual, lo, hi in points) if points else None,
-                width_pct=mean(hi-lo for _, _, lo, hi in points) if points else None,
-                direction=mean(direction(p) == direction(a) for p, a, _, _ in points) if points else None,
-                flat_mae_pct=mean(abs(a) for _, a, _, _ in points) if points else None)
 
 
 def historical_scenarios(prices, market="TW"):

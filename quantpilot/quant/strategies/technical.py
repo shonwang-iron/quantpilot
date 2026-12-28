@@ -1,39 +1,22 @@
 """Streaming indicators. Each update consumes one close and no later bars."""
 from collections import deque
+from ...domain.indicators import MACD, VERSION, LEGACY_CHART
 from statistics import fmean, pstdev
 
 
 def lookback(name,c):
     return {"ma":c["slow"]-1, "rsi":c.get("rsiDays",14),
-            "macd":c["slow"]+c.get("signalDays",9)-2, "bands":c.get("bandDays",20)-1,
+            "macd":c["slow"]+c.get("signalDays",9)-2 + int(c.get("indicatorVersion") == LEGACY_CHART), "bands":c.get("bandDays",20)-1,
             "momentum":c.get("lookback",60)+c.get("skip",5)}.get(name,0)
-
-
-class EMA:
-    def __init__(self, length):
-        self.length, self.count, self.total, self.value = length,0,0.,None
-
-    def scale(self, ratio):
-        self.total *= ratio
-        if self.value is not None:
-            self.value *= ratio
-
-    def push(self, x):
-        self.count += 1
-        if self.count <= self.length:
-            self.total += x
-            if self.count == self.length:
-                self.value = self.total/self.length
-        else:
-            self.value += (x-self.value)*2/(self.length+1)
-        return self.value
 
 
 class Indicator:
     def __init__(self,name,cfg):
         self.name, self.c = name,cfg
         self.window = deque(maxlen=lookback(name,cfg)+1)
-        self.fast, self.slow, self.signal = EMA(cfg["fast"]), EMA(cfg["slow"]), EMA(cfg.get("signalDays",9))
+        if name == "macd":
+            self.macd = MACD(cfg["fast"], cfg["slow"], cfg.get("signalDays", 9),
+                             version=cfg.get("indicatorVersion", VERSION))
         self.up = self.down = 0.
         self.changes = 0
 
@@ -43,20 +26,18 @@ class Indicator:
             self.window = deque((v*factor for v in self.window),maxlen=self.window.maxlen)
             self.up *= factor
             self.down *= factor
-            for ema in (self.fast,self.slow,self.signal):
-                ema.scale(factor)
+            if self.name == "macd":
+                self.macd.scale(factor)
         self.window.append(price)
         c,w = self.c,self.window
         if self.name=="ma" and len(w)==w.maxlen:
             fast, slow = fmean(list(w)[-c["fast"]:]), fmean(w)
             return dict(value=fast, threshold=slow, buy=fast>slow, sell=fast<=slow)
         if self.name=="macd":
-            fast, slow = self.fast.push(price), self.slow.push(price)
-            if slow is not None:
-                diff = fast-slow
-                avg = self.signal.push(diff)
-                if avg is not None:
-                    return dict(value=diff,threshold=avg,buy=diff>avg,sell=diff<=avg)
+            point = self.macd.push(price)
+            if point is not None:
+                diff, avg, _ = point
+                return dict(value=diff,threshold=avg,buy=diff>avg,sell=diff<=avg)
         if self.name=="rsi" and len(w)>1:
             delta, n = price-w[-2], c.get("rsiDays",14)
             self.changes += 1

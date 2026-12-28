@@ -5,7 +5,7 @@ from time import perf_counter
 
 from . import metrics, optional
 from .features import Panel, MINIMUM, WINDOW, MIX, RIDGE, estimate, valid
-from ...research import evaluation
+from ...domain import evaluation
 
 CORE = {
     "linear": ("線性迴歸","20 日動能與未來報酬維持線性關係"),

@@ -1,0 +1,132 @@
+{
+  "asset": {
+    "market": "TW",
+    "currency": "TWD",
+    "type": "股票",
+    "symbol": "2330"
+  },
+  "prices": [
+    {
+      "date": "2026-12-11",
+      "open": 100,
+      "close": 100,
+      "volume": 100,
+      "adjusted": 49.0
+    },
+    {
+      "date": "2026-12-14",
+      "open": 100,
+      "close": 100,
+      "volume": 100,
+      "adjusted": 49.0
+    },
+    {
+      "date": "2026-12-15",
+      "open": 98,
+      "close": 98,
+      "volume": 100,
+      "adjusted": 49.0
+    },
+    {
+      "date": "2026-12-16",
+      "open": 49,
+      "close": 49,
+      "volume": 100,
+      "adjusted": 49.0
+    },
+    {
+      "date": "2026-12-17",
+      "open": 55,
+      "close": 55,
+      "volume": 100,
+      "adjusted": 55.0
+    },
+    {
+      "date": "2026-12-18",
+      "open": 60,
+      "close": 60,
+      "volume": 100,
+      "adjusted": 60.0
+    }
+  ],
+  "settings": {
+    "initial": 1000,
+    "research_only": true,
+    "price_basis": "raw",
+    "decimals": 0,
+    "rules": [
+      {
+        "market": "TW",
+        "product": "股票",
+        "effective": "2026-01-01",
+        "buy_bps": 0,
+        "sell_bps": 0,
+        "buy_minimum": 1,
+        "sell_minimum": 1,
+        "buy_tax_bps": 0,
+        "sell_tax_bps": 23,
+        "lot": 1,
+        "settlement": 0,
+        "rounding": "half_up",
+        "participation_pct": 100,
+        "slippage_bps": 0
+      }
+    ]
+  },
+  "orders": [
+    {
+      "signal": "2026-12-11",
+      "side": "buy",
+      "qty": 8,
+      "reason": "測試買進"
+    },
+    {
+      "signal": "2026-12-16",
+      "side": "sell",
+      "qty": 16,
+      "reason": "測試賣出"
+    }
+  ],
+  "actions": [
+    {
+      "ex_date": "2026-12-16",
+      "kind": "splits",
+      "ratio": "2:1"
+    },
+    {
+      "ex_date": "2026-12-15",
+      "kind": "dividends",
+      "amount": 2,
+      "payment_date": "2026-12-17"
+    }
+  ],
+  "calendar": "TW-US-2026.12.1",
+  "summary": {
+    "date": "2026-12-18",
+    "mark": "60",
+    "deposit": "0",
+    "principal": "1000",
+    "purchased": "801",
+    "dividendPaid": "0",
+    "incomePaid": "16",
+    "settled": "1092",
+    "payable": "0",
+    "available": "1092",
+    "receivable": "0",
+    "shares": 0,
+    "basis": "0",
+    "marketValue": "0",
+    "realized": "76",
+    "unrealized": "0",
+    "dividends": "16",
+    "equity": "1092",
+    "pnl": "92",
+    "nav": "1.09200000000000000000000000000000000000000000000000000000000",
+    "returnPct": "9.20000000000000000000000000000000000000000000000000000000000",
+    "fees": "2",
+    "tax": "2",
+    "slippage": "0",
+    "costs": "4"
+  },
+  "digest": "fe32526265974e93fa64f1b2fbddbf27c3c11008ebc21452c02b422ff6bb812f"
+}

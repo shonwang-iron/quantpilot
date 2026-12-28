@@ -9,6 +9,7 @@ from itertools import combinations
 from pathlib import Path
 from statistics import mean
 
+from .domain.availability import latest
 from .sentiment import LABELS, NaiveBayes, cluster_news, lexicon_sentiment, read_csv
 
 
@@ -24,7 +25,8 @@ def load_news(path):
     seen = set()
     result = []
     for row in rows:
-        row['_time'] = timestamp(row['available_at'])
+        fields = ("published_at", "revised_at", "obtained", "first_obtained", "computed_at")
+        row['_time'] = latest([row.get('available_at'), *(row[k] for k in fields if row.get(k))])
         if row.get('label') and row['label'] not in LABELS:
             raise ValueError('新聞 label 必須為三種情緒之一')
     for row in sorted(rows, key=lambda item: item['_time']):

@@ -6,7 +6,9 @@ import sqlite3
 import uuid
 import zlib
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from ...domain.ports import now
+from ...domain.manifest import build as run_manifest
+from ...domain.price_basis import factor
 from pathlib import Path
 
 SCHEMA = """
@@ -143,10 +145,6 @@ def digest(data):
     return hashlib.sha256(encode(data).encode()).hexdigest()
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
-
 @contextmanager
 def execution(root, settings):
     db = path(root)
@@ -180,12 +178,6 @@ def archive(con, raw):
     return checksum
 
 
-def factor(row):
-    if not row.get("unadjusted") and row.get("close", 0) > 0 and row.get("adjusted", 0) > 0:
-        return row["adjusted"] / row["close"]
-    return None
-
-
 def events(key, source):
     unique = {}
     for item in source.get("actions") or []:
@@ -195,6 +187,8 @@ def events(key, source):
         event = dict(kind=kind, ex_date=item.get("date"), amount=value if kind == "dividends" else None,
                      ratio=value if kind == "splits" else None, announced=item.get("announced"),
                      record_date=item.get("record_date"), payment_date=item.get("payment_date"))
+        if 'currency' in item:
+            event['currency'] = item['currency']
         ident = digest([key, event])
         unique[ident] = dict(event, id=ident)
     return sorted(unique.values(), key=lambda e: (e["ex_date"] or "", e["id"]))
@@ -267,7 +261,10 @@ def record(run, key, stamp, data, series, refs, cache, calendar, horizon, schedu
                     ((ident, name, v, previous.get(name)) for name, v in versions.items()))
     location = f"{key}/{stamp}/report.json"
     settings = json.loads(con.execute("SELECT settings FROM runs WHERE id=?", (ident,)).fetchone()[0])
+    settings["runManifest"] = run_manifest(dict(settings, calendar=calendar,
+        config=dict(key=key, horizon=horizon, no_ai=settings.get("no_ai"))),
+        versions, dict(engine="research", version=settings.get("version")))
     con.execute("UPDATE runs SET asset=?, parent=?, dataset=?, result=?, settings=? WHERE id=?",
                 (key, parent, dataset, location, encode(dict(settings, horizon=horizon)), ident))
-    return dict(run=ident, parent=parent, dataset=dataset, versions=versions, previous=previous,
+    return dict(run=ident, runManifest=settings["runManifest"], parent=parent, dataset=dataset, versions=versions, previous=previous,
                 calendar=calendar, sources=len(sources), archived=sum(bool(s["raw"]) for s in sources))

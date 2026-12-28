@@ -21,6 +21,15 @@ class VersionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 updates.version_key(value)
 
+    def test_beta_versions_sort_numerically_before_stable(self):
+        ordered = ["1.49.0", "2.0.0.beta.1", "2.0.0.beta.2", "2.0.0.beta.10", "2.0.0", "2.0.1.beta.1"]
+        keys = [updates.version_key(v) for v in ordered]
+        self.assertEqual(keys, sorted(set(keys)))
+        for value in ("2.0.0.beta", "2.0.0.beta.0", "2.0.0.beta.01", "2.0.0.beta.-1",
+                      "2.0.0.beta.1.2", "2.0.0.beta.１", "2.0.0.beta.1000000"):
+            with self.subTest(version=value), self.assertRaises(ValueError):
+                updates.version_key(value)
+
     def test_reject_invalid_metadata_and_never_evaluate_remote_code(self):
         for diff in (dict(app="another"),dict(version="1.2.3 "),dict(format="v2"),dict(title=""),
                      dict(changes=["a"*301]),dict(changes=[]),dict(url="https://example.org")):

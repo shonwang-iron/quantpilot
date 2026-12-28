@@ -1,4 +1,4 @@
-"""Run from the repository root with python -m tools.release_check [release|offline|browser|stress|live]."""
+"""Run from the repository root with python -m tools.release_check [release|offline|browser|bench|stress|live]."""
 import argparse
 from contextlib import contextmanager
 from datetime import date
@@ -135,7 +135,7 @@ def chart_server():
         case.doCleanups()
 
 
-def browser(executable, evidence=None):
+def browser(executable, evidence=None, *, bench=False):
     from quantpilot.research.ui import Server
     from tests.test_research_history import TW, US, document
     assets = [TW, US, dict(TW, symbol="0050", type="ETF"), dict(US, symbol="SPX", type="指數")]
@@ -157,13 +157,13 @@ def browser(executable, evidence=None):
             thread.start()
             try:
                 with chart_server() as charts:
-                    return browser_check(executable, profile, server.server_port, charts, evidence)
+                    return browser_check(executable, profile, server.server_port, charts, evidence, bench)
             finally:
                 server.shutdown()
                 thread.join()
 
 
-def browser_check(executable, profile, port, charts, evidence=None):
+def browser_check(executable, profile, port, charts, evidence=None, bench=False):
     args = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
             "--disable-background-networking", "--disable-quic", "--proxy-server=http://127.0.0.1:1",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -178,7 +178,7 @@ def browser_check(executable, profile, port, charts, evidence=None):
             time.sleep(.1)
         debug = int(active.read_text().splitlines()[0])
         result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts),
-                                 str(evidence) if evidence else ""],
+                                 str(evidence) if evidence else "", "bench" if bench else "release"],
                                 check=True, stdout=subprocess.PIPE, timeout=180)
         return json.loads(result.stdout)
     finally:
@@ -193,7 +193,8 @@ def suite_digest():
     inputs = [ROOT / "requirements-acceptance.txt"]
     for folder in ("tests", "tools"):
         inputs.extend(sorted((ROOT / folder).glob("*.py")))
-    inputs.append(Path(__file__).with_suffix(".mjs"))
+    inputs.extend(sorted((ROOT / "tools").glob("*.mjs")))
+    inputs.extend(sorted((ROOT / "tests/golden").glob("*.json")))
     return catalog.digest([(p.relative_to(ROOT).as_posix(), recovery.sha256(p)) for p in inputs])
 
 
@@ -203,6 +204,8 @@ def phases(mode, executable, evidence):
         return live()
     sys.addaudithook(restrict_network)
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    if mode == "bench":
+        return browser(executable, evidence, bench=True)
     tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence))
     if mode != "release":
         return tasks[mode]()
@@ -220,7 +223,7 @@ def phases(mode, executable, evidence):
 
 def main():
     parser = argparse.ArgumentParser(description="QuantPilot 發布驗收")
-    parser.add_argument("mode", choices=("offline","browser","stress","release","live"), default="offline", nargs="?")
+    parser.add_argument("mode", choices=("offline","browser","stress","bench","release","live"), default="offline", nargs="?")
     parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
     args = parser.parse_args()
     os.chdir(ROOT)

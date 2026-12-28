@@ -8,12 +8,14 @@ from datetime import date, datetime, timedelta, timezone
 import math
 
 from . import sessions
+from ..domain.availability import latest as latest_time, before
 
 
 def publication(row, market):
     """Latest declared release. A date without a time cannot be traded at that day's close."""
     evidence = row.get("evidence") or {}
     clocks = []
+    untimed_revisions = set()
     for source in (row, evidence):
         for field in ("published_at", "filed", "published", "revised_at"):
             value = source.get(field)
@@ -22,6 +24,8 @@ def publication(row, market):
             if not isinstance(value, str):
                 return None, None
             if len(value) == 10 and day(value):
+                if field == "revised_at":
+                    untimed_revisions.add(value)
                 clocks.append((value, None))
             else:
                 instant = sessions.local_clock(value, market)
@@ -31,6 +35,8 @@ def publication(row, market):
     if not clocks:
         return None, None
     stamp = max(d for d, _ in clocks)
+    if stamp in untimed_revisions:
+        return stamp, None
     return stamp, max((t for d, t in clocks if d == stamp and t), default=None)
 
 
@@ -61,19 +67,22 @@ def available(row, market, *, historical=False, delay=0):
     if not clock:
         clock = sessions.boundary(reaction(row, market), market, False)
     if historical:
-        if not row.get("version_id") or not ref.get("url") or delay < 0:
+        if not row.get("version_id") or not ref.get("url"):
             return None
         fields = [row.get("historical_available_at")]
     else:
         fields = [row.get("first_obtained") or row.get("obtained") or ref.get("obtained"),
                   row.get("computed_at") or ref.get("computed_at")]
-    if row.get("available_at") and not historical:
-        fields.append(row["available_at"])
+        fields.extend(s["available_at"] for s in (row, ref) if s.get("available_at"))
+        if ref.get("computed_at") and row.get("computed_at"):
+            fields.append(ref["computed_at"])
     times = [sessions.local_clock(v, market) for v in fields]
     if not all(times):
         return None
-    result = max(t.astimezone(timezone.utc) for t in [clock, *times])
-    return (result+timedelta(seconds=delay if historical else 0)).isoformat()
+    try:
+        return latest_time([clock, *times], delay if historical else 0).isoformat()
+    except (ValueError, OverflowError):
+        return None
 
 
 def period_end(period):
@@ -144,18 +153,20 @@ def eligible(row, cutoff, market):
     return not reason(row, cutoff, market)
 
 
-def select(data, cutoff, market, *, decision=None, historical=False, delay=0):
+def select(data, cutoff, market, *, decision=None, historical=False, delay=0, inclusive=False):
     """Select the latest eligible revision per metric and period, without mutating source rows."""
     local = sessions.local_clock(decision, market) if decision else None
     if local:
         cutoff = min(cutoff, local.date().isoformat())
     rows = data.get("facts", [])
     reasons, groups = {}, defaultdict(list)
+    times = [None] * len(rows)
     for i, row in enumerate(rows):
         why = reason(row, cutoff, market)
         if not why and (decision is not None or historical):
             at = available(row, market, historical=historical, delay=delay)
-            if not at or not utc(decision, market) or datetime.fromisoformat(at) > datetime.fromisoformat(utc(decision, market)):
+            times[i] = at
+            if not at or not local or not before(at, local, inclusive=inclusive):
                 why = "當時版本或可得時間不足"
         if why:
             reasons[i] = why
@@ -174,12 +185,17 @@ def select(data, cutoff, market, *, decision=None, historical=False, delay=0):
     groups_by_source = Counter(((r.get("evidence") or {}).get("source") or "未提供", reasons[i])
                                for i, r in enumerate(rows))
     accepted = [r for i, r in enumerate(rows) if reasons[i] == "採用"]
-    return accepted, dict(total=len(rows), used=len(accepted), cutoff=cutoff, counts=counts,
+    origin = "historical_available_at" if historical else "obtained+computed_at"
+    return accepted, dict(timing=dict(source=origin if decision or historical else "publication",
+                          readyUtc=times, inclusive=inclusive, delay=delay if historical else 0),
+                          total=len(rows), used=len(accepted), cutoff=cutoff, counts=counts,
                           groups=[[name, why, count] for (name, why), count in sorted(groups_by_source.items())],
                           reasons=[reasons[i] for i in range(len(rows))])
 
 
 def known(data, cutoff, market, **kwargs):
+    """Legacy as-of query includes the cutoff. Trading calls select() directly."""
+    kwargs.setdefault("inclusive", True)
     return select(data, cutoff, market, **kwargs)[0]
 
 

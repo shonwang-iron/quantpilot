@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 
 from .. import catalog
 from ..models import metrics, walk
-from ...research import evaluation
+from ...domain import evaluation
 
 
 def identity(f):

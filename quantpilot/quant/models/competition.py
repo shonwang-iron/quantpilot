@@ -4,7 +4,7 @@ from statistics import fmean
 
 from . import MODELS, optional
 from .walk import BLOCK, REPEATS
-from ...research import evaluation
+from ...domain import evaluation
 
 COVERAGE = .80
 

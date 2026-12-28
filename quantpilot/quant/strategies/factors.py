@@ -1,7 +1,7 @@
 """Versioned point-in-time strategy. Missing inputs never receive invented scores."""
 from collections import Counter
 from . import hybrid
-from ...research import sessions
+from ...domain import sessions
 from ..models.features import Panel, estimate, valid, MINIMUM, WINDOW, RIDGE
 
 NAME = "factorAI"

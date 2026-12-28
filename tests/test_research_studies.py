@@ -44,7 +44,12 @@ class TechnicalTests(unittest.TestCase):
         self.assertIn("240", line[239]["ma"])
         self.assertNotIn("10", line[8]["ma"])
         self.assertIsNone(line[13]["rsi"])
-        self.assertNotIn("dif", line[33])
+        # V1 chart seeded at the first observation and held back its 34th bar.
+        legacy = technicals.timeline(data, indicator_version="first-v1")
+        self.assertNotIn("dif", legacy[33])
+        self.assertIn("dif", legacy[34])
+        self.assertNotIn("dif", line[32])
+        self.assertIn("dif", line[33])
         self.assertNotIn("volatility", line[19])
         old = analysis.technical(data)
         self.assertAlmostEqual(old["macd"], line[-1]["dif"])

@@ -4,14 +4,16 @@ from pathlib import Path
 from . import simulate
 from .. import catalog
 from ..catalog import frozen
-from ...research import market, sessions
-from ...research.ui_bundle import git_revision
+from ...domain import price_basis, sessions
+from ...domain.ports import git_revision
+from ...domain import manifest
 
 
 def run(root, version, config):
     code = {p.name: catalog.digest(p.read_text(encoding="utf-8")) for p in Path(__file__).parent.glob("*.py")}
     settings = dict(task="ledger", frozen=version, config=config, calendar=sessions.VERSION,
                     revision=git_revision(), engine=code, seed=None, packages="Python 標準函式庫")
+    settings["runManifest"] = manifest.build(settings, [version], dict(engine=code, strategy="ledger"))
     with catalog.execution(root, settings) as (con, ident):
         packet = frozen.read(con, version)
         if packet["calendar"] != sessions.VERSION:
@@ -25,7 +27,7 @@ def run(root, version, config):
         bars = sorted((bar for bar in data["prices"] if start <= bar["date"] <= end), key=lambda b:b["date"])
         if not bars or bars[0]["date"] != start or bars[-1]["date"] != end:
             raise ValueError("起訖日期需有行情")
-        ref = market.evidence(data)
+        ref = price_basis.evidence(data)
         if not isinstance(ref.get("actions"), list) and config.get("assume_no_actions") is not True:
             raise ValueError("缺公司行動紀錄，需明示研究假設 assume_no_actions")
         if any(a.get("kind") not in ("splits", "dividends") or not a.get("date")
@@ -38,7 +40,8 @@ def run(root, version, config):
         if not isinstance(config.get("orders"), list) or not isinstance(config.get("settings"), dict):
             raise ValueError("請提供 orders 與 settings")
         result = simulate(asset, bars, config["orders"], actions, config["settings"])
-        result.update(version=version, config=config, start=start, end=end, engine=code)
+        result.update(runManifest=settings["runManifest"], priceBasis=price_basis.describe(bars),
+                      version=version, config=config, start=start, end=end, engine=code)
         checksum = catalog.archive(con, catalog.encode(result).encode())
         con.execute("INSERT INTO ledgers VALUES (?,?,?)", (ident, version, checksum))
         con.execute("UPDATE runs SET result=? WHERE id=?", (checksum, ident))

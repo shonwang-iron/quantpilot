@@ -7,6 +7,7 @@ from math import sqrt
 from statistics import pstdev
 
 from . import sessions
+from ..domain.price_basis import evidence
 from .analysis import latest_facts
 from .quality import day, positive
 
@@ -18,12 +19,6 @@ GAP = "官方收盤日缺少對應日線"
 def months_before(end, months):
     year, zero = divmod(end.year * 12 + end.month - 1 - months, 12)
     return date(year, zero+1, min(end.day, calendar.monthrange(year, zero+1)[1]))
-
-
-def evidence(data):
-    return next((s for s in data.get("sources", []) if s.get("kind") == "價格"
-                 and "日線" in s.get("title", "") and s.get("series") != "benchmark"
-                 and (s.get("series") == "history" or "%5E" not in s.get("url", "").upper())), {})
 
 
 def history_only(rows, check):

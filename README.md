@@ -126,6 +126,8 @@ macOS／Linux 使用 `python3 -m venv .venv` 建立環境，後續將 `.\.venv\S
 
 ## 開發與驗收
 
+- [V2 Phase 0～1 對照資料與重播手冊](docs/V2-BASELINE.md)涵蓋六圖量測、MACD 版本、事件時點、日曆匯入、價格口徑和執行清單。
+
 - [研究介面與報告](quantpilot/research/) 和 [量化模組](quantpilot/quant/) 共用本機資料。[測試案例](tests/) 包含合成資料與暫存環境。
 - 安裝所需相依套件後，以 `python -B -m unittest discover -s tests` 執行測試。
 - 完整離線驗收使用[驗收套件清單](requirements-acceptance.txt)、Node.js 24 與 Edge 或 Chromium。執行 `python -m tools.release_check release` 會依序進行離線測試、壓力測試和桌機瀏覽器驗證，結果保存於 `quant_output/acceptance/`。詳見[發布驗收手冊](RESEARCH.md#每次發布驗收phase-371)。

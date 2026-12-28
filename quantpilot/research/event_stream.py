@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import re
 
 from ..quant import catalog
+from ..domain.availability import before
 from . import availability, industry, intelligence, sessions
 from .quality import day
 
@@ -45,7 +46,7 @@ def ready(row, region, *, check_collection=False):
                     local = max(local, value)
     stamp = local.date().isoformat()
     boundary = sessions.boundary(stamp,region)
-    return stamp if boundary and local < boundary else sessions.next_session(stamp,region)
+    return stamp if boundary and before(local, boundary) else sessions.next_session(stamp,region)
 
 
 def headlines(data):
