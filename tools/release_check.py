@@ -105,6 +105,21 @@ def chart_server(linked=False):
             doc = json.loads(apple.read_text(encoding="utf8"))
             doc["asset"]["name"] = "Apple 測試"
             apple.write_text(json.dumps(doc), encoding="utf8")
+            idx = case.fixture("TW-IDX.TWII", case.rows)
+            doc = json.loads(idx.read_text(encoding="utf8"))
+            doc["asset"].update(type="指數", name="合成大盤", currency="點")
+            idx.write_text(json.dumps(doc), encoding="utf8")
+            from tests.test_event_studies import fact, headline
+            doc = json.loads(case.path.read_text(encoding="utf8"))
+            stamp = case.rows[-15]["date"]
+            clock = stamp+"T16:30:00+08:00"
+            filing = fact("revenue", 989898, "2026-03-31", stamp)
+            filing["evidence"]["published_at"] = clock
+            data = doc["research"]["data"]
+            data["facts"] = [filing]
+            article = dict(headline(stamp, 876), published_at=clock, event_date=stamp)
+            data["events"] = [dict(article, url=article["url"]+str(i)) for i in range(3)]
+            case.path.write_text(json.dumps(doc), encoding="utf8")
         path = case.fixture("TW-0050", benchmark(case.rows, .24))
         doc = json.loads(path.read_text(encoding="utf8"))
         from tests.test_etf_inputs import TARGET, evidence, levels, save
@@ -115,7 +130,10 @@ def chart_server(linked=False):
         component = dict(component="2330", component_name="合成成分", sector="測試產業")
         save(case.root, "etf", [evidence(asset, "2026-06-29", **component, weight=100, complete=True),
                                 evidence(asset, **component, weight=45, complete=False)])
-        save(case.root, "fees", [evidence(asset, metric="年度總費用率", value=.2, unit="%")])
+        fees = [evidence(asset, metric="年度總費用率", value=.2, unit="%")]
+        if linked:
+            fees.append(evidence(asset, "2026-06-29", metric="年度總費用率", value=.4, unit="%"))
+        save(case.root, "fees", fees)
         save(case.root, "nav", levels(asset))
         save(case.root, "index", [dict(r, url="https://example.org/index") for r in levels(asset)])
         # Separate asset to exercise missing volume, payment and publication even without a bar gap.
@@ -212,7 +230,8 @@ def phases(mode, executable, evidence):
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if mode in ("bench", "linked"):
         return browser(executable, evidence, bench=mode)
-    tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence))
+    tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence),
+                 linked=lambda: browser(executable, evidence, bench="linked"))
     if mode != "release":
         return tasks[mode]()
     results = {}

@@ -21,7 +21,8 @@ const chartCore=(()=>{
   function store(days,symbol,benchmark,panels,notify,frame=requestAnimationFrame){
     const initial=windowFor(days,"1Y"),past=[],future=[],seen=new Set();
     const groups=Object.fromEntries(panels.map(p=>[p,"A"]));
-    let state={symbol,benchmark,groups,ranges:{A:initial,B:initial}};
+    let state={symbol,benchmark,groups,ranges:{A:initial,B:initial},
+      widgets:panels.map(type=>({type,width:1,height:1})),window:30};
     let rev=0,seq=0,busy=false,closed=false,scheduled=false;
     const pending=new Map();
     function cursor(group,day,origin){
@@ -51,10 +52,15 @@ const chartCore=(()=>{
         (undo?future:past).push(state);
         next=source.pop();
       }else{
-        if(kind==="GROUP_CHANGED"&&panels.includes(panel)&&["A","B",panel].includes(group)){
+        if(kind==="LAYOUT"){
+          const {widgets,ranges,window}=payload;
+          const groups=Object.fromEntries(widgets.map(w=>[w.type,w.group]));
+          next={...state,widgets:widgets.map(({type,width,height})=>({type,width,height})),groups,ranges,window};
+        }else if(kind==="GROUP_CHANGED"&&panels.includes(panel)&&["A","B",panel].includes(group)){
           if(state.groups[panel]===group)return false;
           const ranges={...state.ranges};
           if(group===panel)ranges[group]=ranges[state.groups[panel]];
+          else delete ranges[panel];
           next={...state,groups:{...state.groups,[panel]:group},ranges};
         }else if(kind==="RANGE_CHANGED"&&Object.hasOwn(state.ranges,group)){
           const first=days.find(d=>d>=from),last=days.findLast(d=>d<=to);

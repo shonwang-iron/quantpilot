@@ -163,8 +163,8 @@ class UITests(unittest.TestCase):
             self.assertIn(info[field], page)
         self.assertNotIn("__SRI_", page)
         self.assertNotIn("__VENDOR_", page)
-        self.assertEqual(page.count("sha256-"), 40)
-        for path in ("/linkstore.js", "/linked.js", "/linked.css", "/vendor/echarts/echarts.min.js",
+        self.assertEqual(page.count("sha256-"), 41)
+        for path in ("/chartworkspace.js", "/chartworkspace.css", "/linkstore.js", "/linked.js", "/linked.css", "/vendor/echarts/echarts.min.js",
                      "/vendor/lightweight-charts/lightweight-charts.standalone.production.js", "/reading.js", "/workflow.js", "/sources.js", "/imports.js", "/repair.js", "/tasks.js", "/transfer.js", "/datahealth.js", "/maintenance.js", "/chartbrief.js", "/desk.js", "/events.js", "/tracking.js", "/chartdata.js", "/chartcenter.js", "/decision.js", "/paper.js", "/validation.js", "/hybrid.js", "/backtest.js", "/completion.js", "/explore.js", "/overview.js", "/lab.js", "/charts.js", "/profiles.js",
                      "/reviewboard.js", "/analytics.js", "/scenario.js", "/quant.js", "/guide.js", "/curriculum.js", "/learning.js", "/classroom.js", "/academy.js", "/ui.js", "/ui.css"):
             self.assertEqual(self.request("GET", path + "?v=" + info["build"])[0], 200)

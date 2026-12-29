@@ -89,7 +89,8 @@ const linkedLab=(()=>{
       if(page.rev!==body.rev||page.version[key]!==body.versions[key]||!meta||
           (source&&source.sha256!==meta.sha256)||page.data.bars.some(r=>r.symbol!==key))
         throw Error("回應版本或標的不符，請重讀快照。");
-      source=meta;
+      if(source&&source.projection!==meta.projection)throw Error("研究證據已變動，請重讀快照。");
+      source??=meta;
       for(const item of page.data.bars){
         const [day,open,high,low,close,volume]=item.row,ohlc=[open,high,low,close];
         rows.push({day,price:ohlc.every(Number.isFinite)?ohlc:null,close,volume,...item.linked});
@@ -99,10 +100,10 @@ const linkedLab=(()=>{
     }while(cursor);
     return {source,rows,warnings:[...warnings]};
   }
-  function read(item,range,signal,rev){
+  function read(item,range,signal,rev,workspace=true){
     const key=item.key,zone=key.startsWith("TW-")?"Asia/Taipei":"America/New_York";
     const body={symbols:[key],versions:{[key]:item.stamp},range:{...range,exchangeZone:zone},
-      interval:"1d",basis:"adjusted",linked:true,limit:2000};
+      interval:"1d",basis:item.latest.type==="指數"?"raw":"adjusted",linked:true,workspace,limit:2000};
     const environment=document.querySelector('meta[name="quantpilot-environment"]').content;
     return cache.read({environment,body},signal,s=>fetchRows({...body,rev},s));
   }
@@ -175,7 +176,10 @@ const linkedLab=(()=>{
     input.onpointerup=e=>{
       if(!drag)return;
       const {x,i}=drag,j=at(e.clientX);cancel();
-      if(Math.abs(e.clientX-x)>5)apply(group.value,rows[Math.min(i,j)].day,rows[Math.max(i,j)].day,panel);
+      if(Math.abs(e.clientX-x)>5&&$("ws-pan").checked){
+        const step=Math.round((x-e.clientX)*rows.length/input.clientWidth);
+        desk.tools.shift(step,group.value);
+      }else if(Math.abs(e.clientX-x)>5)apply(group.value,rows[Math.min(i,j)].day,rows[Math.max(i,j)].day,panel);
       else move(j);
     };
     input.onpointerleave=()=>{if(!drag)move(-1);};
@@ -193,31 +197,34 @@ const linkedLab=(()=>{
         apply(group.value,days[Math.max(0,start+offset)],days[Math.min(days.length-1,start+count-1-offset)],panel);
       }
     };
-    return {draw,host,cursor:day=>point(rows.findIndex(r=>r.day===day)),
-      switchTo(next,all){name=next;draw(all,true);},destroy:()=>plot?.destroy()};
+    return {draw,host,card,title,box,cursor:day=>point(rows.findIndex(r=>r.day===day)),
+      switchTo(next,all){name=next;if(store.state.groups[panel])draw(all,true);else currentRange=null;},destroy:()=>plot?.destroy()};
   }
 
   function mount(rows,source,key,base,name){
     const days=rows.map(r=>r.day),ids=Object.keys(panels),views={};
+    let tools;
     const store=chartCore.store(days,key,base,ids,(state,event)=>{
       if(event.kind==="CROSSHAIR_MOVED"){
-        for(const p of ids)if(state.groups[p]===event.group)views[p].cursor(event.at==null?null:iso(event.at));
+        const day=event.at==null?null:iso(event.at);
+        for(const p of ids)if(state.groups[p]===event.group)views[p].cursor(day);
+        tools.inspect(day,event.group);
       }else{
-        if(event.kind==="GROUP_CHANGED")field("group").value="A";
-        sync();
-        for(const p of ids)views[p].draw(rows,false);
+        sync(event.kind==="LAYOUT"?event.payload.active:null);
+        for(const p of ids)if(state.groups[p])views[p].draw(rows,false);
       }
     });
-    const units={price:source.unit,volume:"股",macd:source.unit,rsi:"點",mood:"指數",benchmark:base?source.unit:"點"};
-    function sync(){
+    const units={price:source.unit,volume:"股",macd:source.unit,rsi:"點",mood:"指數",benchmark:base?(key.startsWith("TW-")?"TWD":"USD"):"點"};
+    function sync(active){
       const scope=field("group"),pairs=[["A","A 組"],["B","B 組"]];
       for(const p of ids)if(store.state.groups[p]===p)pairs.push([p,panels[p]+"（獨立）"]);
-      setOptions(scope,pairs,scope.value);
+      setOptions(scope,pairs,typeof active==="string"?active:scope.value);
       const [from,to]=store.state.ranges[scope.value];
       field("from").value=from;field("to").value=to;
       field("period").value=["1Y",...Object.keys(periods)].find(k=>k!=="custom"&&
         chartCore.windowFor(days,k).join()===from+","+to)||"custom";
       field("note").textContent=scope.selectedOptions[0].text+" · "+from+" 至 "+to;
+      tools?.sync();
       field("undo").disabled=!store.undo;field("redo").disabled=!store.redo;
     }
     function apply(group,from,to,origin){
@@ -242,26 +249,29 @@ const linkedLab=(()=>{
     field("tools").disabled=false;
     sync();
     const widths=new WeakMap(),resize=new ResizeObserver(entries=>{
-      for(const {target} of entries)if(target.clientWidth&&target.clientWidth!==widths.get(target)){
-        widths.set(target,target.clientWidth);
+      for(const {target} of entries)if(target.clientWidth&&target.clientWidth+"x"+target.clientHeight!==widths.get(target)){
+        widths.set(target,target.clientWidth+"x"+target.clientHeight);
         views[target.dataset.panel].draw(rows,true);
       }
+      tools?.markers();
     });
-    observer=new MutationObserver(()=>{for(const p of ids)views[p].draw(rows,true);});
+    observer=new MutationObserver(()=>{for(const p of ids)if(store.state.groups[p])views[p].draw(rows,true);});
     observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
     desk={days,switchTo(next){
       for(const p of ids)views[p].switchTo(next,rows);
     },destroy(){
-      resize.disconnect();observer.disconnect();store.destroy();
+      tools?.destroy();resize.disconnect();observer.disconnect();store.destroy();
       for(const view of Object.values(views))view.destroy();
       for(const el of field("tools").querySelectorAll("button,select"))el.onclick=el.onchange=null;
     }};
     for(const p of ids){
       const view=views[p]=chart(p,units[p],name,store,apply);
       view.host.dataset.panel=p;
-      widths.set(view.host,view.host.clientWidth);
+      widths.set(view.host,view.host.clientWidth+"x"+view.host.clientHeight);
       view.draw(rows,true);resize.observe(view.host);
     }
+    tools=desk.tools=chartWorkspace({views,store,days,rows,panels,apply,fmt,source});
+    tools.sync();
   }
   function clear(){
     desk?.destroy();desk=null;
@@ -287,7 +297,7 @@ const linkedLab=(()=>{
         const last=item.latest.quoteDate||item.stamp.slice(0,8).replace(/(....)(..)(..)/,"$1-$2-$3");
         const end=new Date(last);
         const range={from:iso(end.setUTCFullYear(end.getUTCFullYear()-5)),toExclusive:iso(Date.parse(last)+86400000)};
-        const [,data,other]=await Promise.all([engine(name),read(item,range,signal,rev),base&&read(base,range,signal,rev)]);
+        const [,data,other]=await Promise.all([engine(name),read(item,range,signal,rev),base&&read(base,range,signal,rev,false)]);
         if(signal.aborted||rev!==generation)return;
         const {rows,source,warnings}=data;
         if(!rows.length){status("empty",item.key+" · 快照中沒有可用的日線。");return;}
@@ -331,20 +341,24 @@ const linkedLab=(()=>{
     close();
     $("db-linked").onclick=()=>{
       pause();$("db-single").hidden=true;$("linked").hidden=false;
-      const items=latestItems().filter(i=>["股票","ETF"].includes(i.latest.type));
+      const items=latestItems().filter(i=>["股票","ETF","指數"].includes(i.latest.type));
       setOptions(field("period"),Object.entries(periods),"1Y");
-      setOptions(field("key"),items.map(i=>[i.key,symbolName(i)]),$("db-key").value);
+      setOptions(field("key"),items.map(i=>[i.key,symbolName(i)]),researchContext.current()?.key||$("db-key").value);
       field("key").onchange=()=>{
         const key=field("key").value;
         researchContext.choose(key,{run:"",version:"",basis:""});
-        const bases=items.filter(i=>i.key!==key&&i.key.slice(0,2)===key.slice(0,2));
+        const bases=items.filter(i=>i.latest.type!=="指數"&&i.key!==key&&i.key.slice(0,2)===key.slice(0,2));
         setOptions(field("base"),[["","快照大盤指數"],...bases.map(i=>[i.key,symbolName(i)])],"");
         refresh();
       };
       field("base").onchange=refresh;
       field("engine").onchange=switchEngine;
       field("refresh").onclick=()=>{cache.clear();refresh();};
-      field("back").onclick=()=>{close();resume();$("db-linked").focus();};
+      field("back").onclick=()=>{
+        if(researchContext.current()?.latest?.type==="指數"&&$("db-key").value)
+          researchContext.choose($("db-key").value);
+        close();resume();$("db-linked").focus();
+      };
       field("key").onchange();field("key").focus();
     };
   }
