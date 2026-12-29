@@ -48,16 +48,19 @@ async function replay(series){
     longTasks:tasks.map(t=>t.duration)};
 }
 
-function summary(samples){
+export function summary(samples){
   const sorted=samples.slice().sort((a,b)=>a-b);
   const at=p=>sorted[Math.ceil(sorted.length*p)-1]??null;
   return {n:sorted.length,p50:at(.5),p95:at(.95)};
 }
 
-export async function bench({ev,call,until,hash,chartPort,requests}){
-  const series=Array.from({length:6},(_,k)=>Array.from({length:1260},(_,i)=>
+export function fixture(){
+  return Array.from({length:6},(_,k)=>Array.from({length:1260},(_,i)=>
     [new Date(Date.UTC(2020,0,i+1)).toISOString().slice(0,10),((i+7)*(k+31)%113)-56]));
-  const payload=JSON.stringify(series),rounds=[];
+}
+
+export async function bench({ev,call,until,hash,chartPort,requests}){
+  const payload=JSON.stringify(fixture()),rounds=[];
   await call("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
   for(let round=1;round<=3;round++){
     await call("Page.navigate",{url:"about:blank"});

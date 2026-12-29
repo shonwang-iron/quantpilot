@@ -17,7 +17,12 @@ ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
 VERSION = RELEASES[0]["version"]
 PORT = 8765
-FILES = {"classroom.js":"text/javascript", "learning.js":"text/javascript", "maintenance.js":"text/javascript", "curriculum.js":"text/javascript", "academy.js":"text/javascript", "reading.js":"text/javascript", "workflow.js":"text/javascript", "sources.js":"text/javascript", "imports.js":"text/javascript", "repair.js":"text/javascript", "tasks.js":"text/javascript", "transfer.js":"text/javascript", "datahealth.js": "text/javascript", "paper.js": "text/javascript", "decision.js": "text/javascript", "chartdata.js": "text/javascript", "chartcenter.js": "text/javascript", "hybrid.js": "text/javascript", "events.js": "text/javascript", "tracking.js": "text/javascript", "validation.js": "text/javascript", "backtest.js": "text/javascript", "completion.js": "text/javascript", "chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
+FILES = {"linkstore.js": "text/javascript", "linked.js": "text/javascript", "linked.css": "text/css",
+         "vendor/echarts/echarts.min.js": "text/javascript",
+         "vendor/lightweight-charts/lightweight-charts.standalone.production.js": "text/javascript",
+         **{"vendor/"+lib+"/"+filename+".txt": "text/plain" for lib in ("echarts", "lightweight-charts")
+            for filename in ("NOTICE", "LICENSE")}, "vendor/echarts/LICENSE-d3.txt": "text/plain",
+         "classroom.js":"text/javascript", "learning.js":"text/javascript", "maintenance.js":"text/javascript", "curriculum.js":"text/javascript", "academy.js":"text/javascript", "reading.js":"text/javascript", "workflow.js":"text/javascript", "sources.js":"text/javascript", "imports.js":"text/javascript", "repair.js":"text/javascript", "tasks.js":"text/javascript", "transfer.js":"text/javascript", "datahealth.js": "text/javascript", "paper.js": "text/javascript", "decision.js": "text/javascript", "chartdata.js": "text/javascript", "chartcenter.js": "text/javascript", "hybrid.js": "text/javascript", "events.js": "text/javascript", "tracking.js": "text/javascript", "validation.js": "text/javascript", "backtest.js": "text/javascript", "completion.js": "text/javascript", "chartbrief.js": "text/javascript", "ui.html": "text/html", "ui.js": "text/javascript",
          "overview.js": "text/javascript", "lab.js": "text/javascript",
          "charts.js": "text/javascript", "profiles.js": "text/javascript",
          "reviewboard.js": "text/javascript", "analytics.js": "text/javascript", "scenario.js": "text/javascript",
@@ -36,8 +41,10 @@ def build_id(files, assets=None):
         path = ASSETS.parent / relative
         body = path.read_bytes()
         digest.update(relative.encode() + b"\0" + hashlib.sha256(body).digest())
-        if assets is not None and path.parent == ASSETS and path.name in FILES:
-            assets[path.name] = body
+        if assets is not None and path.is_relative_to(ASSETS):
+            name = path.relative_to(ASSETS).as_posix()
+            if name in FILES:
+                assets[name] = body
     return digest.hexdigest()[:16]
 
 
@@ -54,9 +61,13 @@ class Bundle:
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
         page = page.replace("__QP_RELEASES__", escape(json.dumps(RELEASES, ensure_ascii=False)))
-        for name in ("chartbrief", "desk", "reading", "workflow", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "sources", "imports", "repair", "tasks", "maintenance", "datahealth", "transfer", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "curriculum", "learning", "classroom", "academy", "ui"):
+        for name in ("linkstore", "linked", "chartbrief", "desk", "reading", "workflow", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "sources", "imports", "repair", "tasks", "maintenance", "datahealth", "transfer", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "curriculum", "learning", "classroom", "academy", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
+        for key, name in (("EC", "vendor/echarts/echarts.min.js"),
+                          ("LW", "vendor/lightweight-charts/lightweight-charts.standalone.production.js")):
+            digest = hashlib.sha256(self.files[name]).digest()
+            page = page.replace("__VENDOR_"+key+"__", "sha256-"+base64.b64encode(digest).decode())
         self.files["ui.html"] = page.encode()
         self.changed = False
         self.next_check = 0

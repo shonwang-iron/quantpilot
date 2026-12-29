@@ -1,5 +1,5 @@
 """Version-pinned daily rows using the same quality gate and OHLC transform as V1."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import hmac
 import json
@@ -7,10 +7,10 @@ import json
 from .contracts import Problem, Query, ZONES
 from ..domain import sessions
 from ..quant import catalog
-from ..research import market, workspace
+from ..research import intelligence, market, workspace
 
 
-def snapshot(root, key, stamp, as_of):
+def snapshot(root, key, stamp, as_of, linked=False):
     path = root / key / stamp / "report.json"
     page = path.with_name("dashboard.html")
     if path.resolve() != path or page.resolve() != page or not path.is_file() or not page.is_file():
@@ -18,16 +18,26 @@ def snapshot(root, key, stamp, as_of):
     if as_of and datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc) > as_of:
         raise Problem("SNAPSHOT_CHANGED", "asOf")
     raw = path.read_bytes()
-    base = workspace.history_snapshot(json.loads(raw), key, technical=False)
+    report = json.loads(raw)
+    base = workspace.history_snapshot(report, key, technical=linked)
+    if linked:
+        mood = (report.get("sentiment") or {}).get("timeline") or intelligence.timeline(
+            report.get("events", []), date.fromisoformat(base["asof"]))
+        scores = {m["date"]: m["index"] for m in mood if m.get("count")}
+        closes = {r["date"]: r["close"] for r in base["bench"]}
+        # Warm up on the full, quality-checked history. Join on local session, never forward-fill.
+        base["linked"] = {t["date"]: dict(macd=t.get("histogram"), rsi=t.get("rsi"),
+                          mood=scores.get(t["date"]), benchmark=closes.get(t["date"]))
+                          for t in base["line"]}
     return base, sha256(raw).hexdigest()
 
 
 def query(root, body, secret):
     req = Query.parse(body)
-    records, sources, hashes = [], {}, {}
+    records, sources, hashes, linked = [], {}, {}, {}
     first, end = req.start.isoformat(), req.end.isoformat()
     for key in req.symbols:
-        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of)
+        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked)
         asset, region = base["asset"], key[:2]
         if asset["type"] == "指數" and req.basis != "raw":
             raise Problem("UNSUPPORTED_BASIS", "basis")
@@ -42,6 +52,10 @@ def query(root, body, secret):
                             zone=ZONES[region], sha256=hashes[key],
                             calendarComplete=all(y in sessions.CALENDARS[region] for y in
                                 (req.start.year, (req.end-sessions.ONE).year)))
+        if req.linked:
+            linked[key] = base["linked"]
+            sources[key].update(benchmark=base["index"]["name"],
+                                benchmarkSource=base["benchRef"].get("source") or "快照基準")
     records.sort()
     # The marker covers the last (session,symbol), filters and actual report bytes.
     scope = catalog.digest([hashes, sessions.VERSION, {k: v for k, v in body.items() if k != "cursor"}])
@@ -69,7 +83,10 @@ def query(root, body, secret):
         if row is None:
             data["missing"].append([day, key])
         else:
-            data["bars"].append(dict(symbol=key, row=row))
+            item = dict(symbol=key, row=row)
+            if req.linked:
+                item["linked"] = linked[key][day]
+            data["bars"].append(item)
     warnings = [] if data["bars"] else ["NO_DATA"]
     if data["missing"]:
         warnings.append("MISSING_SESSIONS")

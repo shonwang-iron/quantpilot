@@ -70,7 +70,8 @@ const deskNavigation=(()=>{
     }
     function change(open){
       display(open);
-      try{localStorage.setItem(key,open?"open":"closed");}catch{}
+      preference=open?"open":"closed";
+      try{localStorage.setItem(key,preference);}catch{}
       if(open){
         readingDesk.clearFilter();
         for(const group of $("nav").querySelectorAll("details"))group.open=true;
@@ -80,7 +81,15 @@ const deskNavigation=(()=>{
     }
     let preference;
     try{preference=localStorage.getItem(key);}catch{}
-    display(preference?preference==="open":window.innerWidth>1090);
+    const compact=window.matchMedia("(max-width:1090px)");
+    display(!compact.matches&&preference!=="closed");
+    compact.addEventListener("change",e=>{
+      if(e.matches&&sidebar.contains(document.activeElement))toggle.focus();
+      display(!e.matches&&preference!=="closed");
+    });
+    document.addEventListener("focusin",e=>{
+      if(compact.matches&&!sidebar.hidden&&e.target!==toggle&&!sidebar.contains(e.target))display(false);
+    });
     toggle.onclick=()=>change(sidebar.hidden);
     sidebar.addEventListener("keydown",e=>{
       if(e.key==="Escape"){e.preventDefault();change(false);}
@@ -217,7 +226,7 @@ function navigate(scroll=true) {
   $("archive-title").textContent=page==="assistant"?"選擇要交給 AI 分析的報告":"所有報告";
   $("manual").hidden=page!=="assistant" || !target || target.url!==researchContext.current()?.url;
   $("pending-section").hidden=!["overview","assistant"].includes(page)||!$("pending").childElementCount;
-  if(!allowed){if(scroll)window.scrollTo(0,0);return;}
+  if(!allowed){if(typeof linkedLab!=="undefined")linkedLab.close();if(scroll)window.scrollTo(0,0);return;}
   const ready=page==="overview"?drawOverview():null;
   if(page==="compare"){
     const key=researchContext.value.key;
@@ -228,6 +237,7 @@ function navigate(scroll=true) {
   if(page==="data") dataHealth.load();
   if(page==="decision") decisionPage.load();
   if(page==="dashboard") dashboardPage();
+  else if(typeof linkedLab!=="undefined")linkedLab.close();
   if(page==="backtest") btPage();
   if(page==="events") eventPage();
   if(page==="tracking") trackingPage();
