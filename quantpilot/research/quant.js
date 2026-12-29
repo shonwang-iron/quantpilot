@@ -8,14 +8,37 @@ async function quantView(root,q,d,item,kind){
   datedSource(root,q.ref,item.key+" · "+formatStamp(item.stamp)+" · 行情 "+(q.origin||"缺漏"));
   if(q.preview)qNote(root,"舊快照以當時保存的行情重新試算，未回填正式預測。");
   if(q.blocks.length)qNote(root,q.blocks.join("、"));
+  if(kind==="forecast")return forecastLab(root,q,d);
   if(kind==="validation")return forwardView(root,q,d);
   riskIndicators(root,q.indicators,item.key);
   if(kind==="simulation")simulationView(root,q,d);
-  else if(!q.blocks.length)await portfolioView(root,item,d);
-  else qNote(root,"行情未通過檢查，暫停組合試算。");
+  else await portfolioView(root,item,d,!!q.blocks.length);
   const box=element("details");
   box.append(element("summary","八項風險與模型限制"),modelTable(["風險","核對事項"],Object.entries(q.risks)));
   root.append(box);
+}
+function forecastLab(root,q,d){
+  root.id="forecast-lab";
+  const unit=d.type==="指數"?"點":d.currency;
+  qTitle(root,"預測實驗室 · "+unit);
+  qNote(root,"估值使用假設價格，還原報酬使用基期收盤換算等值。各方法分列，沒有經驗依據時不提供機率。");
+  analysisPicker(root,"未來期限",q.forecastLab.map(g=>[g.months+" 個月",g]),(view,g)=>{
+    const boundary=element("div",undefined,"row");
+    boundary.append(element("strong","實際截至 "+(q.origin||"行情缺漏")+" · "+(q.price==null?"—":num(q.price)+" "+unit)),
+      element("span","│","muted"),element("strong","未來 "+g.months+" 個月 · 情境與預測"));
+    view.append(boundary);
+    if(g.gaps.length)qNote(view,g.gaps.join("、"));
+    for(const m of g.methods){
+      const box=panel(m.kind+" · "+m.method);
+      qNote(box,(m.version||"舊版")+" · "+(m.basis==="adjusted"?"還原等值":"價格")+" · "+unit);
+      if(m.kind==="統計預測")qNote(box,"歷史樣本 "+(m.samples??"—")+" · 保留測試 "+m.test+
+        " 筆 · MAE "+num(m.mae)+" ／ RMSE "+num(m.rmse)+" 個百分點 · "+(m.calibrated?"已通過區間校準":m.calibration||"未通過校準"));
+      if(m.paths)qNote(box,m.sessions+" 個交易日報酬 · "+m.paths+" 條模擬路徑 · 種子 "+m.seed+" · 未校準，路徑非實證樣本");
+      box.append(modelTable(["情境","區間（"+unit+"）","假設","觸發條件","失效或風險"],m.cases.map(c=>[
+        c.label,c.reason||num(c.low)+" ～ "+num(c.high),c.assumptions||"未提供",c.triggers||"—",c.invalidation||c.risks||"—"])));
+      view.append(box);
+    }
+  });
 }
 function validationRows(root,groups,label,unit){
   if(!groups.length)return;
@@ -138,14 +161,14 @@ function simulationView(root,q,d){
   const unit=d.type==="指數"?"點":d.currency;
   analysisPicker(root,"模擬期間",q.simulated.map(s=>[s.months+" 個月",s]),(view,s)=>{
     qNote(view,s.version+" · "+s.start+" ～ "+s.end+" · "+s.sessions+" 筆日報酬 · "+s.blocks+" 個可重疊區塊 · 年化對數波動 "+num(s.volatility)+"% · 種子 "+s.seed);
-    view.append(modelTable(["全樣本路徑","條件式虧損機率","平均報酬","報酬中位數","期末中位等值（"+unit+"）"],
+    view.append(modelTable(["全樣本路徑","虧損路徑占比","平均報酬","報酬中位數","期末中位等值（"+unit+"）"],
       [[num(s.n),qPercent(s.loss),pct(s.average),pct(s.percentiles[2]),num(s.price*(1+s.percentiles[2]/100))]]));
     qTitle(view,"模擬等值（"+unit+"） · 抽樣 "+s.paths.length+" 條路徑");
     const values=s.paths.flat(),{shape}=plotTraces(view,s,values);
     shape("text",{x:96,y:278},"基期 "+s.end);
     shape("text",{x:802,y:278,"text-anchor":"end"},"未來 "+s.months+" 個月");
     distributionView(view,s,"期末等值分布（"+unit+"／筆）",s.price);
-    qNote(view,"以基期 "+num(s.price)+" 換算還原報酬等值。虧損機率為全部路徑期末報酬小於零的比例。未模擬歷史以外的制度變化。");
+    qNote(view,"以基期 "+num(s.price)+" 換算還原報酬等值。虧損路徑占比為全部路徑期末報酬小於零的比例。未模擬歷史以外的制度變化。");
   });
 }
 function plotTraces(root,s,values){
@@ -156,7 +179,7 @@ function plotTraces(root,s,values){
     stroke:line.at(-1)<0?"var(--down)":"var(--up)",opacity:.44,"stroke-width":1.5,fill:"none"});
   return {shape};
 }
-async function portfolioView(root,item,d){
+async function portfolioView(root,item,d,blocked){
   qTitle(root,"組合風險 · 本機試算");
   qNote(root,"可加選最多五檔同市場、同幣別且已有快照的標的。依共同起迄日計算最近最多 1,260 筆日報酬，至少需 60 筆。假設每日再平衡，不含交易成本。");
   const choices=latestItems().filter(r=>r.key!==item.key&&r.key.slice(0,2)===item.key.slice(0,2)
@@ -166,6 +189,28 @@ async function portfolioView(root,item,d){
   pick.add(new Option("加入組合標的",""));
   for(const r of choices)pick.add(new Option(symbolName(r),r.key));
   const members=new Map([[item.key,""]]);
+  const versionBox=element("div"),history=element("select"),archive=element("div"),message=element("p");
+  history.setAttribute("aria-label","已凍結組合");
+  const api=(op,data={})=>request("/api/portfolio",{key:item.key,stamp:item.stamp,op,...data});
+  let head=null;
+  async function versions(){
+    const doc=await api("list");head=doc.head;
+    setOptions(history,doc.items.map(r=>[r.id,formatStamp(r.stamp)+" · "+r.version.slice(0,10)]),head);
+    versionBox.hidden=!doc.items.length;
+  }
+  versionBox.append(element("h3","組合版本紀錄"),history,button("查看凍結版本",async()=>{
+    const id=history.value;
+    try{
+      const r=await api("open",{id});
+      if(id!==history.value)return;
+      const details=element("details");
+      details.open=true;
+      details.append(element("summary","唯讀 · "+r.saved+" · "+r.report.version.slice(0,12)));
+      portfolioResults(details,r.report);archive.replaceChildren(details);
+    }catch(e){message.textContent=e.message;}
+  }),archive);
+  history.onchange=()=>archive.replaceChildren();
+  versionBox.hidden=true;
   let serial=0;
   const equal=button("等權試算",()=>{for(const k of members.keys())members.set(k,"");edit();calculate();},"quiet");
   const apply=button("套用權重",()=>calculate());
@@ -202,13 +247,31 @@ async function portfolioView(root,item,d){
     try{
       const p=await request("/api/portfolio/"+item.key+"/"+item.stamp+"?"+params);
       if(id!==serial)return;
-      view.replaceChildren();portfolioResults(view,p);
+      view.replaceChildren();
+      if(!p.reason){
+        const peers=params.getAll("peer"),weights=custom?params.getAll("weight").map(Number):null;
+        const freeze=button("凍結組合與持股",async()=>{
+          if(!confirm("保存這版權重、已揭露持股與風險結果至本機？"))return;
+          try{
+            await api("freeze",{peers,weights,version:p.version,confirm:true,head});
+            archive.replaceChildren();await versions();message.textContent="已凍結 "+p.version.slice(0,12);
+          }catch(e){message.textContent=e.message;}
+        });
+        freeze.id="risk-freeze";view.append(freeze);
+      }
+      portfolioResults(view,p);
     }catch(e){if(id===serial)view.replaceChildren(element("p",e.message,"error"));}
   }
   pick.onchange=()=>{if(pick.value){members.set(pick.value,"");edit();dirty();}};
+  if(blocked){
+    qNote(root,"行情未通過檢查，暫停新試算。仍可查看已凍結的風險版本。");
+    root.append(message,versionBox);await versions();return;
+  }
   if(choices.length)root.append(pick);
   else qNote(root,"目前只有單一標的。可先建立其他標的的研究，再更新本次研究後比較。");
-  root.append(fields,equal,apply,view);edit();await calculate();
+  root.append(fields,equal,apply,message,versionBox,view);edit();
+  try{await versions();}catch(e){message.textContent=e.message;}
+  await calculate();
 }
 function riskScale(rows){
   const scales=[60,null,rows[2]?.label.startsWith("PB")?10:60,100,100,100,10,100];
@@ -325,6 +388,14 @@ function portfolioResults(root,p){
   qNote(root,p.start+" ～ "+p.end+" · "+(p.basis==="close"?"指數點位":"還原報酬")+" · 共同樣本 "+p.n+" 筆 · 中斷 "+p.breaks+
     " 處 · 權重平方和 "+num(p.concentration)+"（越接近 1 越集中）");
   contributionView(root,p);
+  if(p.tail){
+    const r=p.tail;
+    qTitle(root,"尾端損失與最差單日歸因");
+    qNote(root,"最差 5% 的平均損失按權重分攤，邊界同值等分。正值增加尾損，負值抵銷。最差單日則按帶正負號的報酬列示。");
+    qNote(root,r.day.join(" ～ ")+" · 組合最差單日 "+pct(r.worst)+"。僅重播共同歷史，未涵蓋尚未出現的衝擊。");
+    root.append(modelTable(["部位","CVaR 貢獻（百分點）","最差日貢獻（百分點）","輸入版本"],
+      r.components.map((c,i)=>[keys[i],num(c.tail),num(c.day),p.inputs[i].slice(0,12)])));
+  }
   const rows=p.risk;
   qTitle(root,"歷史風險與報酬 · 年化 %");
   qNote(root,"橫軸為日波動乘 √252，縱軸為日算術平均報酬乘 252。重疊的點可在表格查看。");

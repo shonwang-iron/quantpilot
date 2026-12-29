@@ -13,13 +13,18 @@ URL = "https://data.sec.gov/fixture"
 SECOND = "https://www.twse.com.tw/fixture"
 
 
-def make_review(root, complete=True):
+def make_review(root, complete=True, modify=None):
     sources = [providers.evidence("合成來源", u, "來源") for u in (URL, SECOND)]
-    claim = dict(text="同版論據", classification="AI 分析推論", urls=[URL])
+    proof = [dict(stance=side, url=u, original=u, excerpt=text, published="2025-01-01",
+                  available_at="2025-01-02T12:00:00+08:00")
+             for side,u,text in [("支持", URL, "營收合成上升"), ("反證", SECOND, "訂單合成下降")]]
+    claim = dict(text="同版論據", classification="AI 分析推論", urls=[URL, SECOND], evidence=proof)
     research = dict(thesis="測試草案", sections=[dict(section=16, claims=[claim])],
                     sources=sources, invalidation=["假設失效"], events=[])
-    review = dict(title="合成重大事件", findings="查證結果",
+    review = dict(title="合成重大事件", findings="查證結果", evidence=proof,
                   urls=[URL, SECOND if complete else "https://www.sec.gov/duplicate"])
+    if modify:
+        modify(proof)
     data = dict(prices=fixtures.prices(300), facts=[], events=[], sources=[])
     path = root / KEY / "state.json"
     cli.save_json(path, dict(formal_thesis="原論點", open_l3=[review["title"]]))
@@ -54,7 +59,7 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(doc["gate"]["ready"])
         self.assertEqual(doc["gate"]["events"][0]["domains"], ["sec.gov", "twse.com.tw"])
         claim = next(c for c in doc["cards"] if c["value"] == "同版論據")
-        self.assertEqual((claim["urls"],claim["section"]), ([URL],14))
+        self.assertEqual((claim["urls"],claim["section"]), ([URL,SECOND],14))
         self.assertEqual(doc["formal"], "原論點")
         for override in (dict(confirm=False), dict(fingerprint="other"), dict(stamp="old"), dict(id="wrong")):
             self.assertEqual(self.post("/api/approve",dict(row,**override))[0],400)
@@ -64,6 +69,35 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.view(row)["log"][0]["note"], "已查核")
         self.assertNotIn("open_l3", self.state())
         self.assertEqual(self.post("/api/approve",row)[0],400)
+
+    def test_syndication_missing_counterevidence_and_future_content_block_approval(self):
+        for edit in (lambda proof:proof.clear(), lambda proof:proof.pop(),
+                     lambda proof:proof[-1].update(original=URL+"?utm_source=mirror"),
+                     lambda proof:proof[-1].update(excerpt=proof[0]["excerpt"]+"！"),
+                     lambda proof:proof[-1].update(available_at="2099-01-02T00:00:00Z")):
+            with self.subTest(edit=edit):
+                row = make_review(self.root, modify=edit)
+                before = self.state()
+                gate = self.view(row)["gate"]
+                self.assertFalse(gate["ready"])
+                self.assertTrue(gate["claims"][0]["gaps"])
+                self.assertEqual(self.post("/api/approve",row)[0],400)
+                self.assertEqual(before,self.state())
+
+    def test_offline_evidence_attachment_stays_unverified(self):
+        row = make_review(self.root)
+        folder = self.root/KEY/row["stamp"]
+        params = dict(key=KEY,stamp=folder.name,output="json")
+        preview = manual.exchange(folder,params)
+        prior = self.state()
+        answer = dict(標的=KEY,摘要="合成",投資論點="只供審核",來源=[URL,SECOND],論證=[
+            dict(立場=side,來源=u,原件=u,片段=text,發布日="2025-02-10",可用時間="2025-02-10T12:00:00Z")
+            for side,u,text in (("支持",URL,"測試支持"),("反證",SECOND,"測試反證"))])
+        saved = manual.exchange(folder,dict(params,digest=preview["digest"],answer=json.dumps(answer),
+                                            format="json"),save=True)
+        self.assertTrue(saved["history"][0]["review"]["proof"]["ready"])
+        self.assertEqual(self.view(row)["manual"][0]["proof"]["evidence"][1]["excerpt"],"測試反證")
+        self.assertEqual(prior,self.state())
 
     def test_return_keeps_l3_and_manual_cannot_promote(self):
         row = make_review(self.root, False)

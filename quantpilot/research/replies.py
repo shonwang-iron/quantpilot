@@ -10,6 +10,7 @@ from .quality import day
 TEXT = ("摘要", "基本面", "產業展望", "事件與情緒", "技術面", "投資論點", "補充回答", "資料日期", "幣別")
 CLAIM = {"指標": "", "期間": "", "數值": None, "單位": "", "來源": ""}
 LISTS = ("利多", "風險", "來源")
+PROOF = dict.fromkeys(("立場","來源","原件","片段","發布日","可用時間"), "")
 SCENARIO = {"月數": 12, "類型": "基準", "價格下限": None, "價格上限": None, "假設": ""}
 FORMATS = {"text": "純文字", "markdown": "Markdown", "json": "結構化 JSON"}
 
@@ -17,11 +18,13 @@ FORMATS = {"text": "純文字", "markdown": "Markdown", "json": "結構化 JSON"
 def instruction(output, key):
     if output != "json":
         return "請使用" + FORMATS[output] + "回覆，註明標的與資料日期。"
-    shape = {"標的": key, **dict.fromkeys(TEXT, ""), "主張": [CLAIM], "情境": [SCENARIO], **{k: [] for k in LISTS}}
+    shape = {"標的": key, **dict.fromkeys(TEXT, ""), "主張": [CLAIM], "論證": [PROOF], "情境": [SCENARIO], **{k: [] for k in LISTS}}
     return ("僅回傳單一 JSON 物件，保留以下欄名。標的和摘要必填，其他缺資料用空字串或空陣列。"
             "利多、風險和來源各為字串陣列，來源每筆為完整 HTTPS 網址。其他文字欄請用字串。"
             "資料日期填快照日期 YYYY-MM-DD，幣別與快照一致。主張限已發生的數據，逐筆填入快照指標名"
             "（例如收盤價、營收或 EPS）、期末日期、數字、原單位及原文 HTTPS 網址，缺資料填空陣列。"
+            "論證請針對投資論點分列支持與反證，立場填支持或反證，來源及最初原件填 HTTPS 網址，來源也須列入來源陣列。"
+            "片段填簡短原文，發布日填 YYYY-MM-DD，可用時間填含時區的 ISO 8601 時間，缺證請留空陣列。"
             "情境每筆含月數（1、3、6、12、36）、類型（樂觀、基準、悲觀）、假設及同幣別價格上下限，"
             "區間無依據時兩端都填 null。此為格式範例，請勿照抄數值。\n" +
             json.dumps(shape, ensure_ascii=False))
@@ -39,7 +42,7 @@ def parse(answer, kind, key):
         raise ValueError("JSON 格式錯誤，請檢查括號、引號與逗號，或改用純文字保存") from exc
     if not isinstance(obj, dict) or obj.get("標的") != key:
         raise ValueError(f"JSON 的「標的」必須是 {key}")
-    unknown = set(obj) - {"標的", "情境", "主張", *TEXT, *LISTS}
+    unknown = set(obj) - {"標的", "情境", "主張", "論證", *TEXT, *LISTS}
     if unknown:
         raise ValueError("無法辨識的 JSON 欄位：" + "、".join(sorted(unknown))[:120])
     if any(not isinstance(obj.get(k, ""), str) for k in TEXT) or not obj.get("摘要", "").strip():
@@ -50,6 +53,11 @@ def parse(answer, kind, key):
             raise ValueError(k + "必須是字串陣列")
     if obj.get("資料日期") and day(obj["資料日期"]) != obj["資料日期"]:
         raise ValueError("資料日期須為 YYYY-MM-DD")
+    proof = obj.get("論證", [])
+    if not isinstance(proof, list) or len(proof)>40 or any(
+            not isinstance(r,dict) or set(r)!=set(PROOF) or not all(isinstance(v,str) for v in r.values())
+            for r in proof):
+        raise ValueError("論證限 40 筆，請依範例填寫立場、來源、原件、片段、發布日與可用時間")
     claims = obj.get("主張", [])
     if not isinstance(claims, list) or len(claims) > 100:
         raise ValueError("主張限 100 筆以內的陣列")
@@ -147,7 +155,7 @@ def render(answer, kind, key, currency):
             pass  # Keep damaged or older entries readable as escaped text.
         else:
             parts = []
-            for label in (*TEXT, "主張", "情境", *LISTS):
+            for label in (*TEXT, "主張", "論證", "情境", *LISTS):
                 if not obj.get(label):
                     continue
                 parts.append("<h4>" + label + "</h4>")
@@ -156,6 +164,9 @@ def render(answer, kind, key, currency):
                 elif label == "主張":
                     for r in obj[label]:
                         parts.append("<p>" + html.escape(" · ".join(str(r[k]) for k in CLAIM)) + "</p>")
+                elif label == "論證":
+                    for r in obj[label]:
+                        parts.append("<p>" + html.escape(" · ".join(r[k] for k in PROOF)) + "</p>")
                 elif label == "情境":
                     for case in obj[label]:
                         price = ("未估價" if case["價格下限"] is None else

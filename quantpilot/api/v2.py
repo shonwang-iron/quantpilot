@@ -11,7 +11,7 @@ import time
 
 from .contracts import KEY, STAMP, Problem, fields
 from . import market
-from ..application import jobs
+from ..application import jobs, health
 
 JOB_PATH = re.compile(r"/jobs/([a-f0-9]{32})(?:/(cancel|resume))?")
 MAX_BODY = 64 * 1024
@@ -38,6 +38,7 @@ class LocalAPI:
         self.lock = threading.Lock()
         self.inflight = 0
         self.times = deque()
+        self.diagnostics = health.Diagnostics()
         self.enabled = os.getenv("QUANTPILOT_V2", "1") != "0"
 
     def check(self):
@@ -67,10 +68,21 @@ class LocalAPI:
                 self.check()
                 return 200, layouts.exchange(self.root, body)
         if method == "POST" and route == "/market/query":
-            return 200, market.query(self.root, body, self.secret)
-        if method == "GET" and route == "/health":
+            return 200, market.query(self.root, body, self.secret, self.diagnostics)
+        if route == "/health":
+            if method=="POST" and body.get("op")=="locate":
+                fields(body,("op","task"))
+                ident = self.diagnostics.locate(body.get("task"),self.center.exchange(dict(op="list"))["jobs"])
+                if not ident:
+                    raise Problem("NOT_FOUND")
+                return 200, dict(status="ok",jobId=ident)
+            if method=="POST" and body==dict(op="clear",confirm=True) and body.get("confirm") is True:
+                self.diagnostics.clear()
+            elif method!="GET" and body!=dict(op="inspect"):
+                raise Problem()
+            tasks = self.center.exchange(dict(op="list"))["jobs"]
             return 200, dict(status="ok", data=dict(inflight=self.inflight, requests=len(self.times),
-                                                    busy=self.center.running()))
+                                                    busy=self.center.running(), **self.diagnostics.view(tasks)))
         match = JOB_PATH.fullmatch(route)
         if route != "/jobs" and not match:
             raise Problem("NOT_FOUND")
@@ -113,6 +125,16 @@ class LocalAPI:
             data={k: view[k] for k in ("done", "total", "counts", "elapsed")})
 
     def handle(self, handler, path):
+        start = time.monotonic()
+        status, response = self._handle(handler, path)
+        route = path[len("/api/v2"):]
+        if route != "/health":
+            match = JOB_PATH.fullmatch(route)
+            job = response.get("jobId") or (match[1] if match and status!=403 else None)
+            self.diagnostics.record(route, status, response, time.monotonic()-start, job)
+        return status, response
+
+    def _handle(self, handler, path):
         rid = secrets.token_hex(12)
         try:
             # Drain a bounded body before replying, including on disabled/stale sessions.

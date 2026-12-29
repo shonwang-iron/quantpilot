@@ -34,7 +34,17 @@ def audit(entry, report, reference=None):
     except ValueError:
         obj = {}
     comparable = False
+    proof = None
     if obj:
+        from datetime import datetime, timezone
+        from ..application.claims import audit as check_evidence
+        from .thesis import domain
+        rows = [dict(stance=e["立場"],url=e["來源"],original=e["原件"],excerpt=e["片段"],
+                     published=e["發布日"],available_at=e["可用時間"]) for e in obj.get("論證", [])]
+        if rows or obj.get("投資論點"):
+            cutoff = datetime.strptime(entry["stamp"], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+            proof = check_evidence(obj.get("投資論點",""),rows,obj.get("來源",[]),cutoff,domain)
+            warnings.extend(proof["gaps"])
         urls = obj.get("來源", []) + [r["來源"] for r in obj.get("主張", [])]
         if obj.get("資料日期") != report["date"]:
             warnings.append("資料日期缺漏或與研究日不符")
@@ -80,5 +90,5 @@ def audit(entry, report, reference=None):
     if entry.get("digest", digest) != digest:
         warnings.append("提示詞與儲存時的摘要值不符")
         comparable = False
-    return dict(warnings=warnings, urls=urls, matched=len(known.intersection(urls)),
+    return dict(proof=proof, warnings=warnings, urls=urls, matched=len(known.intersection(urls)),
                 fields=obj, comparable=comparable, digest=digest)

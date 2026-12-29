@@ -78,7 +78,7 @@ def portfolio_view(folder, peers, weights):
         path = (folder/"report.json" if not members else _compare(folder, key, folder.parent.name[:2]))
         if not path or path.resolve() != path or not (path.parent/"dashboard.html").is_file():
             raise ValueError(key+" 缺少截至本次研究的有效快照")
-        data = _history(path, path.stat().st_mtime_ns)
+        data = history_snapshot(json.loads(path.read_bytes()), key, technical=False)
         if members and data["asof"] > members[0]["asof"]:
             raise ValueError(key+" 報告日期晚於本次研究")
         if not data["end"]:
@@ -89,7 +89,13 @@ def portfolio_view(folder, peers, weights):
             if cutoff <= data["end"]:
                 data = project(folder.parent.parent.resolve(), data["asset"], data, cutoff)
         members.append(dict(data, key=key, stamp=path.parent.name))
-    return portfolio.analyze(members, weights)
+    from ..quant.catalog import digest
+    result = portfolio.analyze(members, weights)
+    from . import sessions
+    result["calendar"] = sessions.VERSION
+    result["inputs"] = [digest([m["key"],m["stamp"],m["rows"],m.get("fund")]) for m in members]
+    result["version"] = digest(result)
+    return result
 
 
 def quant_view(report):
@@ -103,7 +109,10 @@ def quant_view(report):
     indicators = risk_panel.panel(report["asset"], data, prices if not check["blocks"] else [],
                                   report.get("model") or {}, report.get("events", []), check["date"] or report["date"],
                                   check["pe_ok"])
-    return dict(indicators=indicators, progress=evaluation.progress(groups, check["blocks"]), version=evaluation.VERSION,
+    from . import forecast_lab
+    price = prices[-1]["close"] if prices and not check["blocks"] else None
+    return dict(forecastLab=forecast_lab.periods(report, groups, check["blocks"], price),
+                indicators=indicators, progress=evaluation.progress(groups, check["blocks"]), version=evaluation.VERSION,
                 origin=check["date"], preview=preview, ref=market.evidence(data), blocks=check["blocks"],
                 history=[(r["date"], r["adjusted"]/prices[-1]["adjusted"]*prices[-1]["close"])
                          for r in prices[-126:]] if not check["blocks"] else [],

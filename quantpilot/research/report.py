@@ -524,7 +524,7 @@ def build(asset, data, ai, errors, previous=None, state=None, score_months=12):
         for group in scenarios:
             basis_label = "還原報酬等值，非預估除息後市價" if group["basis"] == "adjusted" else "價格報酬"
             add(11, para(str(group["months"]) + " 個月，" + group["method"] + " · " + basis_label, "未來情境預測"),
-                table(("情境", "價格區間", "報酬區間", "假設", "權重", "觸發／風險", "失效條件"),
+                table(("情境", "價格區間", "報酬區間", "假設", "假設權重（非機率）", "觸發／風險", "失效條件"),
                 [(b["case"], (fmt(b.get("low_price")) + "～" + fmt(b.get("high_price"))),
                   fmt(b["low_return"], "%") + "～" + fmt(b["high_return"], "%"),
                   b.get("assumptions", "缺少假設") + " " + b.get("driver_note", ""),

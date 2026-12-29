@@ -27,6 +27,7 @@ def summary(job):
     counts = Counter(r["outcome"] for r in rows)
     known = [r["gaps"] for r in rows if r.get("gaps") is not None]
     return dict(id=job["id"], state=job["state"], kind=job["kind"], created=job["created"],
+                seconds=sum(r.get("elapsed",0) for r in rows), retries=sum(r.get("retries",0) for r in rows),
                 retryLimit=RETRIES, total=job["total"], done=sum(counts[k] for k in OUTCOMES),
                 counts={k:counts[k] for k in OUTCOMES}, gaps=sum(known) if known else None,
                 unknown=len(rows)-len(known), error=job.get("error", ""))

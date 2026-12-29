@@ -107,6 +107,19 @@ def contributions(vectors, combined, weights):
     return result
 
 
+def tail(common, vectors, combined, weights):
+    """Attribute the same fractional 5% loss as distribution(), equally weighting cutoff ties."""
+    mass = len(common)/20
+    ordered = sorted(combined)
+    cutoff = ordered[int(mass)] if not mass.is_integer() else ordered[int(mass)-1]
+    fraction = (mass-sum(x<cutoff for x in combined))/combined.count(cutoff)
+    shares = [1 if r<cutoff else fraction if r==cutoff else 0 for r in combined]
+    i = combined.index(min(combined))
+    return dict(cutoff=cutoff, mass=mass, day=common[i], worst=combined[i],
+                components=[dict(tail=-sum(x*s for x,s in zip(v,shares))*w/100/mass, day=v[i]*w/100)
+                            for v,w in zip(vectors,weights)])
+
+
 def analyze(members, weights=None):
     weights = check_weights(weights, len(members))
     if len(set(m["key"] for m in members)) != len(members):
@@ -130,13 +143,13 @@ def analyze(members, weights=None):
         return dict(result, reason="共同起迄日報酬未滿 60 筆，無法估計風險")
     vectors = [[s[pair] for pair in common] for s in series]
     combined = [sum(w*r for w, r in zip(weights, day))/100 for day in zip(*vectors)]
-    result["correlations"] = [[correlation(a, b) if min(a) < max(a) and min(b) < max(b) else None
+    result["correlations"] = [[correlation(a, b) if pstdev(a)>1e-10 and pstdev(b)>1e-10 else None
                               for b in vectors] for a in vectors]
     risk = []
     for name, vector in zip([m["key"] for m in members]+["試算組合"], vectors+[combined]):
         risk.append(dict(name=name, annual=mean(vector)*252, volatility=pstdev(vector)*sqrt(252),
                          distribution=distribution(sorted(vector)), stress=stress(common, vector)))
-    result.update(risk=risk, contributions=contributions(vectors, combined, weights),
+    result.update(tail=tail(common,vectors,combined,weights), risk=risk, contributions=contributions(vectors, combined, weights),
                   breaks=sum(a[1] != b[0] for a, b in zip(common, common[1:])),
                   concentration=sum((w/100)**2 for w in weights))
     return result

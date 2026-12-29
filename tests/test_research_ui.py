@@ -295,10 +295,10 @@ class UITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/report/US-TEST/../state.json")[0], 404)
         self.assertEqual(self.request("GET", "/report/US-TEST/..")[0], 400)
         self.assertEqual(self.post("/api/approve", {"key": key, "id": "wrong"})[0], 400)
-        self.assertEqual(self.post("/api/approve", {"key": key, "id": "abc"})[0], 200)
+        self.assertEqual(self.post("/api/approve", {"key": key, "id": "abc"})[0], 400)
         state = json.loads((folder.parent / "state.json").read_text(encoding="utf-8"))
-        self.assertEqual(state["formal_thesis"], "Thesis")
-        self.assertNotIn("pending", state)
+        self.assertNotIn("formal_thesis", state)
+        self.assertEqual(state["pending"]["thesis"], "Thesis")
 
     def manual_fixture(self, fund=False):
         key = "TW-0050" if fund else "TW-2330"

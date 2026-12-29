@@ -156,17 +156,67 @@ const maintenanceDesk=(()=>{
       p("原件 SHA-256　"+r.hash),element("pre",r.versions.join("\n")),
       p(r.reports.length?"引用報告":"查無明確報告引用"),...r.reports.map(report)));
   }
+  async function diagnostics(doc,root){
+    root.replaceChildren(p("讀取本機服務統計…"));
+    const refresh=()=>diagnostics(doc,root);
+    try{
+      const info=(await request("/api/v2/health",{op:"inspect"})).data;
+      const {cache,latency,tasks,recent}=info, controls=element("div",undefined,"row");
+      const names={ok:"完成",stale:"過期",missing:"缺漏",rejected:"拒絕",errors:"服務錯誤"};
+      const labels=[...doc.profiles.map(x=>x.name),...doc.groups.map(x=>x.key+" · "+x.name),...doc.hosts.map(x=>x.host)];
+      const save=button("匯出去識別 JSON",()=>{
+        const data={schema:1,cache,latency,tasks,recent,sources:doc.anonymousSources};
+        transferDesk.save(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),"health.json");
+      });
+      save.id="health-download";
+      const clear=button("清空本次統計與快取",async()=>{
+        if(!confirm("只清空本機工作階段的查詢快取、延遲和任務代碼，來源及任務紀錄會保留。確定清空？"))return;
+        try{
+          await request("/api/v2/health",{op:"clear",confirm:true});await refresh();
+        }catch(e){root.append(p(e.message,"quality-warn"));}
+      });
+      clear.id="health-clear";
+      controls.append(button("重新讀取統計",refresh),save,clear);
+      root.replaceChildren(element("h3","本機健康與延遲"),controls,
+        p("最近 512 次 V2 請求，不含健康頁本身。單位為毫秒。清空後不刪除已保存的來源或任務。"),
+        p("查詢快取命中 "+rate(cache.hits,cache.hits+cache.misses)+" · 已存 "+cache.entries+" / 8 · 進行中請求 "+info.inflight));
+      const cols=["缺漏","過期","拒絕","服務錯誤"], counts=r=>[r.missing,r.stale,r.rejected,r.errors];
+      if(latency.length)root.append(modelTable(["服務","次數","P50","P95","最久",...cols],latency.map(r=>
+        [r.service,r.n,num(r.p50),num(r.p95),num(r.maximum),...counts(r)])));
+      else root.append(p("尚無請求樣本"));
+      root.append(element("h3","來源狀態"),p("依最近一次盤點。缺資料、過期、驗證未通過和擷取失敗分列。同一來源可同時有多項問題。匯出只保留編號及計數。"));
+      if(doc.anonymousSources.length)root.append(modelTable(["代碼","本機來源",...cols],
+        doc.anonymousSources.map((r,i)=>[r.label,labels[i],...counts(r)])));
+      else root.append(p("尚無來源紀錄。"));
+      if(tasks.length){
+        const select=element("select");select.setAttribute("aria-label","匿名任務代碼");
+        setOptions(select,tasks.map(t=>[t.task,t.task]),tasks[0].task);
+        root.append(element("h3","最近本機任務"),
+          modelTable(["任務代碼","進度","缺口","衝突","失敗","重試","累計毫秒"],
+            tasks.map(t=>[t.task,t.done+" / "+t.total,t.missing??"未知",t.conflicts,t.failed,t.retries,num(t.ms)])),
+          p("遇到失敗可在任務中心查看錯誤並只重試失敗項目。公開來源仍須另行確認。"),
+          select,button("查看本機任務明細",async()=>{
+            try{
+              const {jobId}=await request("/api/v2/health",{op:"locate",task:select.value});
+              await taskCenter.open(jobId);$("task-title").scrollIntoView({block:"center"});
+            }catch(e){root.append(p(e.message,"quality-warn"));}
+          }));
+      }
+      if(recent.length)root.append(fold("近期請求 · "+recent.length+" 筆",modelTable(["服務","任務代碼","HTTP","結果","毫秒"],
+        recent.map(r=>[r.service,r.task||"—",r.status,names[r.outcome],num(r.ms)]))));
+    }catch(e){root.replaceChildren(p(e.message,"quality-warn"),button("重試讀取",refresh));}
+  }
   function render(doc){
     const total=Object.values(doc.sizes).reduce((a,b)=>a+b,0);
     const tabs=element("div",undefined,"row"),body=element("div");
-    const views={health:["來源健康度",health],history:["報告版差",history],imports:["匯入版本",(data,root)=>{
+    const views={health:["來源健康度",health],diagnostics:["本機健康與延遲",diagnostics],history:["報告版差",history],imports:["匯入版本",(data,root)=>{
       if(!data.batches.length)root.append(p("尚無正式匯入版本。"));
       root.append(...data.batches.map(batch));
     }],space:["空間與重複資料",space]};
     function choose(key){
       tab=key;
       for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.value===key));
-      body.replaceChildren();views[key][1](doc,body);
+      const slot=element("div");body.replaceChildren(slot);views[key][1](doc,slot);
     }
     for(const [k,[name]] of Object.entries(views)){
       const b=button(name,()=>choose(k));b.value=k;tabs.append(b);

@@ -311,5 +311,6 @@ def inventory(root, entries, manager):
             if len(ids) > 1:
                 linked = {(r["key"], r["stamp"]): r for digest in [h, *sorted(ids)] for r in refs.get(digest, [])}
                 duplicate.append(dict(kind=kind, hash=h, versions=sorted(ids), reports=list(linked.values())))
-    return dict(asof=now.isoformat(),profiles=profiles,groups=groups,versions=versions,batches=batches,
+    from ..application.health import sources
+    return dict(anonymousSources=sources(profiles,groups,hosts),asof=now.isoformat(),profiles=profiles,groups=groups,versions=versions,batches=batches,
                 hosts=hosts,sizes=storage(root,entries),frozen=frozen,duplicates=duplicate,issues=issues)

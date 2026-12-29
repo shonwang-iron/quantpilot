@@ -155,6 +155,16 @@ const decisionPage=(()=>{
     }
     root.id="dc-review";
     root.append(columns);
+    if(g.claims.length)root.append(element("h3","逐項核對主張與反證"),
+      p("只檢查來源、重複片段與可用時間。請開啟原件，人工確認引文、轉載關係及結論是否相符。"));
+    for(const c of g.claims){
+      const row=fold((c.ready?"待人工確認":"待補證")+" · "+c.subject);
+      row.open=true;
+      for(const e of c.evidence)row.append(p(e.stance+" · 發布 "+e.published+" · 可用 "+e.available_at),
+        element("blockquote",e.excerpt),sources([...new Set([e.url,e.original])]));
+      for(const gap of c.gaps)row.append(p(gap,"quality-warn"));
+      root.append(row);
+    }
     if(g.events.length)root.append(element("h3","L3 補充研究"),
       p("每件需有查證結果與至少兩個不同來源網域。網域數僅供初篩，請人工確認來源獨立性與內容。"));
     for(const r of g.events){
@@ -163,7 +173,8 @@ const decisionPage=(()=>{
       d.open=true;root.append(d);
     }
     if(!g.ready)root.append(p(g.reason,"quality-warn"));
-    if(g.events.some(r=>!r.complete))root.append(p("請於「新增研究」選用 AI 網路研究重新查證。可能產生費用，本頁不會自動呼叫。"));
+    if(g.events.some(r=>!r.complete)||g.claims.some(c=>!c.ready))
+      root.append(p("可離線貼回反證供查閱或退回草案。重新建立可核准草案須另行執行 AI 研究，可能產生費用，本頁不會自動呼叫。"));
     if(doc.pending){
       const controls=element("div",undefined,"row"),note=element("textarea"),status=p("");
       status.setAttribute("role","status");
@@ -209,6 +220,8 @@ const decisionPage=(()=>{
     for(const r of doc.manual){
       root.append(fold((r.source||"未標示工具")+" · "+new Date(r.saved).toLocaleString("zh-TW"),
         p("提示詞版本 · "+r.digest),p("與快照相同的引用網址 "+r.matched+" 筆"),
+        ...(r.proof?.evidence||[]).flatMap(e=>[p(e.stance+" · "+e.published+" · "+e.available_at),
+          element("blockquote",e.excerpt),sources([...new Set([e.url,e.original])])]),
         ...r.warnings.map(w=>p(w,"quality-warn")),sources(r.urls),element("pre",r.text)));
     }
     return root;

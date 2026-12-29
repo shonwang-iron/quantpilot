@@ -642,6 +642,12 @@ class Handler(BaseHTTPRequestHandler):
                         except (KeyError, TypeError, AttributeError, IndexError, sqlite3.Error) as exc:
                             raise ValueError("無法核對學堂資料，請換一個案例") from exc
                     return self.json(200, academy.exchange(data))
+                if path == "/api/portfolio":
+                    from . import risk_versions
+                    folder = safe_path(self.server.root, data.get("key",""), data.get("stamp",""))
+                    if folder != self.server.root / data["key"] / data["stamp"]:
+                        raise ValueError("請指定研究快照")
+                    return self.json(200, risk_versions.exchange(folder,data))
                 if path == "/api/universe":
                     if data.get("market") not in ("TW", "US"):
                         raise ValueError("請選擇台股或美股")

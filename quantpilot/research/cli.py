@@ -164,6 +164,10 @@ def _run(query, root, no_ai, retry, score_months, execution):
     pending_thesis(state, asset, result, supplement, l3, stamp)
     if supplement and result:
         result["sources"] += supplement.get("sources", [])
+    if state.get("pending"):
+        audit = thesis_review.evidence(dict(research=dict(ai=result,pending=state["pending"])),stamp)
+        if any(not r["ready"] for r in audit):
+            state["pending"]["status"] = "缺少主張或獨立反證，暫停確認"
     local = root / key / "industry.json"
     if local.exists():
         try:
