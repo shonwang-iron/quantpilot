@@ -7,6 +7,7 @@
   <meta name="quantpilot-token" content="__CSRF_TOKEN__">
   <title>QuantPilot 研究中心</title>
   <link rel="stylesheet" href="/ui.css?v=__QP_BUILD__">
+  <link rel="stylesheet" href="/linked.css?v=__QP_BUILD__">
 </head>
 <body>
   <aside id="sidebar" aria-label="研究功能">
@@ -290,16 +291,44 @@
       <div id="dc-body"></div>
     </div>
     <div id="dashboard" class="view" hidden>
-      <section class="card">
+      <section class="card" id="db-single">
         <div class="row db-settings">
           <label>研究標的<select id="db-key"></select></label>
           <label>圖表與排名<select id="db-chart"></select></label><button class="quiet ac-help" type="button" data-lesson="chart">怎麼看？</button>
           <button id="db-adjust" class="secondary" type="button">調整設定 ↓</button>
+          <button id="db-linked" type="button">開啟六圖連動實驗</button>
           <a id="db-link" href="#overview">前往研究總覽 ↗</a>
         </div>
         <div id="db-result" aria-busy="false"></div>
         <details id="db-advanced"><summary>進階設定</summary><div class="row" id="db-options"></div></details>
         <details id="db-catalog"><summary>瀏覽全部 19 張圖表</summary><div id="db-list" aria-label="研究圖表"></div></details>
+      </section>
+      <section class="card" id="linked" data-ec="__VENDOR_EC__" data-lw="__VENDOR_LW__" data-build="__QP_BUILD__" hidden aria-label="六圖連動實驗">
+        <div class="lk-row"><h2>六圖連動實驗</h2><button type="button" id="lk-back" class="secondary">返回單圖</button></div>
+        <div class="lk-row">
+          <label>本機標的<select id="lk-key"></select></label>
+          <label>比較基準<select id="lk-base"></select></label>
+          <label>圖表引擎<select id="lk-engine"><option value="ec">Apache ECharts</option><option value="lw" selected>Lightweight Charts</option></select></label>
+          <button type="button" id="lk-refresh" class="secondary">重讀快照</button>
+        </div>
+        <p id="lk-status" role="status"></p>
+        <fieldset id="lk-tools" disabled>
+          <legend>還原日線 · 交易所當地日期</legend>
+          <div class="lk-row">
+            <label>操作群組<select id="lk-group"></select></label>
+            <label>時間<select id="lk-period"></select></label>
+            <label>起日<input type="date" id="lk-from"></label>
+            <label>迄日（含）<input type="date" id="lk-to"></label>
+            <button type="button" id="lk-apply">套用</button>
+            <button type="button" id="lk-undo" class="secondary">復原</button>
+            <button type="button" id="lk-redo" class="secondary">重做</button>
+            <button type="button" id="lk-reset" class="secondary">重設一年</button>
+          </div>
+        </fieldset>
+        <p id="lk-note" role="status"></p>
+        <p>拖曳框選區間，Esc 取消。聚焦圖表後用 ← → 逐日查值，Home / End 至首尾，＋ / − 縮放。缺值顯示 N/A。</p>
+        <div id="lk-grid"></div>
+        <small id="lk-credit"></small>
       </section>
     </div>
 
@@ -973,6 +1002,10 @@
         file = "chartdata.js";
         await load(file, "__SRI_CHARTDATA__");
         if (typeof chartData !== "object") throw new Error();
+        file = "linkstore.js";
+        await load(file, "__SRI_LINKSTORE__");
+        file = "linked.js";
+        await load(file, "__SRI_LINKED__");
         file = "chartcenter.js";
         await load(file, "__SRI_CHARTCENTER__");
         if (typeof dashboardPage !== "function") throw new Error();

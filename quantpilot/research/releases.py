@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.3", "V2 六圖連動實驗室",
+            ("從圖表中心開啟連動實驗，切換本機標的、比較基準與兩套圖表引擎。", "start"),
+            ("框選或輸入日期同步群組，支援鍵盤逐日查值、復原與重做。", "data")),
     release("2.0.0.beta.2", "V2 本機查詢與資料復原",
             ("新增版本化批次行情查詢、可取消的本機健檢與續傳。", "start"),
             ("補件保存重疊修訂與限流狀態，試還原可核對 V1、V2 備份與執行清單。", "data")),

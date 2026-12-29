@@ -48,10 +48,14 @@ class Query:
     rev: int
     limit: int
     as_of: datetime | None
+    linked: bool = False
 
     @classmethod
     def parse(cls, body):
-        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor"))
+        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor", "linked"))
+        linked = body.get("linked", False)
+        if type(linked) is not bool or (linked and body.get("basis") != "adjusted"):
+            raise Problem(field="linked")
         symbols, versions = body.get("symbols"), body.get("versions")
         if not isinstance(symbols, list) or not symbols or not all(
                 isinstance(k, str) and KEY.fullmatch(k) and ".." not in k for k in symbols):
@@ -87,4 +91,4 @@ class Query:
                     raise ValueError
             except (AttributeError, TypeError, ValueError):
                 raise Problem(field="asOf") from None
-        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of)
+        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of, linked)

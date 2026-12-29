@@ -276,9 +276,13 @@ const dashboardPage=(()=>{
     show(0,n-1);
   }
 
-  const state={},cache=new Map();
+  const state={},cache=chartCore.queries();
+  let controller;
   let id=1,sequence=0;
   async function load(){
+    controller?.abort();
+    controller=new AbortController();
+    const {signal}=controller;
     const token=++sequence,item=researchContext.current();
     const controls=field("options"),result=field("result");
     const category=chartData.categories[id];
@@ -315,15 +319,8 @@ const dashboardPage=(()=>{
       label.append(control);controls.append(label);
       return control.value;
     }
-    async function read(path,body){
-      const key=JSON.stringify([path,body]);
-      if(!cache.has(key)){
-        if(cache.size>=8)cache.delete(cache.keys().next().value);
-        cache.set(key,request(path,body));
-      }
-      const pending=cache.get(key);
-      try{return await pending;}
-      catch(e){if(cache.get(key)===pending)cache.delete(key);throw e;}
+    function read(path,body){
+      return cache.read([path,body],signal,s=>request(path,body,s));
     }
     try{
       if(!item)throw Error("請先新增股票或 ETF 研究。");
@@ -357,6 +354,7 @@ const dashboardPage=(()=>{
   }
 
   return function(){
+    linkedLab.bind(()=>{sequence++;controller?.abort();},dashboardPage);
     const items=latestItems().filter(r=>["股票","ETF"].includes(r.latest.type));
     const key=field("key"),list=field("list"),selector=field("chart");
     const context=researchContext.value;

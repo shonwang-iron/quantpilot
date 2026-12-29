@@ -1,0 +1,31 @@
+/* Desktop chart workspace. Keep controls in document flow at high zoom. */
+#linked{--gap:12px;--plot:168px;--rising:#a32d41;--falling:#00675e;--series:#1d579c;min-width:0}
+:root[data-theme=dark] #linked{--rising:#ff92a3;--falling:#50d5bc;--series:#88bcff}
+#linked :focus-visible,#db-linked:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#linked .lk-row{display:flex;flex-wrap:wrap;align-items:end;gap:var(--gap);margin-bottom:var(--gap)}
+#linked h2{margin-right:auto}
+#linked label{display:grid;gap:4px;min-width:0;max-width:100%;font-weight:600}
+#linked :is(select,input){max-width:min(100%,245px);min-width:0;width:auto}
+#linked fieldset{min-width:0;margin:var(--gap) 0;border:1px solid var(--line);border-radius:10px;padding:0 var(--gap)}
+#linked :is(p,small,output){overflow-wrap:anywhere}
+#lk-status,#lk-note{color:var(--accent);font-weight:600}
+#lk-status[data-state="error"]{color:var(--red)}
+#lk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,375px),1fr));gap:var(--gap);margin:var(--gap) 0}
+#lk-grid article{background:var(--tint);border:1px solid var(--line);border-radius:10px;min-width:0;padding:var(--gap)}
+#lk-grid article .lk-row{align-items:center;margin-bottom:4px;justify-content:space-between}
+#lk-grid article :is(h3,select){margin:0;font-size:1rem}
+#lk-grid output{display:block;min-height:3.2em;font-weight:600}
+#lk-grid small{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.lk-box{position:relative;height:var(--plot);background:var(--card);border-block:1px solid var(--line)}
+.lk-canvas,.lk-input{position:absolute;inset:0;overflow:hidden}
+.lk-input{cursor:crosshair;user-select:none;touch-action:pan-y}
+.lk-input i,.lk-input b{position:absolute;inset-block:0;pointer-events:none}
+.lk-input i{border-left:2px dashed var(--ink)}
+.lk-input b{background:var(--accent);opacity:.23}
+.lk-empty{display:grid;place-content:center;height:100%;color:var(--muted)}
+#lk-credit{display:block}
+#lk-credit a{margin-left:8px}
+/* The renderer uses zero-width table cells for its hidden scale gutters. */
+#lk-grid .lk-canvas td{min-width:0;padding:0;border:0}
+#lk-grid .lk-canvas table{border-collapse:separate}
+.lk-input em{position:absolute;inset-inline:0;border-top:1px dashed var(--ink);pointer-events:none}

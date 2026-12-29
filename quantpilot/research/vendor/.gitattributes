@@ -1,0 +1,2 @@
+*.js -text -diff
+*.txt -text -diff

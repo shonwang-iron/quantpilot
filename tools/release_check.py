@@ -1,4 +1,4 @@
-"""Run from the repository root with python -m tools.release_check [release|offline|browser|bench|stress|live]."""
+"""Run from the repository root with python -m tools.release_check [release|offline|browser|bench|linked|stress|live]."""
 import argparse
 from contextlib import contextmanager
 from datetime import date
@@ -90,7 +90,7 @@ def live():
 
 
 @contextmanager
-def chart_server():
+def chart_server(linked=False):
     """Keep full chart fixtures independent of the legacy and migration checks."""
     from quantpilot.research.ui import Server
     from tests.test_event_studies import ResearchTests, benchmark
@@ -100,6 +100,11 @@ def chart_server():
         case.setUp()
         case.save()
         case.replay(dict(case.cfg, strategies=["hold", "ma"], mode="split", train=35, window=10, reserve=10))
+        if linked:
+            apple = case.fixture("US-AAPL", case.rows)
+            doc = json.loads(apple.read_text(encoding="utf8"))
+            doc["asset"]["name"] = "Apple 測試"
+            apple.write_text(json.dumps(doc), encoding="utf8")
         path = case.fixture("TW-0050", benchmark(case.rows, .24))
         doc = json.loads(path.read_text(encoding="utf8"))
         from tests.test_etf_inputs import TARGET, evidence, levels, save
@@ -156,7 +161,7 @@ def browser(executable, evidence=None, *, bench=False):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with chart_server() as charts:
+                with chart_server(bench == "linked") as charts:
                     return browser_check(executable, profile, server.server_port, charts, evidence, bench)
             finally:
                 server.shutdown()
@@ -178,7 +183,7 @@ def browser_check(executable, profile, port, charts, evidence=None, bench=False)
             time.sleep(.1)
         debug = int(active.read_text().splitlines()[0])
         result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts),
-                                 str(evidence) if evidence else "", "bench" if bench else "release"],
+                                 str(evidence) if evidence else "", bench or "release"],
                                 check=True, stdout=subprocess.PIPE, timeout=180)
         return json.loads(result.stdout)
     finally:
@@ -194,6 +199,7 @@ def suite_digest():
     for folder in ("tests", "tools"):
         inputs.extend(sorted((ROOT / folder).glob("*.py")))
     inputs.extend(sorted((ROOT / "tools").glob("*.mjs")))
+    inputs.extend(sorted((ROOT / "tests").glob("*.js")))
     inputs.extend(sorted((ROOT / "tests/golden").glob("*.json")))
     return catalog.digest([(p.relative_to(ROOT).as_posix(), recovery.sha256(p)) for p in inputs])
 
@@ -204,8 +210,8 @@ def phases(mode, executable, evidence):
         return live()
     sys.addaudithook(restrict_network)
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    if mode == "bench":
-        return browser(executable, evidence, bench=True)
+    if mode in ("bench", "linked"):
+        return browser(executable, evidence, bench=mode)
     tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence))
     if mode != "release":
         return tasks[mode]()
@@ -223,7 +229,7 @@ def phases(mode, executable, evidence):
 
 def main():
     parser = argparse.ArgumentParser(description="QuantPilot 發布驗收")
-    parser.add_argument("mode", choices=("offline","browser","stress","bench","release","live"), default="offline", nargs="?")
+    parser.add_argument("mode", choices=("offline","browser","stress","bench","linked","release","live"), default="offline", nargs="?")
     parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
     args = parser.parse_args()
     os.chdir(ROOT)

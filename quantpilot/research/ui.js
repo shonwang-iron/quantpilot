@@ -8,11 +8,12 @@ function showError(message) {
   $("error").textContent = message || "";
   $("error").hidden = !message;
 }
-async function request(path, data) {
+async function request(path, data, signal) {
   const options = data === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json", "X-Quantpilot-Token":token}, body:JSON.stringify(data)};
+  if(signal)options.signal=signal;
   const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "操作失敗");
+  if (!response.ok) throw new Error(result.error?.message || result.error || "操作失敗");
   return result;
 }
 function setControls() {

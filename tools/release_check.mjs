@@ -267,6 +267,15 @@ async function verifyCharts(){
   assert.equal(await ev("q('#bt-result-strategy').selectedOptions[0].dataset.strategy"),"ma");
   await ev("q('#bt-result-strategy').selectedIndex=0;q('#bt-result-strategy').onchange();location.hash='dashboard'");
   await until("!q('#dashboard').hidden && q('#db-strategy')?.value==='hold' && !!q('#db-result article')");
+  await ev("q('#db-linked').click()");
+  await until("q('#lk-status').dataset.state==='ready' && document.querySelectorAll('.lk-input').length===6");
+  await ev("q('#lk-period').value='1M';q('#lk-period').onchange({target:q('#lk-period')})");
+  const start=await ev("q('#lk-from').value");
+  await ev("q('#lk-engine').value='ec';q('#lk-engine').onchange()");
+  await until("q('#lk-status').dataset.state==='ready'");
+  assert.equal(await ev("q('#lk-from').value"),start);
+  await ev("q('#lk-back').click()");
+  await until("q('#linked').hidden && !!q('#db-result article')");
 }
 async function verifyInputs(){
   await ev("location.hash='data?key=TW-2454'");
@@ -348,9 +357,9 @@ try {
   await call("Runtime.enable");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
-  if(process.argv[6]==="bench"){
-    const {bench}=await import("./ui_bench.mjs");
-    const result=await bench({ev,call,until,hash,chartPort,requests:()=>requests});
+  if(["bench","linked"].includes(process.argv[6])){
+    const {bench}=await import(process.argv[6]==="bench"?"./ui_bench.mjs":"./linked_bench.mjs");
+    const result=await bench({ev,call,until,hash,chartPort,capture,requests:()=>requests});
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errs,[]);
     console.log(JSON.stringify({...result,ok:true,blocked:0,browser:(await call("Browser.getVersion")).product}));

@@ -65,6 +65,19 @@ class LocalQueries(unittest.TestCase):
             self.assertEqual(got, expected)
             self.assertIn(["2025-08-01", KEY], missing)
 
+    def test_linked_observations_are_opt_in_and_date_aligned(self):
+        self.assertNotIn("linked", self.ask(QUERY)["data"]["bars"][0])
+        self.ask(dict(QUERY, linked=True), 400)
+        self.ask(dict(QUERY, basis="adjusted", linked=1), 400)
+        doc = json.loads(self.file.read_text(encoding="utf8"))
+        doc["sentiment"] = dict(timeline=[dict(date="2025-08-05", index=0, count=1)])
+        transfer.write_atomic(self.file, doc)
+        page = self.ask(dict(QUERY, linked=True, basis="adjusted"))
+        bars = {b["row"][0]: b["linked"] for b in page["data"]["bars"]}
+        self.assertEqual(bars["2025-08-05"]["mood"], 0)
+        self.assertTrue(all(v["mood"] is None for k, v in bars.items() if k != "2025-08-05"))
+        self.assertEqual(set(bars["2025-08-05"]), {"macd", "rsi", "mood", "benchmark"})
+
     def test_batch_pagination_and_stale_cursor(self):
         key = "TW-2454"
         second = self.root / key / STAMP
