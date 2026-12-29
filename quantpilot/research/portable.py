@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from ..quant import catalog
 from ..quant.catalog import recovery
-from . import transfer_catalog as database, workspace
+from . import layouts, transfer_catalog as database, workspace
 from .releases import RELEASES
 
 from ..infra import migration
@@ -28,7 +28,7 @@ MAX_PREFS = 4*1024**2
 KEY = r"(?:TW|US)-[A-Z0-9][A-Z0-9.\-]{0,19}"
 STAMP = r"[0-9]{8}T[0-9]{12}Z"
 REPORT = rf"{KEY}/{STAMP}/(?:report\.json|report\.md|dashboard\.html|manual-[A-Za-z0-9_-]+\.json)"
-ALLOWED = re.compile(rf"(?:last|watchlist|sources|settings)\.json|{KEY}/(?:state|industry|inputs|sources|settings|draft)\.json|{REPORT}")
+ALLOWED = re.compile(rf"(?:last|watchlist|sources|settings|layouts)\.json|{KEY}/(?:state|industry|inputs|sources|settings|draft)\.json|{REPORT}")
 PREFERENCE = re.compile(rf"qp:theme|quantpilot\.hybrid-v1|qp:modes:v1:(?:etf|stock)|qp:draft:v1:/report/{KEY}/{STAMP}")
 EXCLUDED = [
     "不含環境變數、金鑰、登入憑證與私人連線設定。請在新電腦重新設定。",
@@ -113,6 +113,8 @@ def verify_reports(root):
             obj = json.loads(text)
             if file.name!="watchlist.json" and not isinstance(obj, (dict,list)):
                 raise ValueError("研究檔案格式錯誤")
+            if file.name == layouts.FILE:
+                layouts.collection(obj)
             if file.name=="report.json":
                 if not (folder/"dashboard.html").is_file():
                     raise ValueError("缺少報告頁面")

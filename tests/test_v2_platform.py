@@ -252,12 +252,14 @@ class Restore(unittest.TestCase):
             doc.pop("contracts")
             doc.update(format=migration.LEGACY, app="1.49.0")
         legacy = archives.changed(stream, to_legacy)
+        legacy_bytes = legacy.getvalue()
         original = (self.folder.parent/"state.json").read_bytes()
         trial = self.trial(legacy)
         self.manager.activate(dict(current="original",id=trial["id"],confirm=True))
         self.assertEqual((self.manager.root/KEY/"state.json").read_bytes(), original)
         self.manager.activate(dict(current=trial["id"],id="original",confirm=True))
         self.assertEqual((self.folder.parent/"state.json").read_bytes(), original)
+        self.assertEqual(legacy.getvalue(), legacy_bytes)
 
     def test_old_schema_upgrade_in_trial_only(self):
         def older(doc, files):

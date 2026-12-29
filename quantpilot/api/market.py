@@ -10,7 +10,7 @@ from ..quant import catalog
 from ..research import intelligence, market, workspace
 
 
-def snapshot(root, key, stamp, as_of, linked=False):
+def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False):
     path = root / key / stamp / "report.json"
     page = path.with_name("dashboard.html")
     if path.resolve() != path or page.resolve() != page or not path.is_file() or not page.is_file():
@@ -20,6 +20,12 @@ def snapshot(root, key, stamp, as_of, linked=False):
     raw = path.read_bytes()
     report = json.loads(raw)
     base = workspace.history_snapshot(report, key, technical=linked)
+    if workspace_view:
+        from ..research import chart_evidence, technicals
+        if base["asset"]["type"] == "指數":
+            base["rows"] = [dict(r, adjusted=r["close"]) for r in base["rows"]]
+            base["line"] = technicals.timeline(base["rows"], market=key[:2])
+        base["workspace"] = chart_evidence.project(root, key, report, base)
     if linked:
         mood = (report.get("sentiment") or {}).get("timeline") or intelligence.timeline(
             report.get("events", []), date.fromisoformat(base["asof"]))
@@ -37,8 +43,10 @@ def query(root, body, secret):
     records, sources, hashes, linked = [], {}, {}, {}
     first, end = req.start.isoformat(), req.end.isoformat()
     for key in req.symbols:
-        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked)
+        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked, req.workspace)
         asset, region = base["asset"], key[:2]
+        if req.workspace and asset["type"] != "指數" and req.basis != "adjusted":
+            raise Problem("UNSUPPORTED_BASIS", "basis")
         if asset["type"] == "指數" and req.basis != "raw":
             raise Problem("UNSUPPORTED_BASIS", "basis")
         bars = {r["date"]: r for r in base["rows"] if first <= r["date"] < end}
@@ -52,6 +60,11 @@ def query(root, body, secret):
                             zone=ZONES[region], sha256=hashes[key],
                             calendarComplete=all(y in sessions.CALENDARS[region] for y in
                                 (req.start.year, (req.end-sessions.ONE).year)))
+        if req.workspace:
+            hashes[key] = catalog.digest([hashes[key], base["workspace"]])
+            sources[key]["projection"] = hashes[key]
+            if "cursor" not in body:
+                sources[key]["workspace"] = base["workspace"]
         if req.linked:
             linked[key] = base["linked"]
             sources[key].update(benchmark=base["index"]["name"],

@@ -121,3 +121,76 @@ def project(root, asset, data, cutoff):
     if baskets or fees or nav or index:
         notes.append("本機核對資料僅供試算，未經系統官方驗證，不會改寫原始報告與評分。")
     return result
+
+
+def history(root, asset, data, cutoff):
+    """End-of-day disclosures only. Keep dates and vintages for the workspace cursor."""
+    from . import etf
+    from .quality import day
+
+    notes, fees, baskets, tracking = [], [], [], []
+    fund = data.get("fund") or {}
+    try:
+        rows, costs, nav, index = [_read(root, asset, kind, cutoff, notes)
+                                   for kind in ("etf", "fees", "nav", "index")]
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        rows, costs, nav, index = [], [], [], []
+        notes.append("本機 ETF 匯入資料無法核對。")
+
+    def known(ref):
+        dates = [ref.get("published") or "", ref.get("available") or ""]
+        if ref.get("obtained"):
+            local = sessions.local_clock(ref["obtained"], asset["market"])
+            dates.append(local.date().isoformat() if local else ref["obtained"][:10])
+        return max(dates)
+
+    for row, ref in costs:
+        if row["metric"] in ("年度總費用率", "總費用率") and row["unit"] == "%":
+            fees.append(dict(date=row["date"], ready=max(row["date"], known(ref)), value=row["value"],
+                             url=ref["url"], source=ref["source"]))
+    profile = fund.get("profile") or {}
+    ref = profile.get("evidence") or {}
+    effective = day(profile.get("expense_effective") or ref.get("event_date"))
+    if effective and day(ref.get("published")) and holdings.issuer_matches(asset, ref):
+        value, _ = etf.fee_info(fund, {}, cutoff, asset["currency"], asset)
+        if value is not None:
+            fees.append(dict(date=effective, ready=max(effective, known(ref)), value=value,
+                             url=ref["url"], source=ref.get("source")))
+
+    groups = list(_baskets(fund, rows, notes))
+    official = holdings.check(asset, fund, cutoff)
+    if official["verified"] and official["date"]:
+        groups.append((official["date"], fund))
+    for stamp, basket in groups:
+        ref = basket["holdings_evidence"]
+        refs = [e for r, e in rows if r["date"] == stamp] if basket is not fund else [ref]
+        ready = max([stamp, *(known(e) for e in refs)])
+        if ready > cutoff or not day(ref.get("published")):
+            continue
+        audit = holdings.check(asset, basket, stamp)
+        baskets.append(dict(date=stamp, ready=ready, complete=audit["complete"], source=ref.get("source"),
+                            url=ref.get("url"), items=[dict(symbol=r["symbol"], name=r.get("name"),
+                            weight=r["weight"]) for r in basket["holdings"] if isinstance(r, dict)
+                            and r.get("symbol") in audit["weights"]], reason=audit["reason"]))
+
+    paired = _tracking(fund, nav, index, asset["currency"]) if nav or index else data.get("inputs", {})
+    stats, reason = etf.benchmark_check(fund, paired, cutoff, asset["currency"], asset["market"])
+    if stats:
+        known_by_day = defaultdict(str)
+        for row, ref in nav+index:
+            known_by_day[row["date"]] = max(known_by_day[row["date"]], known(ref))
+        ordered = sorted(paired["tracking"], key=lambda row: row["date"])
+        for i in range(60, len(ordered)):
+            part = ordered[max(0, i-252):i+1]
+            last = part[-1]
+            ready = max([last["date"], *(known_by_day[r["date"]] for r in part)])
+            if not known_by_day[last["date"]]:
+                ready = max(ready, paired["date"], known(paired.get("evidence") or {}))
+            tracking.append(dict(date=last["date"], ready=ready, start=part[0]["date"],
+                                 value=100*(last["nav"]/part[0]["nav"]-last["index"]/part[0]["index"])))
+    else:
+        notes.append(reason)
+    return dict(index=fund.get("index"), notes=notes, baskets=baskets,
+                fees=[f for f in fees if f["ready"] <= cutoff],
+                tracking=[t for t in tracking if t["ready"] <= cutoff],
+                navUrl=(paired.get("evidence") or {}).get("url"), indexUrl=paired.get("benchmark_url"))

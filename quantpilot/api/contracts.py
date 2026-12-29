@@ -4,6 +4,8 @@ from datetime import date, datetime
 import re
 
 ERRORS = {
+    "INVALID_LAYOUT": (400, "版面版本、欄位、圖表或日期無效，保留原版面"),
+    "LAYOUT_CONFLICT": (409, "版面已更新，請重新讀取或另存到其他位置"),
     "INVALID_REQUEST": (400, "請核對欄位、型別及格式"),
     "INVALID_RANGE": (400, "日期區間須為起日含、迄日不含"),
     "FORBIDDEN": (403, "工作階段或來源驗證失敗"),
@@ -49,16 +51,22 @@ class Query:
     limit: int
     as_of: datetime | None
     linked: bool = False
+    workspace: bool = False
 
     @classmethod
     def parse(cls, body):
-        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor", "linked"))
+        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor", "linked", "workspace"))
+        workspace = body.get("workspace", False)
+        if type(workspace) is not bool or (workspace and (not body.get("linked") or "asOf" in body)):
+            raise Problem(field="workspace")
         linked = body.get("linked", False)
-        if type(linked) is not bool or (linked and body.get("basis") != "adjusted"):
+        if type(linked) is not bool or (linked and not workspace and body.get("basis") != "adjusted"):
             raise Problem(field="linked")
         symbols, versions = body.get("symbols"), body.get("versions")
         if not isinstance(symbols, list) or not symbols or not all(
                 isinstance(k, str) and KEY.fullmatch(k) and ".." not in k for k in symbols):
+            raise Problem(field="symbols")
+        if workspace and len(symbols) != 1:
             raise Problem(field="symbols")
         limit, rev = body.get("limit", 500), body.get("rev", 0)
         if type(limit) is not int or limit < 1 or type(rev) is not int or rev < 0:
@@ -91,4 +99,4 @@ class Query:
                     raise ValueError
             except (AttributeError, TypeError, ValueError):
                 raise Problem(field="asOf") from None
-        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of, linked)
+        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of, linked, workspace)

@@ -61,6 +61,11 @@ class LocalAPI:
                 self.inflight -= 1
 
     def dispatch(self, method, route, body):
+        if method == "POST" and route == "/layouts":
+            from ..research import layouts
+            with self.server.operation_lock:
+                self.check()
+                return 200, layouts.exchange(self.root, body)
         if method == "POST" and route == "/market/query":
             return 200, market.query(self.root, body, self.secret)
         if method == "GET" and route == "/health":
