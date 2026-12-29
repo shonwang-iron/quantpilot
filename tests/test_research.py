@@ -106,10 +106,9 @@ class WorkflowTests(unittest.TestCase):
             cli.pending_thesis(state, ASSET, research, supplement, ["事件"])
             self.assertTrue(state["pending"]["review_complete"])
             cli.save_json(root / "TW-2330" / "state.json", state)
-            cli.approve(root, "2330", state["pending"]["id"])
-            saved = cli.read_json(root / "TW-2330" / "state.json", {})
-            self.assertEqual(saved["formal_thesis"], "新論點")
-            self.assertNotIn("pending", saved)
+            with self.assertRaisesRegex(ValueError, "未綁定"):
+                cli.approve(root, "2330", state["pending"]["id"])
+            self.assertEqual(cli.read_json(root / "TW-2330" / "state.json", {}), state)
 
     def test_open_l3_cannot_be_bypassed(self):
         with tempfile.TemporaryDirectory() as tmp:

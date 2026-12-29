@@ -236,6 +236,9 @@ def view(folder, state, latest):
     same = current and live.get("id") and live.get("stamp") == stamp and live.get("id") == proposal.get("id")
     review_state = state if same else dict(pending=proposal, open_l3=research.get("open_l3", []))
     gate = thesis.status(review_state, stamp, fingerprint)
+    gate["claims"] = thesis.evidence(report, stamp) if proposal else []
+    if same and any(not r["ready"] for r in gate["claims"]):
+        gate.update(ready=False, reason="主張或 L3 缺少同版原文與獨立反證")
     if same and not thesis.cited(research.get("ai") or {}):
         gate.update(ready=False, reason="缺少同版論點依據")
     if not same:
@@ -247,7 +250,7 @@ def view(folder, state, latest):
     for entry in manual.history(folder, report):
         audit = entry["review"]
         audited.append(dict(source=entry["source"], saved=entry["saved"], digest=audit["digest"],
-                            text=entry["answer"], warnings=audit["warnings"], urls=links(audit["urls"]),
+                            text=entry["answer"], proof=audit["proof"], warnings=audit["warnings"], urls=links(audit["urls"]),
                             matched=audit["matched"]))
     log = sorted(state.get("approvals", []) + state.get("returns", []), key=lambda r: r.get("at", ""), reverse=True)
     manifest = report.get("manifest") or {}

@@ -4,6 +4,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from datetime import datetime, timezone
+from ..application.claims import audit
 from . import ai
 from .industry import safe_url
 
@@ -45,6 +47,34 @@ def checks(events, reviews):
     return rows
 
 
+def evidence(report, stamp):
+    cutoff = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+    research = report.get("research") or {}
+    result = research.get("ai") or {}
+    sources = {s.get("url") for s in result.get("sources", [])}
+    rows = []
+    for section in result.get("sections", []):
+        if section.get("section") == 16:
+            for c in section.get("claims", []):
+                rows.append(audit(c.get("text",""), c.get("evidence", []), sources.intersection(c["urls"]), cutoff, domain))
+    if result.get("missingThesisSources"):
+        rows.append(dict(subject="同版引用", ready=False, evidence=[], gaps=["部分主張缺少可追溯來源"]))
+    if not rows or not any(str(v).strip() for v in result.get("invalidation", [])):
+        rows.append(dict(subject="論點及失效條件", ready=False, evidence=[], gaps=["缺少同版論點或失效條件"]))
+    proposal = research.get("pending") or {}
+    if proposal.get("thesis") != result.get("thesis"):
+        rows.append(dict(subject="論點", ready=False, evidence=[], gaps=["草案與同版論點不一致"]))
+    for title in proposal.get("events", []):
+        matches = [r for r in proposal.get("reviews", []) if r["title"].strip().casefold() == title.strip().casefold()]
+        review = matches[0] if len(matches)==1 else {}
+        rows.append(audit(title, review.get("evidence", []), sources.intersection(review.get("urls", [])), cutoff, domain))
+    for row in rows:
+        if any(e["original"] not in sources for e in row["evidence"]):
+            row["ready"] = False
+            row["gaps"].append("最初原件未列入同版搜尋來源")
+    return rows
+
+
 def status(state, stamp=None, fingerprint=None):
     proposal = state.get("pending") or {}
     events = list(dict.fromkeys(state.get("open_l3", []) + proposal.get("events", [])))
@@ -75,7 +105,8 @@ def verify(folder, state, token, stamp, fingerprint, *, returning=False):
             raise ValueError("找不到草案原始快照")
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        research = json.loads(raw).get("research") or {}
+        report = json.loads(raw)
+        research = report.get("research") or {}
         saved = research.get("pending")
         if bound != latest_stamp(folder) or proposal.get("fingerprint") != digest:
             raise ValueError("草案與最新快照版本不符")
@@ -85,8 +116,10 @@ def verify(folder, state, token, stamp, fingerprint, *, returning=False):
                 k: v for k, v in proposal.items() if k != "fingerprint"}:
             raise ValueError("快照或草案已變更，請重新載入")
         gate = status(state, bound, digest)
+        if not returning and any(not row["ready"] for row in evidence(report, bound)):
+            raise ValueError("缺少可核對的同版主張、獨立反證或 L3 原件")
     else:
-        gate = status(state)
+        raise ValueError("舊草案未綁定快照與反證，請重新研究")
     if not returning and not gate["ready"]:
         raise ValueError(gate["reason"])
     return proposal

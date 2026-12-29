@@ -10,7 +10,7 @@ from ..quant import catalog
 from ..research import intelligence, market, workspace
 
 
-def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False):
+def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False, diagnostics=None):
     path = root / key / stamp / "report.json"
     page = path.with_name("dashboard.html")
     if path.resolve() != path or page.resolve() != page or not path.is_file() or not page.is_file():
@@ -19,7 +19,10 @@ def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False):
         raise Problem("SNAPSHOT_CHANGED", "asOf")
     raw = path.read_bytes()
     report = json.loads(raw)
-    base = workspace.history_snapshot(report, key, technical=linked)
+    digest = sha256(raw).hexdigest()
+    def build():
+        return workspace.history_snapshot(report, key, technical=linked)
+    base = diagnostics.history((digest,key,linked,sessions.VERSION),build) if diagnostics else build()
     if workspace_view:
         from ..research import chart_evidence, technicals
         if base["asset"]["type"] == "指數":
@@ -35,15 +38,15 @@ def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False):
         base["linked"] = {t["date"]: dict(macd=t.get("histogram"), rsi=t.get("rsi"),
                           mood=scores.get(t["date"]), benchmark=closes.get(t["date"]))
                           for t in base["line"]}
-    return base, sha256(raw).hexdigest()
+    return base, digest
 
 
-def query(root, body, secret):
+def query(root, body, secret, diagnostics=None):
     req = Query.parse(body)
     records, sources, hashes, linked = [], {}, {}, {}
     first, end = req.start.isoformat(), req.end.isoformat()
     for key in req.symbols:
-        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked, req.workspace)
+        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked, req.workspace, diagnostics)
         asset, region = base["asset"], key[:2]
         if req.workspace and asset["type"] != "指數" and req.basis != "adjusted":
             raise Problem("UNSUPPORTED_BASIS", "basis")

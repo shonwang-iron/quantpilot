@@ -12,7 +12,7 @@ function analyticsPanel(item,d){
   const pages={"籌碼與量價":flowView,"產業與總經":industryTrends,"議題與預期":topicView,
     ...(d.type==="ETF"?{"ETF 結構":fundTrends}:{}),"報酬日曆":returnView,"情境試算":scenarioLab};
   let pending,quant;
-  const extra={"樣本外驗證":"validation","蒙地卡羅":"simulation","組合風險":"portfolio"};
+  const extra={"預測實驗室":"forecast","樣本外驗證":"validation","蒙地卡羅":"simulation","組合風險":"portfolio"};
   for(const [title,kind] of Object.entries(extra)){
     pages[title]=async slot=>{
       quant??=request("/api/quant/"+item.key+"/"+item.stamp);
@@ -41,7 +41,7 @@ function analyticsPanel(item,d){
     b.dataset.study=title;
     b.setAttribute("aria-pressed","false");tabs.append(b);
   }
-  body.append(element("p","選擇上方項目查閱本機資料或調整情境。試算只保留在目前頁面。","muted"));
+  body.append(element("p","選擇上方項目查閱本機資料或調整情境。試算預設不儲存，可在組合風險手動凍結版本。","muted"));
   root.append(tabs,body);
   const editor=industryEditor(item);
   editor.querySelector("summary").textContent="補充產業、籌碼、評級及基金資料";

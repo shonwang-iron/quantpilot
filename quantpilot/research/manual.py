@@ -196,6 +196,7 @@ def exchange(folder, data, save=False):
                   "source": field(data.get("source", ""), 100), "verified": False,
                   "prompt": result["prompt"], "answer": answer, "groups": result["selected"],
                   "topics": result["directions"], "question": result["question"]}
+        record["evidenceAudit"] = review.audit(record, report)["proof"]
         with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8", delete=False) as tmp:
             pending = Path(tmp.name)
             json.dump(record, tmp, ensure_ascii=False, indent=2)
