@@ -117,7 +117,8 @@ class ValidationTests(unittest.TestCase):
         trials = doc["experiment"]["trials"]
         self.assertTrue({"手續費壓力","滑價壓力","雙觸先停利"}.issubset({t["phase"] for t in trials}))
         for r in doc["results"]:
-            self.assertEqual(len(r["metrics"]), 19)
+            self.assertEqual(len(r["metrics"]), 23)
+            self.assertTrue({"turnover","fee","tax","slippage"} <= {m["key"] for m in r["metrics"]})
             self.assertTrue(all(m["reason"] if m["value"] is None else math.isfinite(m["value"]) for m in r["metrics"]))
             self.assertAlmostEqual(r["periods"]["2026"], float(r["summary"]["returnPct"]), places=5)
             self.assertEqual(len(r["daily"]), len(r["equity"])-1)

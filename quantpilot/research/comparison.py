@@ -9,6 +9,7 @@ def basis(report, result):
     fund = [(d["date"],d["deposit"]) for d in result["equity"]]
     costs = [{k:v for k,v in rule.items() if k!="product"} for rule in settings["rules"]]
     return {
+        "成交語義": result.get("executionProfile", report.get("executionProfile", "ledger.v1")),
         "標的與幣別": [c["key"], result["asset"]["currency"]],
         "行情與事件版本": [c["version"],report["calendar"],report["engine"]],
         "期間與交易日": [c["start"],c["end"],catalog.digest([d for d,_ in fund])],
@@ -60,3 +61,14 @@ def board(reports):
                 deposits=len(reference["現金流"][-1]), start=reports[0]["config"]["start"],
                 end=reports[0]["periodEnd"], currency=reference["標的與幣別"][1],
                 period="開發期" if reference["驗證模式"][0]!="explore" else "歷史探索")
+
+
+def grouped(reports):
+    """Never manufacture a common rank when the comparison basis differs."""
+    groups = {}
+    for report in reports:
+        key = catalog.digest(basis(report, report["benchmark"]))
+        groups.setdefault(key, []).append(report)
+    return [dict(board(items), benchmark=items[0]["config"]["benchmark"],
+                 profile=items[0].get("executionProfile", "ledger.v1"),
+                 versions={r["run"]:r["config"]["version"] for r in items}) for items in groups.values()]

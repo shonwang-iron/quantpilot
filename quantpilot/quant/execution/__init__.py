@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal, localcontext
 
-from ...domain import price_basis, sessions
+from ...domain import price_basis, sessions, reconcile
 from .rules import ZERO, Rule, clock, day, events, integer, monthly_dates, number, series
 
 
@@ -210,12 +210,17 @@ class Account:
                                fees=self.fees, tax=self.tax, slippage=self.slip, costs=self.fees+self.tax+self.slip))
 
 
-def simulate(asset, bars, orders, actions, settings, *, decide=None, calendar=sessions):
+def simulate(asset, bars, orders, actions, settings, *, decide=None, calendar=sessions, audited=False):
     """Deterministic offline simulation. Never submit trades. No inferred broker terms."""
     with localcontext() as ctx:
         ctx.prec = 60
         try:
-            return _simulate(asset, bars, orders, actions, settings, decide, calendar)
+            result = _simulate(asset, bars, orders, actions, settings, decide, calendar)
+            if not audited:
+                # Preserve the V1 wire format and golden digest for existing Python callers.
+                for name in ("executionProfile", "reconciliation", "warnings"):
+                    del result[name]
+            return result
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError("帳本資料格式或必要設定缺漏 " + str(exc)) from exc
 
@@ -300,6 +305,11 @@ def _simulate(asset, bars, orders, actions, settings, decide, calendar):
         pending = outstanding+signals.get(stamp, [])
     for order in pending:
         account.orders.append(dict(**order, date=dates[-1], status="到期", constraint="期末無後續開盤", filled=0))
-    return plain(dict(asset=asset, settings=settings, calendar=calendar.VERSION, cashflows=account.flows,
+    audit = reconcile.reconcile(account, rules)
+    warnings = sorted({o["constraint"] for o in account.orders if o.get("constraint")})
+    if account.unsettled:
+        warnings.append("期末仍有待交割或未收款項")
+    return plain(dict(executionProfile=reconcile.PROFILE, reconciliation=audit, warnings=warnings,
+                      asset=asset, settings=settings, calendar=calendar.VERSION, cashflows=account.flows,
                       signals=orders, orders=account.orders, fills=account.fills, equity=account.daily,
                       summary=account.daily[-1], unsettled=account.unsettled))

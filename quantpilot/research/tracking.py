@@ -122,6 +122,10 @@ def preview(obj, data, now):
     else:
         panel = walk.Panel(rows[-21:],region,basis,h,splits)
         result["regime"] = walk.market_regime(panel,len(panel.dates)-1)
+    import platform
+    from ..domain import manifest
+    from ..quant.models.features import NAMES
+    result.update(python=platform.python_version(), features=list(NAMES), program=manifest.source())
     result.update(dataVersion=catalog.digest(obj),revision=git_revision(),assetType=obj["asset"]["type"])
     # Runtime and peak memory vary on repeated runs and do not change model identity.
     signature = catalog.digest([{k:v for k,v in result.items() if k!="runtime"},unit,length,basis,sessions.VERSION])
@@ -213,6 +217,10 @@ def revalidate(root, data):
 
 def exchange(root, data):
     op, key = data.get("op"), data.get("key")
+    if op == "govern" and isinstance(key, str):
+        from . import registry
+        registry.record(root, data, clock, window, check_calendars)
+        op = "open"
     if op not in ("preview","issue","settle","correct","review","list","archive","open","revalidate","calendar","terms") or not isinstance(key,str):
         raise ValueError("請選擇標的及操作")
     now = clock()
@@ -316,6 +324,11 @@ def exchange(root, data):
                         if outcome["state"] != "已結算":
                             raise ValueError("更正未採用，"+outcome["reason"])
                         changed = int(tracking.append(con,run,version,entry,outcome,created,reason.strip()))
+                if changed and op in ("settle","correct"):
+                    from .registry import alerts
+                    fresh = tracking.records(con,key,now)
+                    check_calendars(con, fresh.values(), key[:2])
+                    alerts(con,run,fresh,created)
             result["changed"] = changed
     # Computed for display only. Keep archived studies and fingerprints unchanged.
     if comparison := result.get("view", {}).get("comparison"):
@@ -325,5 +338,5 @@ def exchange(root, data):
     if entries:
         with backtests.connection(root) as con:
             check_calendars(con, entries, key[:2])
-    return dict(result, entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries),
+    return dict(result, registry=journal.load(root,key,"model-review"), entries=entries, studies=tracking.studies(root,key), groups=tracking.summarize(entries),
                 formal=monitor.comparison(entries), monitor=monitor.assessment(entries), validations=journal.load(root,key,"revalidate"), asof=now.isoformat())

@@ -161,6 +161,28 @@ const trackingPage=(()=>{
       finally{check.disabled=input.disabled=market.disabled=false;}
     };
   }
+  function governance(box,rows){
+    const run=view.archived||doc.run;
+    if(!run){box.append(p("封存試算後可登錄候選與申請審查。"));return;}
+    const options=rows.filter(r=>view.models.some(m=>m.model===r.model));
+    if(!options.length)return;
+    const form=element("div",undefined,"row"),model=element("select"),action=element("select"),reason=element("input");
+    model.setAttribute("aria-label","審查模型");action.setAttribute("aria-label","審查動作");
+    setOptions(model,options.map(r=>[r.model,r.method]),options[0].model);
+    setOptions(action,[["candidate","登錄候選"],["approve","申請核准"],["reject","拒絕"],["pause","暫停"],["rollback","退回基準"]],"candidate");
+    reason.placeholder="審查理由";reason.setAttribute("aria-label",reason.placeholder);reason.maxLength=500;
+    form.append(model,action,reason,button("提交審查",()=>{
+      if(!reason.value.trim()){reason.focus();return;}
+      if(window.confirm("追加審查紀錄？基準與預測不會自動變更。"))
+        perform("govern",{run,model:model.value,action:action.value,reason:reason.value.trim(),previous:doc.registry.at(-1)?.id});
+    }));
+    box.append(element("h3","模型登錄與審查"),p("核准須另有登錄後同環境的 30 筆正式配對，整段與最近三窗均勝過中位數，校正後 p < 0.05。"),form);
+    for(const r of doc.registry.slice().reverse()){
+      const desc=r.specification.model+" · "+r.modelRelease.slice(0,12)+" · "+(r.accepted?r.state:"未通過，維持"+r.state);
+      box.append(detail(desc+" · "+r.created,p(r.reason),element("pre",JSON.stringify(r,null,2))));
+      if(r.problems.length)box.append(p(r.problems.join("、"),"ft-warn"));
+    }
+  }
   function competition(box){
     const r=doc?.competition;
     if(!r)return;
@@ -174,6 +196,7 @@ const trackingPage=(()=>{
       p("核心模型以全部基準重播為分母，額外選用模型限最近 90 筆。耗時含個別計算與選用工作，不含共同特徵準備，受硬體負載影響。通過後依誤差、可用率、耗時排序。"),
       detail("最近三窗誤差與版本",modelTable(["候選","版本","起訖日","MAE","基準 MAE"],
         r.rows.flatMap(x=>x.windows.map(w=>[x.method,x.version,w.start+" 至 "+w.end,num(w.mae),num(w.base)])))));
+    governance(box,r.rows);
   }
   function compare(v,m,source){
     const c=v.comparison, box=card("共同日期與模型穩健性");
@@ -352,6 +375,9 @@ const trackingPage=(()=>{
         item.className="ft-history";
         item.append(p("建立 "+r.created+" · 到期 "+r.due+" · 基價 "+num(r.price)+" → "+basis(r.basis)+" "+num(r.prediction)+" "+r.currency),
           p(r.assumption+"。"+r.invalidation+"。"+(last?.reason||"")));
+        if(r.modelRelease)item.append(detail("模型版本 "+r.modelRelease.slice(0,12)+" · 來源與修訂鏈",
+          p("原始資料 "+r.dataVersion),element("pre",JSON.stringify(r.specification,null,2)),
+          ...entry.history.map(h=>p(h.id+" ← "+(h.previous||r.id)+" · "+h.releaseRef+" · "+h.dataVersion))));
         if(review)item.append(calendarReviewPanel(review,button("確認接續日曆",()=>{
           if(window.confirm("確認此筆預測接續 "+review.after+"？原到期日不變，結算須另行確認。"))
             perform("calendar",{id:r.id,signature:review.signature});
@@ -439,8 +465,8 @@ const trackingPage=(()=>{
         el("info").textContent=view.archived?"正在查看封存試算 "+view.archived+" · 原快照 "+view.stamp+"。請用最新快照重新試算後再建立正式預測。":(view.blocked?view.blocked+"。":"")+"只在確認後登記可用模型。更新研究後手動核對到期結果，重複核對不重複計分。";
       }else if(view)doc.view=view;
       ledger();
-      if(op!=="preview")tab(!["open","archive"].includes(op));
-      status.textContent=op==="revalidate"?"已另存重新驗證結果 "+response.validationId.slice(0,12):op==="archive"?"已封存試算 "+response.run:op==="open"?"已載入封存試算":op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
+      if(op!=="preview")tab(!["open","archive","govern"].includes(op));
+      status.textContent=op==="govern"?(doc.registry.at(-1).accepted?"已追加審查紀錄":"審查未通過，已保存原因"):op==="revalidate"?"已另存重新驗證結果 "+response.validationId.slice(0,12):op==="archive"?"已封存試算 "+response.run:op==="open"?"已載入封存試算":op==="preview"?"":response.changed?"已追加 "+response.changed+" 筆紀錄。":"沒有新增紀錄，原始資料已保留。";
     }catch(e){
       status.textContent=e.message;status.className="ft-warn";
       if(op==="preview"&&key){

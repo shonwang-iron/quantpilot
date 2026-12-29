@@ -495,6 +495,48 @@ function btExport(report,r,type,summary,legends){
   a.download=report.config.key+"-"+report.run+"."+type;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
 
+function btFamily(f){
+  const box=element("details");
+  box.append(element("summary","同標的研究家族 · "+f.attempts.length+" 次執行 · "+f.comparisons+" 項比較"),
+    element("p","累計策略與全部試驗（含失敗）。下列為本次分折符號檢定依目前家族總數保守校正，僅供探索。","muted"),
+    modelTable(["執行","時間","設定摘要碼","狀態","策略數","試驗數","失敗試驗"],
+    f.attempts.slice().reverse().map(x=>[x.run.slice(0,10),x.started,x.parameters.slice(0,12),
+      ({success:"完成",failed:"失敗",running:"執行中"})[x.status]||x.status,x.strategies,x.trials,x.failed])));
+  if(f.tests.length)box.append(modelTable(["策略","家族校正 p 值"],f.tests.map(x=>[x.strategy,x.adjusted==null?"樣本不足":btNum(x.adjusted)])));
+  return box;
+}
+function btAudit(doc,s,locate){
+  const pane=element("dialog"), a=s.reconciliation, choose=element("select"), body=element("div");
+  pane.id="bt-audit";pane.setAttribute("aria-label","交易對帳");
+  pane.style.cssText="margin:0 0 0 auto;width:min(780px,80vw);height:100%;max-height:100%;box-sizing:border-box;overflow:auto";
+  pane.onclose=()=>pane.remove();
+  pane.append(button("關閉",()=>pane.close()),element("h2",s.name+" · 交易對帳"),
+    element("p",doc.executionProfile+" · 已核對 "+a.days+" 日 · "+s.asset.currency),
+    modelTable(["買進","賣出","雙邊換手率","手續費","交易稅","滑價"],[[btNum(a.purchases),btNum(a.sales),
+      a.turnoverPct==null?"—":btNum(a.turnoverPct)+"%",a.fee,a.tax,a.slippage]]),
+    element("p","雙邊成交總額除以平均每日權益。滑價已含於成交價。","muted"),
+    element("p","凍結版本 "+doc.config.version),element("p","執行 "+doc.run),element("p","校驗碼 "+doc.checksum));
+  if(s.warnings.length)pane.append(element("p","注意 · "+s.warnings.join("、"),"muted"));
+  const orders=s.orders, links=new Map(a.links.map(l=>[l.order+"/"+l.date,l]));
+  if(orders.length){
+    choose.setAttribute("aria-label","選擇委託");
+    setOptions(choose,orders.map((o,i)=>[String(i),o.date+" · #"+o.id+" "+(o.side==="buy"?"買進":"賣出")+" · "+o.status]),"0");
+    choose.onchange=()=>{
+      const o=orders[+choose.value], l=links.get(o.id+"/"+o.date), f=l&&s.fills[l.fill];
+      body.replaceChildren(element("h3","訊號與委託"),element("p",(o.decision?.local||o.signal)+" · "+(o.reason||"—")),
+        element("p",(o.time?.local||o.date)+" · "+o.status+" · 成交 "+o.filled+" 股 · "+(o.constraint||"無限制")));
+      if(f){
+        const flow=s.cashflows[l.flow];
+        body.append(modelTable(["成交價","手續費","交易稅","滑價","淨額","成交後股數"],[[f.price,f.fee,f.tax,f.slippage,flow.amount,f.position]]),
+          element("p","可用現金 "+f.cashBefore+" → "+f.cashAfter+" · 交割日 "+(flow.due||"待確認")+" · 入帳 "+(flow.paid||"尚未入帳")));
+      }
+      const i=doc.bars.findIndex(b=>b.date===o.date);
+      if(i>=0)body.append(button("回到當日圖表",()=>{pane.close();locate(i);}));
+    };
+    pane.append(choose,body);choose.onchange();
+  }else pane.append(element("p","沒有委託。"));
+  document.body.append(pane);pane.showModal();
+}
 function btResults(doc,save,reopen){
   const root=$("bt-result"), cfg=doc.config, base=doc.benchmark, bars=doc.bars;
   const unit=base.asset.currency, last=bars.length-1, pct=n=>btNum(n)+"%";
@@ -524,6 +566,7 @@ function btResults(doc,save,reopen){
     element("p",doc.reference.name+" · "+(doc.reference.reason||"含息市場參考，未套用交易成本，未納入策略排名。")+" · "+doc.reference.code,"muted"),metadata,controls);
   const origin=archived(cfg.key).find(r=>r.stamp===doc.sources[0].stamp);
   if(origin)controls.append(button("決策摘要與交易追溯",()=>decisionPage.open(origin,doc.run)));
+  if(doc.family)info.append(btFamily(doc.family));
   info.append(validationUI.holdout(doc,reopen));
   const analysis=panel("策略明細"), tools=element("div",undefined,"row"), plots=element("div"), tables=element("div");
   const legends=["歷史開高低收（"+unit+"） · 橙線 MA"+cfg.fast+"、紫線 MA"+cfg.slow,
@@ -532,6 +575,10 @@ function btResults(doc,save,reopen){
     "權益（"+unit+"） · 青線策略、橙線基準、灰線本金","回撤 % · 紅線策略、橙線基準"];
   let current=doc.results[0],mode=0,focus=last,span=Math.min(120,last+1),lo=last+1-span;
   tools.append(picker);
+  if(doc.executionProfile){
+    const audit=button("交易對帳",()=>btAudit(doc,current,i=>{mode=1;center(i);}));
+    audit.id="bt-audit-open";tools.append(audit);
+  }else tools.append(element("span","舊版紀錄 · 無逐筆對帳","muted"));
   for(const [ext,name] of [["csv","匯出 CSV"],["json","設定 JSON"],["html","HTML 報告"]])
     tools.append(button(name,()=>btExport(doc,current,ext,summary,legends)));
   const tabs=element("div",undefined,"row bt-tabs"), zoom=element("div",undefined,"row bt-zoom");

@@ -265,6 +265,10 @@ async function verifyCharts(){
   await ev("q('#db-link').click()");
   await until("!q('#backtest').hidden && !!q('#bt-result-strategy')");
   assert.equal(await ev("q('#bt-result-strategy').selectedOptions[0].dataset.strategy"),"ma");
+  await ev("q('#bt-audit-open').click()");
+  await until("q('#bt-audit')?.open && q('#bt-audit').textContent.includes('凍結版本') && q('#bt-audit').textContent.includes('雙邊換手率')");
+  await ev("q('#bt-audit button').click()");
+  await until("!q('#bt-audit')");
   await ev("q('#bt-result-strategy').selectedIndex=0;q('#bt-result-strategy').onchange();location.hash='dashboard'");
   await until("!q('#dashboard').hidden && q('#db-strategy')?.value==='hold' && !!q('#db-result article')");
   await ev("q('#db-linked').click()");
@@ -368,6 +372,13 @@ try {
   async function acceptance(){
   await verifyCharts();
   await verifyInputs();
+  await ev("location.hash='lab'");
+  await until("!q('#lab').hidden && q('#lab-profiles') && !q('#lab-profiles').disabled");
+  await ev("q('#lab-profiles').click()");
+  await until("q('#lab-results').textContent.includes('next_bar_open')");
+  assert.match(await ev("q('#lab-results').textContent"),/nonoverlapping_round_trips/);
+  await ev("q('#lab-source').value='demo';q('#lab-source').onchange();q('#lab-start').click()");
+  await until("q('#lab-results').textContent.includes('時間外測試')");
   await call("Page.navigate",{url:url+"/#overview"});
   await until("document.querySelectorAll('#instrument option').length===4&&!document.querySelector('#version').disabled");
   await ev("window.q=s=>document.querySelector(s);true");
