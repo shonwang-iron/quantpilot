@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.2", "V2 本機查詢與資料復原",
+            ("新增版本化批次行情查詢、可取消的本機健檢與續傳。", "start"),
+            ("補件保存重疊修訂與限流狀態，試還原可核對 V1、V2 備份與執行清單。", "data")),
     release("2.0.0.beta.1", "V2 研究與重播基礎",
             ("研究圖表與策略共用新版 MACD，保留舊版起算規則。", "start"),
             ("新增離線日曆差異預覽與執行清單，記錄輸入、時點、價格口徑與程式版本。", "data")),

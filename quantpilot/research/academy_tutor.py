@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import urllib.request
+from ..infra import policy
 
 from .academy_cases import VERSION, frame
 
@@ -56,6 +57,7 @@ def explain(fingerprint, body):
     request = urllib.request.Request(ENDPOINT, data=body.encode(), headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
     try:
+        policy.Approval(True, paid=True).require("ai", ENDPOINT, paid=True)
         with urllib.request.build_opener(NoRedirect).open(request, timeout=40) as response:
             doc = json.loads(response.read(256 * 1024))
         text = "\n".join(part["text"] for item in doc["output"] if item.get("type") == "message"

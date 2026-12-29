@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import thesis as thesis_review
 from . import ai, feeds, industry, quality, refresh, research_inputs, schema
+from ..infra.policy import Approval
 from .providers import Client, collect, resolve
 from .render import write_report
 from .report import build
@@ -103,7 +104,7 @@ def run(query, root, no_ai=False, retry=None, score_months=None):
 
 def _run(query, root, no_ai, retry, score_months, execution):
     print("正在辨識標的…", flush=True)
-    client = Client(progress=lambda message: print(message, flush=True))
+    client = Client(approval=Approval(True, paid=True), progress=lambda message: print(message, flush=True))
     if retry:
         source, stamp = retry[:2]
         original = read_json(refresh.snapshot_path(root, query, stamp), {})

@@ -3,6 +3,8 @@ import time
 import uuid
 
 from ..quant import catalog
+from ..infra import policy
+from ..adapters import provider
 from . import import_schema, source_http, source_profiles as profiles, standard_import, transfer, transfer_catalog
 
 
@@ -37,7 +39,7 @@ class SourceManager:
                 primary.add(group)
             local=cfg["type"]=="local"
             host=None if local else source_http.endpoint(cfg["url"]).hostname
-            rows.append(dict(item,primary=first,trust="使用者提供" if local else "第三方",
+            rows.append(dict(item,provider=provider.description(cfg, item["id"]),primary=first,trust="使用者提供" if local else "第三方",
                              nextAllowed=state["limits"].get(host,0)))
         return dict(sources=rows,types=profiles.TYPES,kinds=import_schema.KINDS,zones=profiles.ZONES)
 
@@ -68,6 +70,7 @@ class SourceManager:
                 raise ValueError("來源名稱已存在")
             old=item["config"]
             if any(old.get(k)!=cfg[k] for k in cfg if k not in ("priority","frequency","purpose","interval")):
+                item.pop("receipt", None)
                 item.update(enabled=False,status="待測試",headers=[],mapping={},lastSuccess=None,
                             attempts=0,successes=0,fetches=0,received=0,lastReceived=None,
                             lastAttempt=None,observed=None,formatChange=None)
@@ -103,6 +106,9 @@ class SourceManager:
             if not cfg["terms"] or data.get("termsChecked") is not True or data.get("online") is not True:
                 raise ValueError("請先自行閱讀來源條款、確認使用權限，並明確允許本次連線")
             host=source_http.endpoint(profiles.build_url(cfg,data)).hostname
+            policy.Approval(data["online"], paid=data["termsChecked"]).require(
+                "custom", profiles.build_url(cfg,data), custom_host=source_http.endpoint(cfg["url"]).hostname,
+                paid=cfg["auth"] != "none")
             if state["limits"].get(host,0)>time.time():
                 raise ValueError("同網域尚在等待間隔，請稍後再手動測試")
             state["limits"][host]=time.time()+cfg["interval"]
@@ -179,6 +185,7 @@ class SourceManager:
             if not sample.get("passed"):
                 item["successes"]+=1
             sample["passed"]=True
+            item["receipt"] = provider.receipt(sample["args"]["content"], item.get("receipt"))
             item.update(lastSuccess=catalog.now(),status="已啟用" if item["enabled"] else "預覽通過，待啟用")
         sample.update(mapping=mapping,approval=trial["approval"],blocked=blocked,token=uuid.uuid4().hex)
         self.save(state)

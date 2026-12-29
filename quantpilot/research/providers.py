@@ -14,6 +14,7 @@ import zipfile
 from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..infra import policy
 from .instruments import benchmark, resolve_index
 from . import sessions
 from html.parser import HTMLParser
@@ -66,7 +67,9 @@ def evidence(title, url, source, published=None, event_date=None, official=False
 
 
 class Client:
-    def __init__(self, progress=None):
+    def __init__(self, progress=None, *, approval=None):
+        self.approval = approval or policy.Approval(False)
+        self.cooldown = {}
         self.last_sec = 0
         self.fetch_stats = {}
         self.errors = []
@@ -74,10 +77,15 @@ class Client:
         self.progress = progress or (lambda message: None)
 
     def get(self, url, *, sec=False, finmind=False, finnhub=False, limit=50 * 1024 * 1024):
-        if not url.startswith("https://"):
-            raise ValueError("僅接受 HTTPS 資料來源")
+        host = self.approval.require("market", url, paid=finnhub or finmind and bool(os.getenv("FINMIND_TOKEN")))
+        if ((finmind and host != "api.finmindtrade.com") or (sec and host not in ("data.sec.gov", "www.sec.gov"))
+                or (finnhub and host != "finnhub.io")):
+            raise ValueError("憑證與目的地主機不符")
         if url in self.cache:
             return self.cache[url]
+        remaining = self.cooldown.get(host, 0) - time.monotonic()
+        if remaining > 0:
+            raise policy.RateLimited(math.ceil(remaining))
         agent = os.environ.get("SEC_USER_AGENT", "") if sec else "QuantpilotResearch/1.0"
         if sec and (not agent or "@" not in agent):
             raise ValueError("SEC 資料需設定含聯絡信箱的 SEC_USER_AGENT")
@@ -93,11 +101,18 @@ class Client:
                 raise ValueError("Finnhub 來源或權限不符")
             request.add_unredirected_header("X-Finnhub-Token", os.environ["FINNHUB_API_KEY"])
         # Count only actual attempts. Discard URL paths, parameters and credentials.
-        host = urllib.parse.urlsplit(url).hostname
         stats = self.fetch_stats.setdefault(host, dict(attempts=0, received=0, lastReceived=None))
         stats["attempts"] += 1
-        with urllib.request.urlopen(request, timeout=25) as response:
-            content = response.read(limit + 1)
+        try:
+            with policy.open_request(request, timeout=25) as response:
+                content = response.read(limit + 1)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code == 429:
+                delay = policy.retry_seconds((exc.headers or {}).get("Retry-After"))
+                self.cooldown[host] = time.monotonic()+delay
+                raise policy.RateLimited(delay) from None
+            raise ValueError("公開來源回應錯誤，請核對使用權限") from None
         if len(content) > limit:
             raise ValueError("來源資料超過大小限制")
         if content:
@@ -116,7 +131,8 @@ class Client:
             result = fn()
         except (OSError, ValueError, KeyError, TypeError, IndexError, ET.ParseError,
                 zipfile.BadZipFile) as exc:
-            self.errors.append(label + "：" + str(exc))
+            reason = str(exc) if isinstance(exc, policy.RateLimited) else "無法取得或驗證資料"
+            self.errors.append(label + "：" + reason)
             self.progress(label + " 無法取得　%.1fs" % (time.monotonic() - started))
             return default
         self.progress(label + " 完成　%.1fs" % (time.monotonic() - started))

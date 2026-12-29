@@ -133,6 +133,8 @@ const gapRepair=(()=>{
     if(doc.template)line.append(action("下載剩餘缺口範本",()=>download(doc.template),"secondary repair-template"));
     line.append(action("返回原健檢",()=>taskCenter.open(doc.parent),"secondary repair-return"));
     card.append(line);
+    if(doc.provider)card.append(note("公開日線 · "+doc.provider.status+" · 最近核對日 "+
+      (doc.provider.watermark||"未知")+" · 累計 "+(doc.provider.versions??"未知")+" 筆版本"));
     if(doc.warnings.length)card.append(note(doc.warnings.join("。"),"quality-warn"));
     if(doc.remaining.length)card.append(element("h3","未補原因"),
       modelTable(["開市日","狀態","原因"],doc.remaining.map(day=>[day,doc.conflicts[day]?"衝突":"缺漏",doc.reasons[day]])));

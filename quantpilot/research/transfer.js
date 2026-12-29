@@ -75,6 +75,8 @@ const transferDesk=(()=>{
       signal_inputs:"事件補充",observations:"觀測",sources:"來源"};
     info.append(element("h3","備份預覽 · "+new Date(r.created).toLocaleString("zh-TW")),
       element("p","QuantPilot "+r.app+" · SQLite 結構 v"+r.schema+" · "+r.files+" 個檔案"),
+      element("p",r.legacy?"V1 備份 · 僅在試還原副本升級，原環境維持不變。":
+        "V2 備份 · 核對執行清單與交易紀錄，日曆版本 "+r.contracts.calendar+"。"),
       modelTable(["資料類別","目前環境","備份內容","筆數差額"],Object.entries(labels).map(([k,label])=>{
         const delta=r.counts[k]-r.current[k];
         return [label,num(r.current[k]),num(r.counts[k]),(delta>0?"+":"")+num(delta)];

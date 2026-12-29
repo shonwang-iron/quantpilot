@@ -127,7 +127,7 @@ def inspect(root, request):
     asset = report["asset"]
     if key != asset["market"]+"-"+asset["symbol"] or not report.get("research", {}).get("data"):
         raise ValueError("快照與指定標的不符或缺少來源資料")
-    return preview(report, target, providers.Client())[0]
+    return preview(report, target, providers.Client(approval=providers.policy.Approval(True)))[0]
 
 
 def apply(report, target, approval, client, stamp):

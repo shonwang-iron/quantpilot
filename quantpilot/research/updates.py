@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import urllib.request
+from ..infra import policy
 
 from . import ui_bundle
 
@@ -101,6 +102,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def online():
+    policy.Approval(True).require("updates", REMOTE)
     req = urllib.request.Request(REMOTE, headers={"User-Agent": "QuantPilot-UpdateCheck",
                                                  "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
     try:

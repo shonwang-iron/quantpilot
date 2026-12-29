@@ -4,6 +4,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 from ..quant import catalog
+from ..adapters.provider import Windows
+from ..infra import policy
 from ..quant.catalog import frozen
 from . import backtests, data_health, market, providers, quality, transfer
 from . import health_observations as obs, repair_sources as sources, verified_inputs
@@ -77,13 +79,14 @@ def strategy_checks(root, packet, request, check):
     return rows
 
 
-def reconcile(packet, plan, candidates, public, step, warnings):
+def reconcile(packet, plan, candidates, windows, step, warnings):
     region = packet["asset"]["market"]
     prices, problems = obs.price_index(packet)
     ordered = sorted(prices)
     original = market.evidence(packet["data"])
     selected, refs, reasons, conflicts = {}, {}, {}, {}
     calls = 0
+    requested = set()
     for block in sources.groups(plan["days"], region):
         try:
             left, right = sources.window(block, prices, ordered, region, original, packet["cutoff"])
@@ -92,18 +95,29 @@ def reconcile(packet, plan, candidates, public, step, warnings):
         except ValueError as exc:
             reasons.update(dict.fromkeys(block, str(exc)))
             continue
-        if public and any(not candidates[d] for d in block):
+        if windows and any(not candidates[d] for d in block):
             if calls >= sources.MAX_PUBLIC:
                 reasons.update(dict.fromkeys(block, "已達本次公開查詢上限，請另選區間確認"))
             else:
                 calls += 1
                 step("讀取公開區間", records=calls)
                 try:
-                    for row, ref in sources.public_rows(packet["asset"], providers.Client(), left, right):
+                    requested.update(block)
+
+                    def fetch():
+                        client = providers.Client(approval=windows.approval)
+                        return sources.public_rows(packet["asset"], client, left, right)
+
+                    def validate(row, ref):
+                        return sources.check(row, ref, left, right, region, datetime.now(timezone.utc))
+
+                    for row, ref in windows.fetch(left, right, fetch, validate):
                         if row["date"] in block:
                             candidates[row["date"]].append((row, ref))
-                except (ValueError, KeyError, IndexError, TypeError) as exc:
-                    warnings.append(block[0]+" 公開來源無法核對，"+str(exc)[:120])
+                except policy.RateLimited:
+                    raise
+                except (ValueError, KeyError, IndexError, TypeError):
+                    warnings.append(block[0]+" 公開來源無法核對，請檢查格式、權限及相鄰日線")
         now = datetime.now(timezone.utc)
         for day in block:
             valid = {}
@@ -128,7 +142,7 @@ def reconcile(packet, plan, candidates, public, step, warnings):
             reasons[day] = "同批有衝突，暫緩另存，請核對後重送"
         selected.clear()
         refs.clear()
-    return selected, refs, reasons, conflicts, calls
+    return selected, refs, reasons, conflicts, requested
 
 
 def amended(packet, selected, refs):
@@ -179,7 +193,10 @@ def process(root, folder, options, step):
     for row, ref in [*sources.file_sources(files, packet, wanted), *local]:
         candidates[row["date"]].append((row, ref))
     step("驗證")
-    selected, refs, reasons, conflicts, calls = reconcile(packet, plan, candidates, options["public"], step, warnings)
+    windows = (Windows(root, folder, packet["key"], plan["fingerprint"], policy.Approval(options["public"]))
+               if options["public"] else None)
+    selected, refs, reasons, conflicts, requested = reconcile(packet, plan, candidates, windows, step, warnings)
+    receipt = windows.prepare(requested) if requested and not conflicts else None
     now = datetime.now(timezone.utc)
     before = data_health.inspect(packet, request, now)
     if scope(packet, before, now)["days"] != plan["days"]:
@@ -203,7 +220,7 @@ def process(root, folder, options, step):
     for item, old in zip(strategies, prior):
         item["before"] = old["reason"]
     version = catalog.digest(updated) if selected or applied else None
-    result = dict(key=packet["key"], stamp=packet["stamp"], version=version, publicCalls=calls,
+    result = dict(key=packet["key"], stamp=packet["stamp"], version=version, publicCalls=windows.calls if windows else 0,
                   beforeInputs=before_inputs, afterInputs=after_inputs, applied=applied, skipped=skipped,
                   before=len(wanted), remaining=remaining, added=sorted(selected), evidence=refs,
                   reasons=reasons, conflicts=conflicts, warnings=warnings, strategies=strategies,
@@ -213,7 +230,10 @@ def process(root, folder, options, step):
                 conflicts=len(conflicts), added=len(selected)+len(applied),
                 outcome="conflict" if conflicts else "success" if version else "skipped")
 
-    def commit():
+    if receipt:
+        result["provider"] = receipt
+
+    def verify():
         for i, item in enumerate(options["files"]):
             if catalog.digest(transfer.load(folder / f"{i}.input")) != item["inputHash"]:
                 raise ValueError("指定檔案暫存在重驗時變動，請重新選檔")
@@ -222,7 +242,13 @@ def process(root, folder, options, step):
                 catalog.digest(entries)!=catalog.digest(verified_inputs.candidates(root,current,plan)) or
                 wanted and catalog.digest(local)!=catalog.digest(list(sources.local_sources(root,current,wanted,[])))):
             raise ValueError("來源在處理期間異動，請重新健檢")
-        if version:
-            freeze(root, updated, version)
 
-    return result, info, commit
+        def commit():
+            if version:
+                freeze(root, updated, version)
+            if receipt:
+                windows.save()
+
+        return commit
+
+    return result, info, verify

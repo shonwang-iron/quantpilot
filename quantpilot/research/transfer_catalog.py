@@ -7,6 +7,7 @@ import sqlite3
 import zlib
 
 from ..quant import catalog
+from ..infra import migration
 from ..quant.catalog import recovery
 from ..quant.tracking import journal
 
@@ -112,6 +113,7 @@ def validate(db, reports):
                 doc = json.loads(raw)
                 if not isinstance(doc,dict) or catalog.digest(doc)!=ident:
                     raise ValueError("凍結資料、回測或預測結果校驗失敗")
+        migration.verify_runs(con, reports)
         for asset, stamp in con.execute("SELECT asset,stamp FROM frozen_inputs"):
             if (asset,stamp) not in reports:
                 raise ValueError("凍結版本缺少對應研究報告")

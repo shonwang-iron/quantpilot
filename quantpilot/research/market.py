@@ -26,6 +26,12 @@ def history_only(rows, check):
     return rows if not check["blocks"] or check["blocks"] == [GAP] else []
 
 
+def bar(r, basis):
+    factor = r["adjusted"]/r["close"] if basis == "adjusted" else 1
+    ohlc = [r[k]*factor if positive(r.get(k)) else None for k in ("open", "high", "low", "close")]
+    return [r["date"], *ohlc, r.get("volume")]
+
+
 def price_window(rows, months, basis, ref, is_index=False):
     if months not in MONTHS or basis not in ("close", "adjusted"):
         raise ValueError("請選擇有效的期間與價格口徑")
@@ -37,12 +43,8 @@ def price_window(rows, months, basis, ref, is_index=False):
     end = date.fromisoformat(rows[-1]["date"])
     start = months_before(end, months).isoformat()
     i = next(j for j, r in enumerate(rows) if r["date"] >= start)
-    def bar(r):
-        factor = r["adjusted"]/r["close"] if basis == "adjusted" else 1
-        ohlc = [r[k]*factor if positive(r.get(k)) else None for k in ("open", "high", "low", "close")]
-        return [r["date"], *ohlc, r.get("volume")]
     return dict(result, start=start, end=end.isoformat(), partial=rows[0]["date"] > start,
-                rows=[bar(r) for r in rows[i:]],
+                rows=[bar(r, basis) for r in rows[i:]],
                 warmup=[[r["date"], r[basis]] for r in rows[max(0, i-WARMUP):i]],
                 actions=[a for a in ref.get("actions", []) if start <= a["date"] <= end.isoformat()])
 

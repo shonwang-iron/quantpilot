@@ -1,0 +1,80 @@
+"""Version-pinned daily rows using the same quality gate and OHLC transform as V1."""
+from datetime import datetime, timezone
+from hashlib import sha256
+import hmac
+import json
+
+from .contracts import Problem, Query, ZONES
+from ..domain import sessions
+from ..quant import catalog
+from ..research import market, workspace
+
+
+def snapshot(root, key, stamp, as_of):
+    path = root / key / stamp / "report.json"
+    page = path.with_name("dashboard.html")
+    if path.resolve() != path or page.resolve() != page or not path.is_file() or not page.is_file():
+        raise Problem("NOT_FOUND", "versions")
+    if as_of and datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc) > as_of:
+        raise Problem("SNAPSHOT_CHANGED", "asOf")
+    raw = path.read_bytes()
+    base = workspace.history_snapshot(json.loads(raw), key, technical=False)
+    return base, sha256(raw).hexdigest()
+
+
+def query(root, body, secret):
+    req = Query.parse(body)
+    records, sources, hashes = [], {}, {}
+    first, end = req.start.isoformat(), req.end.isoformat()
+    for key in req.symbols:
+        base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of)
+        asset, region = base["asset"], key[:2]
+        if asset["type"] == "指數" and req.basis != "raw":
+            raise Problem("UNSUPPORTED_BASIS", "basis")
+        bars = {r["date"]: r for r in base["rows"] if first <= r["date"] < end}
+        calendar = {day: state for day, state, *_ in sessions.schedule(region)
+                    if first <= day < end and state in ("開市", "半日市")}
+        for day in sorted(bars.keys() | calendar.keys()):
+            row = market.bar(bars[day], req.basis) if day in bars else None
+            records.append((day, key, calendar.get(day, "未知"), row))
+        sources[key] = dict(source=base["source"].get("source") or "研究快照日線",
+                            date=base["asof"], unit="點" if asset["type"] == "指數" else asset["currency"],
+                            zone=ZONES[region], sha256=hashes[key],
+                            calendarComplete=all(y in sessions.CALENDARS[region] for y in
+                                (req.start.year, (req.end-sessions.ONE).year)))
+    records.sort()
+    # The marker covers the last (session,symbol), filters and actual report bytes.
+    scope = catalog.digest([hashes, sessions.VERSION, {k: v for k, v in body.items() if k != "cursor"}])
+
+    def marker(pos):
+        key = catalog.encode([scope, pos, records[pos-1][:2]]).encode()
+        return str(pos)+"."+hmac.digest(secret, key, "sha256").hex()
+
+    offset = 0
+    if "cursor" in body:
+        cursor = body["cursor"]
+        if not isinstance(cursor, str) or not cursor.isascii() or len(cursor) > 80:
+            raise Problem(field="cursor")
+        try:
+            offset = int(cursor.partition(".")[0])
+        except ValueError:
+            raise Problem(field="cursor") from None
+        if not 0 < offset < len(records) or not hmac.compare_digest(marker(offset), cursor):
+            raise Problem("SNAPSHOT_CHANGED", "cursor")
+    page = records[offset:offset+req.limit]
+    after = offset + len(page)
+    data = dict(bars=[], missing=[], sessions=[])
+    for day, key, state, row in page:
+        data["sessions"].append([day, key, state])
+        if row is None:
+            data["missing"].append([day, key])
+        else:
+            data["bars"].append(dict(symbol=key, row=row))
+    warnings = [] if data["bars"] else ["NO_DATA"]
+    if data["missing"]:
+        warnings.append("MISSING_SESSIONS")
+    if any(not s["calendarComplete"] for s in sources.values()):
+        warnings.append("UNKNOWN_CALENDAR")
+    return dict(rev=req.rev, version=req.versions, status="ok" if data["bars"] else "empty",
+                data=data, warnings=warnings, meta=dict(sources=sources, calendar=sessions.VERSION,
+                basis=req.basis, nextCursor=marker(after) if after < len(records) else None))
