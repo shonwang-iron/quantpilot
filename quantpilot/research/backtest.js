@@ -158,6 +158,18 @@ const btPage=(()=>{
     const token=++requestId;
     const next=await api("open",{run});
     if(pendingSwitch||token!==requestId||pageKey()!=="backtest")return;
+    if(next.legacyOnly){
+      clearResult();
+      if(expected&&(next.legacyAsset!==expected.key||next.stamp!==expected.stamp||
+          (expected.version&&next.legacyVersion!==expected.version)))throw Error("指定回測與目前快照不符。");
+      btWorkflow.result(true,false);
+      const info=panel(next.legacyAsset+" · "+(next.title||"舊版回測"));
+      info.append(element("p","缺少原始設定或來源，僅供查閱，不納入排名。"),element("pre",JSON.stringify(next,null,2)));
+      el("result").replaceChildren(info);
+      status("已載入唯讀紀錄 "+run);
+      if(scroll)el("result").scrollIntoView({block:"start"});
+      return;
+    }
     const cfg=next.config,stamp=next.sources[0].stamp;
     if(expected&&(cfg.key!==expected.key||stamp!==expected.stamp||(expected.version&&expected.version!==cfg.version))){
       clearResult();desc=null;throw Error("指定回測不屬於目前標的或快照，請核對執行 ID。");

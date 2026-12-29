@@ -523,6 +523,12 @@ def saved(root, op, data):
                 raise ValueError()
         except (ValueError,zlib.error) as exc:
             raise ValueError("回測結果校驗失敗") from exc
+        if not (report.get("config") or {}).get("key") or not report.get("sources"):
+            if op == "teaching":
+                raise ValueError("舊版紀錄缺少設定或來源，無法建立教學案例")
+            asset, version = con.execute("SELECT asset,version FROM web_backtests WHERE run_id=?", (run,)).fetchone()
+            return dict(report, run=run, checksum=row[0], title=row[2], created=row[3],
+                        legacyOnly=True, legacyAsset=asset, legacyVersion=version)
         if op == "teaching":
             # The dashboard series ends at development. Never load holdout results.
             return {k: report[k] for k in ("bars", "config", "periodEnd")}
@@ -576,6 +582,8 @@ class Jobs:
                     or any(not isinstance(x,str) for x in runs) or len(set(runs))!=len(runs)):
                 raise ValueError("請選擇 2～6 份不同的回測紀錄")
             reports = [saved(self.root,"open",dict(run=k)) for k in runs]
+            if any(r.get("legacyOnly") for r in reports):
+                raise ValueError("舊版紀錄缺少設定或來源，僅供查閱，不納入排名")
             return comparison.grouped(reports) if op == "groups" else comparison.board(reports)
         if op == "describe":
             return describe(self.root, cfg)
