@@ -15,7 +15,9 @@ from ..quant.catalog import recovery
 from . import transfer_catalog as database, workspace
 from .releases import RELEASES
 
-FORMAT = "quantpilot.portable.v1"
+from ..infra import migration
+
+FORMAT = migration.FORMAT
 DB = "quant_output/catalog.sqlite3"
 PREFS = "browser.json"
 MANIFEST = "manifest.json"
@@ -30,7 +32,7 @@ ALLOWED = re.compile(rf"(?:last|watchlist|sources|settings)\.json|{KEY}/(?:state
 PREFERENCE = re.compile(rf"qp:theme|quantpilot\.hybrid-v1|qp:modes:v1:(?:etf|stock)|qp:draft:v1:/report/{KEY}/{STAMP}")
 EXCLUDED = [
     "不含環境變數、金鑰、登入憑證與私人連線設定。請在新電腦重新設定。",
-    "不含快取、備份、暫存檔、其他環境與未識別檔案。缺原始證據時須按來源授權重新取得。",
+    "不含快取、來源補件歷程、待續傳頁面、備份、暫存檔、其他環境與未識別檔案。缺原始證據時須按來源授權重新取得。",
     "資料僅供個人本機轉移，請核對來源使用限制，勿公開分享備份。",
 ]
 
@@ -177,7 +179,7 @@ def export(root, destination, browser=None):
         else:
             exclusions.append("未包含瀏覽器草稿、偏好和策略範本。需要時請在原瀏覽器另行勾選授權。")
         entries = [dict(path=n,size=(stage/n).stat().st_size,sha256=recovery.sha256(stage/n)) for n in names]
-        manifest = dict(format=FORMAT, created=created, app=RELEASES[0]["version"], schema=recovery.VERSION,
+        manifest = dict(format=FORMAT, contracts=migration.configuration(), created=created, app=RELEASES[0]["version"], schema=recovery.VERSION,
                         counts=counts, excluded=exclusions, files=entries)
         raw = catalog.encode(manifest).encode()
         if len(raw)>16*1024**2 or len(entries)>50000 or sum(e["size"] for e in entries)>MAX_TOTAL:
@@ -206,9 +208,7 @@ def manifest_of(archive):
     if archive.comment!=hashlib.sha256(raw).hexdigest().encode():
         raise ValueError("備份清單校驗不符")
     doc = json.loads(raw)
-    if doc["format"]!=FORMAT or doc["schema"]!=recovery.VERSION or doc["app"] not in {
-            r["version"] for r in RELEASES if r["version"]}:
-        raise ValueError("備份版本不相容，請先核對程式與結構版本")
+    migration.check(doc, {r["version"] for r in RELEASES if r["version"]})
     if (not datetime.fromisoformat(doc["created"]).tzinfo or not isinstance(doc["counts"],dict)
             or not isinstance(doc["excluded"],list) or not all(isinstance(x,str) for x in doc["excluded"])):
         raise ValueError("備份清單欄位無效")

@@ -126,6 +126,7 @@ macOS／Linux 使用 `python3 -m venv .venv` 建立環境，後續將 `.\.venv\S
 
 ## 開發與驗收
 
+- [V2 Phase 2 本機資料服務](docs/V2-LOCAL.md)說明批次行情、健檢續傳、來源版本與 V1 備份試還原。
 - [V2 Phase 0～1 對照資料與重播手冊](docs/V2-BASELINE.md)涵蓋六圖量測、MACD 版本、事件時點、日曆匯入、價格口徑和執行清單。
 
 - [研究介面與報告](quantpilot/research/) 和 [量化模組](quantpilot/quant/) 共用本機資料。[測試案例](tests/) 包含合成資料與暫存環境。

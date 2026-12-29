@@ -1,9 +1,7 @@
 """Manual, bounded public HTTPS reads. Resolve and validate each hop, then pin its address."""
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from ..infra.policy import RateLimited, retry_seconds
 import http.client
 import ipaddress
-import math
 import re
 import socket
 import ssl
@@ -14,12 +12,6 @@ from . import transfer_catalog
 
 MAX_BYTES = 5*1024**2
 SENSITIVE = re.compile(r"authorization|bearer|cookie|password|passwd|secret|token|signature|apikey|accesskey|privatekey|^key$|^sig$|^auth$")
-
-
-class RateLimited(ValueError):
-    def __init__(self, delay):
-        self.delay = delay
-        super().__init__(f"來源限流，至少等待 {delay} 秒後再手動測試")
 
 
 def credential_field(name):
@@ -72,15 +64,6 @@ def address(host):
     if not answers or any(not public(a[4][0]) for a in answers):
         raise ValueError("DNS 回傳非公開位址，已停止連線")
     return answers[0][4][0]
-
-
-def retry_seconds(value):
-    try:
-        if value and value.strip().isdigit():
-            return max(1,int(value.strip()[:10]))
-        return max(1, math.ceil((parsedate_to_datetime(value)-datetime.now(timezone.utc)).total_seconds()))
-    except (TypeError,AttributeError,ValueError,OverflowError):
-        return 60
 
 
 def request(parsed, ip, headers, deadline):

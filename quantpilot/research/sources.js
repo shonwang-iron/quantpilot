@@ -37,7 +37,7 @@ const sourceDesk=(()=>{
       const c=r.config;
       choices.push(new Option(c.name,r.id));
       rows.push([c.priority,c.name,c.market+" · "+state.kinds[c.kind],r.trust,r.enabled?(r.primary?"首選":"備援"):"未啟用",
-        r.status,r.successes+" / "+r.attempts,r.lastSuccess?new Date(r.lastSuccess).toLocaleString("zh-TW"):"—",
+        r.status+(r.receipt?" · "+r.receipt.versions.length+" 個內容版本":""),r.successes+" / "+r.attempts,r.lastSuccess?new Date(r.lastSuccess).toLocaleString("zh-TW"):"—",
         r.nextAllowed>Date.now()/1000?new Date(r.nextAllowed*1000).toLocaleString("zh-TW"):"—"]);
     }
     el("choice").replaceChildren(...choices);el("choice").value=id||"";

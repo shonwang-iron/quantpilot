@@ -149,15 +149,18 @@ def series(folder, months, basis, peer="", sector=""):
 
 @lru_cache(maxsize=8)
 def _history(path, modified):
-    report = json.loads(path.read_text(encoding="utf-8"))
+    return history_snapshot(json.loads(path.read_text(encoding="utf-8")), path.parent.parent.name)
+
+
+def history_snapshot(report, key, *, technical=True):
     asset = report["asset"]
-    if asset["market"] + "-" + asset["symbol"] != path.parent.parent.name:
+    if asset["market"] + "-" + asset["symbol"] != key:
         raise ValueError("報告代號不符")
     data = report.get("research", {}).get("data", {})
     prices, bench, check = assess(asset, data, report.get("errors", []), date.fromisoformat(report["date"]))
     rows = market.history_only(prices, check)
     eligible = availability.known(data, check["date"] or report["date"], asset["market"])
-    line = technicals.timeline(rows, report.get("events", []), eligible, asset["market"])
+    line = technicals.timeline(rows, report.get("events", []), eligible, asset["market"]) if technical else []
     return dict(asof=report["date"], asset=asset, rows=rows, source=market.evidence(data), line=line, bench=bench,
                 fund=data.get("fund", {}),
                 inputs=data.get("inputs", {}),

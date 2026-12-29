@@ -4,6 +4,7 @@ import json
 import os
 import urllib.parse
 import urllib.request
+from ..infra import policy
 from datetime import date
 
 from .providers import evidence
@@ -158,7 +159,8 @@ calendar 僅列已公告的未來日期。fund_details 僅列基金官方揭露�
     req = urllib.request.Request("https://api.openai.com/v1/responses",
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=360) as response:
+    policy.Approval(True, paid=True).require("ai", req.full_url, paid=True)
+    with policy.open_request(req, timeout=360) as response:
         payload = json.load(response)
     if payload.get("status") != "completed":
         raise ValueError("AI 研究未完成：" + str(payload.get("status")))

@@ -8,6 +8,8 @@ import time
 import uuid
 
 from ..quant import catalog
+from ..application import jobs as job_files
+from ..infra import policy
 from . import gap_repair, task_steps, transfer, transfer_catalog
 
 LIMIT = 32 * 1024**2
@@ -152,7 +154,7 @@ class TaskCenter:
                                ("、Yahoo Finance" if public else ""), start=plan["start"], end=plan["end"])
         return job
 
-    def exchange(self, data):
+    def exchange(self, data, *, identity=None, action=None):
         with self.lock:
             op = data.get("op")
             if op == "list":
@@ -171,7 +173,7 @@ class TaskCenter:
             if op in ("start", "import", "repair"):
                 if self.current:
                     raise ValueError("已有執行中任務，請先暫停或等待結束")
-                folder = self.folder(uuid.uuid4().hex)
+                folder = self.folder(identity[0] if identity else uuid.uuid4().hex)
                 folder.mkdir(parents=True)
                 try:
                     job = self.repair(folder, data) if op == "repair" else prepare(folder, data)
@@ -180,8 +182,12 @@ class TaskCenter:
                         path.unlink()
                     folder.rmdir()
                     raise
+                if identity:
+                    job["requestDigest"] = identity[1]
                 return self.launch(job, op)
             job = self.read(data.get("id"))
+            if action:
+                job.setdefault("actions", []).append(action)
             if op == "status":
                 return self.view(job)
             if op == "result":
@@ -204,6 +210,9 @@ class TaskCenter:
                 return self.view(job)
             if op == "cancel" and job["state"] in ("paused", "interrupted"):
                 job["state"] = "cancelled"
+                folder = self.folder(job["id"])
+                job_files.cleanup(folder, job)
+                (folder / "pages.pending").unlink(missing_ok=True)
                 self.event(job, "cancelled")
                 self.save(job)
                 return self.view(job)
@@ -218,11 +227,14 @@ class TaskCenter:
                 failed = [r for r in job["items"] if r["outcome"] == "failed" and r["retries"] < RETRIES]
                 if failed:
                     for r in failed:
+                        r.pop("retryAfter", None)
                         r.update(outcome=None, error="", stage="掃描", retries=r["retries"]+1)
                     return self.launch(job, op)
             raise ValueError("目前狀態無法執行此操作，或已達重試上限")
 
     def launch(self, job, op):
+        if op in ("resume", "retry"):
+            job_files.cleanup(self.folder(job["id"]), job)
         job.update(state="running", error="")
         self.event(job, op)
         self.save(job)
@@ -272,7 +284,7 @@ class TaskCenter:
             raise ValueError("暫存重驗失敗")
         if job["kind"] == "repair":
             # The worker performs the final write under the same lock as cancellation.
-            return dict(info, digest=digest, commit=verify)
+            return dict(info, digest=digest, commit=verify())
         verify()
         return dict(info, digest=digest)
 
@@ -283,9 +295,11 @@ class TaskCenter:
                 return self.process(job, i)
             except Stopped:
                 raise
+            except policy.RateLimited as exc:
+                return dict(outcome="failed", error=str(exc), retryAfter=exc.delay)
             except OSError as exc:
                 if (exc.errno in (errno.EAGAIN, errno.EBUSY) or getattr(exc, "winerror", None) in (32, 33)
-                        or getattr(exc, "code", None) == 429) and row["retries"] < RETRIES:
+                        or (row["stage"] == "讀取公開區間" and isinstance(exc, (TimeoutError, ConnectionError)))) and row["retries"] < RETRIES:
                     wait = 2**row["retries"]
                     self.step(job, i, "等待重試", retries=row["retries"]+1, error=f"來源忙碌，等待 {wait} 秒")
                     with self.lock:
@@ -359,6 +373,9 @@ class TaskCenter:
                     job["state"] = "paused" if job["state"] == "pausing" else "interrupted"
                 self.event(job, job["state"])
                 try:
+                    job_files.cleanup(self.folder(job["id"]), job)
+                    if job["state"] == "cancelled" or all(r["outcome"] and r["outcome"] != "failed" for r in job["items"]):
+                        (self.folder(job["id"]) / "pages.pending").unlink(missing_ok=True)
                     self.save(job)
                 except OSError:
                     # The previous atomic manifest stays recoverable as interrupted.

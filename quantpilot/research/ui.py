@@ -25,6 +25,8 @@ from urllib.parse import parse_qs, urlsplit
 from . import academy, academy_cases, academy_tutor, analytics, backtests, completion, data_health, decision, events, history, industry, lab, manual, quality, refresh, render, tracking, workspace
 from . import data_tasks, maintenance, paper, portable, source_manager, standard_import, task_cleanup, transfer, universe, updates
 from ..quant.catalog import path as catalog_path, recovery
+from ..api.v2 import LocalAPI
+from ..infra import policy
 from .cli import approve
 from .thesis import latest_stamp
 from .ui_bundle import Bundle, FILES, PORT, existing_service
@@ -134,13 +136,15 @@ class Jobs:
         elif retry:
             args.extend(["--retry-source", retry[0], "--from-stamp", retry[1]])
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        if not use_ai:
+            env.pop("OPENAI_API_KEY", None)
         for i, task in enumerate(self.tasks, 1):
             with self.lock:
                 if self.cancelled:
                     break
                 task["state"] = "running"
                 self.query = task["query"]
-                self.lines.append(f"[{i}/{len(self.tasks)}] {self.query}　開始研究")
+                self.lines.append(f"[{i}/{len(self.tasks)}] 開始研究")
             try:
                 with self.lock:
                     if self.cancelled:
@@ -152,14 +156,15 @@ class Jobs:
                 with process.stdout:
                     for line in process.stdout:
                         with self.lock:
-                            self.lines.append(line.rstrip()[:2000])
+                            if message := policy.progress(line):
+                                self.lines.append(message)
                             if line.startswith("部分來源無法取得"):
                                 task["limited"] = True
                 code = process.wait()
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError):
                 code = -1
                 with self.lock:
-                    self.lines.append(str(exc))
+                    self.lines.append("研究子程序無法啟動或讀取")
                     if self.process is not None and self.process.poll() is None:
                         self.process.kill()
                         self.process.wait()
@@ -167,7 +172,7 @@ class Jobs:
                 self.process = None
                 task["state"] = "cancelled" if self.cancelled else "failed" if code else "done"
                 if code and not self.cancelled:
-                    self.lines.append(f"{self.query} 研究失敗，結束碼 {code}")
+                    self.lines.append(f"研究失敗，結束碼 {code}")
                 self.revision += 1
         with self.lock:
             for task in self.tasks:
@@ -283,12 +288,14 @@ class Server(ThreadingHTTPServer):
         self.classroom = academy_cases.Classroom()
         self.source_lock = threading.Lock()
         self.update_lock = threading.Lock()
+        self.tutor_lock = threading.Lock()
         self.jobs = Jobs(self.root)
         self.backtests = backtests.Jobs(self.root)
         self.token = secrets.token_urlsafe(32)
         self.operation_lock = threading.Lock()
         self.lab_lock = threading.Lock()
         self.restart_requested = False
+        self.api_v2 = LocalAPI(self)
         try:
             self.bundle = Bundle(self.token, self.environments.active)
         except Exception:
@@ -333,6 +340,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def do_GET(self):
+        if self.path.startswith("/api/v2/"):
+            return self.json(*self.server.api_v2.handle(self, self.path))
         if not self.allowed_host():
             return self.json(403, {"error": "主機不允許"})
         path = urlsplit(self.path).path
@@ -424,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
         op = data.get("op")
         if op=="status":
             return self.json(200, env.status())
-        if server.source_lock.locked():
+        if server.source_lock.locked() or server.update_lock.locked() or server.tutor_lock.locked():
             return self.json(409, {"error":"請先等待來源操作完成"})
         if server.jobs.status()["phase"]=="running" or server.lab_lock.locked() or server.backtests.running() or server.data_tasks.running():
             return self.json(409, {"error":"請等待研究、回測、資料任務與研究工具結束"})
@@ -445,6 +454,7 @@ class Handler(BaseHTTPRequestHandler):
             server.jobs, server.backtests = jobs, tests
             server.data_tasks = data_tasks.TaskCenter(root)
             server.sources = source_manager.SourceManager(root)
+            server.api_v2 = LocalAPI(server)
             server.cleanup = task_cleanup.Cleanup()
             server.classroom = academy_cases.Classroom()
             return self.json(200, result)
@@ -490,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200,result)
 
     def do_POST(self):
+        if self.path.startswith("/api/v2/"):
+            return self.json(*self.server.api_v2.handle(self, self.path))
         token = self.headers.get("X-Quantpilot-Token", "")
         origin = self.headers.get("Origin")
         try:
@@ -517,8 +529,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("請求格式無效")
             if path == "/api/updates":
-                if not self.server.update_lock.acquire(blocking=False):
-                    return self.json(409, {"error": "正在檢查版本，請稍候"})
+                with self.server.operation_lock:
+                    if not self.server.update_lock.acquire(blocking=False):
+                        return self.json(409, {"error": "正在檢查版本，請稍候"})
                 try:
                     if token != self.server.token or self.server.restart_requested:
                         return self.json(409, {"error": "環境已變更，請重新載入"})
@@ -530,8 +543,14 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.operation_lock:
                     if token != self.server.token or self.server.restart_requested:
                         return self.json(409, {"error": "環境已變更，請重新載入"})
+                    if self.server.tutor_lock.locked():
+                        return self.json(409, {"error":"教學解說進行中"})
                     packet = academy_tutor.approve(self.server.classroom, data)
-                return self.json(200, academy_tutor.explain(*packet))
+                    self.server.tutor_lock.acquire()
+                try:
+                    return self.json(200, academy_tutor.explain(*packet))
+                finally:
+                    self.server.tutor_lock.release()
             if path == "/api/sources":
                 # A manual HTTP test should not block polling or other page navigation.
                 with self.server.operation_lock:
@@ -561,7 +580,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/lab" and data.get("task") != "environment":
                     lab.options(data)
                 with self.server.operation_lock:
-                    if token!=self.server.token or self.server.restart_requested or not self.server.lab_lock.acquire(blocking=False):
+                    if (token!=self.server.token or self.server.restart_requested or self.server.data_tasks.running()
+                            or not self.server.lab_lock.acquire(blocking=False)):
                         return self.json(409, {"error": "研究工具忙碌中，請稍後再試"})
                 try:
                     if path == "/api/history/preview":
@@ -572,6 +592,14 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.operation_lock:
                 if token!=self.server.token or self.server.restart_requested:
                     return self.json(409, {"error": "服務或環境已變更，請重新載入"})
+                launching = (path in ("/api/run", "/api/batch", "/api/retry-source", "/api/history/apply")
+                             or path == "/api/backtest" and data.get("op") == "start")
+                if launching and self.server.data_tasks.running():
+                    return self.json(409, {"error":"請先等資料任務完成或取消"})
+                if path == "/api/data-tasks" and data.get("op") in ("start","repair","import","resume","retry"):
+                    if (self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked()
+                            or self.server.backtests.running()):
+                        return self.json(409, {"error":"請等研究、回測與研究工具結束"})
                 if path=="/api/maintenance":
                     return self.json(200, self.maintain(data))
                 if path=="/api/imports":
@@ -656,7 +684,8 @@ class Handler(BaseHTTPRequestHandler):
                     except sqlite3.Error as exc:
                         raise ValueError("研究目錄無法讀取或校驗失敗") from exc
                 if path == "/api/restart":
-                    if self.server.source_lock.locked():
+                    if (self.server.source_lock.locked() or self.server.tutor_lock.locked()
+                            or self.server.update_lock.locked()):
                         return self.json(409, {"error":"請等待來源操作完成"})
                     if self.server.jobs.status()["phase"] == "running" or self.server.lab_lock.locked() or self.server.backtests.running():
                         return self.json(409, {"error": "請等研究完成後再重新啟動服務"})

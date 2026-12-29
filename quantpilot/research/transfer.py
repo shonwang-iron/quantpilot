@@ -8,6 +8,7 @@ import uuid
 from zipfile import ZipFile
 
 from ..quant import catalog
+from ..infra import migration
 from ..quant.catalog import recovery
 from . import availability, data_health, event_inputs, market, portable, quality, refresh, transfer_catalog, workspace
 from .health_observations import KINDS, day_of
@@ -85,6 +86,8 @@ class Environments:
                 local["assets"] = len({n.split("/")[1] for n in existing if n.endswith("/report.json")})
                 local["watchlist"] = len(workspace.watchlist(self.root))
                 return dict(current=local,created=doc["created"],app=doc["app"],schema=doc["schema"],signature=signature,
+                            format=doc["format"], targetSchema=recovery.VERSION,
+                            legacy=doc["format"] == migration.LEGACY, contracts=doc.get("contracts"),
                             counts=doc["counts"],excluded=doc["excluded"],size=total,required=required,free=free,
                             browser=portable.PREFS in archive.namelist(),files=len(doc["files"]),
                             added=len(incoming.keys()-existing.keys()),onlyHere=len(existing.keys()-incoming.keys()),
@@ -97,13 +100,19 @@ class Environments:
                 stage = Path(temp)/"trial"
                 (stage/"research_output").mkdir(parents=True)
                 portable.check_files(archive,doc,stage)
+                migration.upgrade_copy(stage, portable.DB, doc)
                 reports, counts = portable.verify_reports(stage/"research_output")
                 counts.update(transfer_catalog.validate(stage/portable.DB,reports))
-                if counts!=doc["counts"]:
+                expected = dict(doc["counts"])
+                if doc["schema"] == 4:
+                    expected.setdefault("forward_log", 0)
+                if counts!=expected:
                     raise ValueError("資料筆數與清單不符")
                 if (stage/portable.PREFS).exists():
                     portable.preferences(load(stage/portable.PREFS))
-                write_atomic(stage/"verified.json",dict(id=ident,used=False,created=doc["created"],manifest=doc))
+                upgraded = migration.trial_manifest(stage, dict(doc, counts=counts), portable.DB)
+                write_atomic(stage/"verified.json",dict(id=ident,used=False,created=doc["created"],
+                             manifest=upgraded, signature=catalog.digest(upgraded), original=signature))
                 stage.rename(self.base/ident)
             return dict(id=ident,counts=counts,root=str(self.resolve(ident)))
 
@@ -117,6 +126,8 @@ class Environments:
             folder = root.parent
             meta = load(folder/"verified.json")
             if not meta["used"]:
+                if "signature" in meta and meta["signature"] != catalog.digest(meta["manifest"]):
+                    raise ValueError("試還原清單已變更")
                 expected = {f["path"]:f["sha256"] for f in meta["manifest"]["files"]}
                 actual = {p.relative_to(folder).as_posix() for p in folder.rglob("*")
                           if p.is_file() and p!=folder/"verified.json"}

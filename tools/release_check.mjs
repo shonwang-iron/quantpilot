@@ -138,6 +138,20 @@ async function verifyAcademy(){
 async function verifyCharts(){
   await call("Page.navigate",{url:"http://127.0.0.1:"+chartPort+"/#dashboard?key=TW-2330"});
   await until("document.querySelectorAll('#db-list button').length===19");
+  // Compare a real V1 row with V2 through the same loopback session.
+  const parity=await ev(`(async()=>{
+    const key="TW-2330";
+    const {stamp}=(await (await fetch("/api/reports")).json()).find(r=>r.key===key);
+    const v1=await (await fetch("/api/series/"+key+"/"+stamp+"?months=60&basis=close")).json();
+    const row=v1.rows.at(-1);
+    const end=new Date(Date.parse(row[0]+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+    const v2=await (await fetch("/api/v2/market/query",{method:"POST",
+      headers:{"Content-Type":"application/json","X-Quantpilot-Token":token},
+      body:JSON.stringify({symbols:[key],versions:{[key]:stamp},interval:"1d",basis:"raw",
+        range:{from:row[0],toExclusive:end}})})).json();
+    return [row,v2.data?.bars?.[0]?.row];
+  })()`);
+  assert.deepEqual(parity[0],parity[1],"V1/V2 daily price parity");
   await ev(`window.q=s=>document.querySelector(s);
     const create=URL.createObjectURL;
     URL.createObjectURL=function(blob){window.downloaded=blob;return create.call(this,blob)};

@@ -38,9 +38,9 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("content",batch)
 
     def test_fetch_stats_exclude_cache_secrets_and_empty_responses(self):
-        client = providers.Client()
-        url = "https://example.org/secret?key=private"
-        with patch.object(providers.urllib.request, "urlopen") as get:
+        client = providers.Client(approval=providers.policy.Approval(True))
+        url = "https://www.twse.com.tw/secret?key=private"
+        with patch.object(providers.policy, "open_request") as get:
             get.return_value.__enter__.return_value.read.side_effect = [b"ok", b"", OSError()]
             client.get(url)
             client.get(url)
@@ -48,7 +48,7 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 client.get(url + "3")
             self.assertEqual(get.call_count, 3)
-        row = client.fetch_stats["example.org"]
+        row = client.fetch_stats["www.twse.com.tw"]
         self.assertEqual((row["attempts"], row["received"]), (3, 1))
         self.assertTrue(row["lastReceived"])
         self.assertNotIn("secret", str(client.fetch_stats))
