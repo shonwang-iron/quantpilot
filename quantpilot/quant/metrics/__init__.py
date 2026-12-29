@@ -79,6 +79,8 @@ def compute(result, base, cfg):
     rows, other = result["equity"], base["equity"]
     if [(r["date"],r["deposit"]) for r in rows] != [(r["date"],r["deposit"]) for r in other]:
         raise ValueError("策略與基準入金或交易日不一致")
+    if result["asset"]["currency"] != base["asset"]["currency"]:
+        raise ValueError("策略與基準幣別不一致")
     daily, bench = returns(rows), returns(other)
     rf = (1+float(cfg.get("riskFree",0))/100)**(1/YEAR)-1
     mar = (1+float(cfg.get("mar",0))/100)**(1/YEAR)-1
@@ -129,6 +131,12 @@ def compute(result, base, cfg):
     add("trades","完整交易次數",count,"次")
     add("days","平均持有時間",mean(t for _,t in trades) if count else None,"日","尚未完整平倉")
     add("cost","總交易成本",float(summary["costs"]),result["asset"]["currency"])
+    audit = result.get("reconciliation")
+    if audit:
+        add("turnover", "雙邊換手率", float(audit["turnoverPct"]) if audit["turnoverPct"] is not None else None,
+            "%", "平均權益非正")
+        for key, label in (("fee","手續費"), ("tax","交易稅"), ("slippage","滑價")):
+            add(key, label, float(audit[key]), result["asset"]["currency"])
     add("usage","資金使用率",100*mean(usage) if usage else None,"%")
     add("streak","最長連續虧損",longest if count else None,"次","尚未完整平倉")
     add("recovery","最大回撤恢復時間",recovery(rows),"日","截至期末尚未恢復")

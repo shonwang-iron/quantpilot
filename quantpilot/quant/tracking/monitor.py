@@ -39,10 +39,11 @@ def comparison(entries):
     cohorts = defaultdict(list)
     for (key, origin, target), group in origins.items():
         roster = tuple(sorted({(e["original"]["model"], e["original"]["version"]) for e in group}))
-        cohorts[key, roster].append((origin, target, group))
+        releases = tuple(sorted(e["original"].get("modelRelease","legacy") for e in group))
+        cohorts[key, roster, releases].append((origin, target, group))
     minimum = evaluation.MIN_TEST
     results = []
-    for (key, roster), dates in sorted(cohorts.items(), key=lambda item: str(item[0])):
+    for (key, roster, releases), dates in sorted(cohorts.items(), key=lambda item: str(item[0])):
         models = [k for k, _ in roster]
         samples = {k: [] for k in models}
         pairs, skips = [], Counter()
@@ -82,7 +83,7 @@ def comparison(entries):
         results.append(dict(key=key[0],assetType=key[1],regime=key[2],calendar=key[3],unit=key[4],
                             length=key[5],basis=key[6],currency=key[7],calendarDigest=key[8],
                             models=[dict(model=k,method=names[k],version=v) for k,v in roster],
-                            total=len(dates),n=n,remaining=max(0,minimum-n),skipped=dict(skips),
+                            releases=list(releases),total=len(dates),n=n,remaining=max(0,minimum-n),skipped=dict(skips),
                             pairs=pairs,rankings=rankings))
     return dict(minimum=minimum,groups=results)
 
@@ -96,9 +97,9 @@ def assessment(entries):
         if f["model"] == "median":
             medians[key, f["origin"], f["target"]].append(e)
         else:
-            groups[key, f["model"], f["version"]].append(e)
+            groups[key, f["model"], f["version"], f.get("modelRelease")].append(e)
     result = []
-    for (key, model, version), group in groups.items():
+    for (key, model, version, release), group in groups.items():
         samples, baseline, ids, skips = [], {}, [], Counter()
         base_version = None
         for entry in sorted(group, key=lambda e: e["original"]["origin"]):
@@ -127,7 +128,7 @@ def assessment(entries):
             baseline[f["origin"]] = dict(b, **other)
             ids.append([f["id"], outcome["id"], b["id"], other["id"]])
         rolling = walk.monitor(samples,baseline)
-        result.append(dict(model=model, method=group[0]["original"]["method"], version=version,
+        result.append(dict(model=model, modelRelease=release, method=group[0]["original"]["method"], version=version,
                            assetType=key[1], regime=key[2], calendar=key[3], unit=key[4], length=key[5],
                            basis=key[6], benchmark=base_version, n=len(samples), skipped=dict(skips),
                            modelStats=metrics(samples), baseStats=metrics(list(baseline.values())),

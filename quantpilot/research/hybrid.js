@@ -125,8 +125,11 @@ const hybridUI=(()=>{
       if(!select.value)return;
       select.disabled=true;note.textContent="正在核對兩份回測…";
       try{
-        const both=await request("/api/backtest",{op:"compare",runs:[doc.run,select.value]});
-        area.replaceChildren(table(both,doc.run));note.textContent="已合併兩份紀錄。匯出仍以本次回測為準。";
+        const groups=await request("/api/backtest",{op:"groups",runs:[doc.run,select.value]});
+        area.replaceChildren(...groups.flatMap(g=>[
+          element("h4","基準 "+g.benchmark+" · "+g.profile+" · "+g.start+" ～ "+g.end+" · "+g.basis.slice(0,12)),
+          table(g,doc.run)]));
+        note.textContent=(groups.length>1?"口徑不同，已分組，各組獨立排名。":"已合併兩份紀錄。")+"匯出仍以本次回測為準。";
       }catch(e){note.textContent=e.message+"。下方保留本次排名。";}
       finally{select.disabled=false;}
     };

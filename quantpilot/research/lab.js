@@ -16,7 +16,7 @@ function labReset(){
       test:"開盤前彙整新聞，均分高於 0.2 才在下一交易日開盤模擬買入，持有一個交易日。"}[task]);
 }
 function labBusy(busy){
-  for(const key of ["source","engine","task","news","start","check","cost"]) $("lab-"+key).disabled=busy;
+  for(const key of ["source","engine","task","news","start","check","cost","profiles"]) $("lab-"+key).disabled=busy;
 }
 async function labCheck(){
   const env=$("lab-env");
@@ -45,7 +45,7 @@ function labExperiment(d){
   const x=d.experiment;
   const box=panel(labTasks[d.task]+(d.demo?" · 合成示範":""));
   if(!x){box.append(labNote(d.limitation,true));return box;}
-  box.append(labNote(x.start.slice(0,10)+" ～ "+x.end.slice(0,10)+" · 單邊成本 "+num(d.cost)+" 基點 · 僅供歷史比較"));
+  box.append(labNote(x.executionProfile+" · "+x.start.slice(0,10)+" ～ "+x.end.slice(0,10)+" · 單邊成本 "+num(d.cost)+" 基點 · 僅供歷史比較"));
   if(x.methods){
     const methods={sentiment_only:"情緒",words_only:"文字",combined:"情緒＋文字",historical_mean:"歷史平均",long_every_period:"每期持有",cash:"現金"};
     box.append(labNote("每次至少用 "+x.train+" 期已結束的資料訓練，共驗證 "+x.test+" 個含新聞交易日。預估報酬高於來回成本加 0.1% 才進場。"),
@@ -61,6 +61,38 @@ function labExperiment(d){
   box.append(labNote("使用日線與假設成交時點，未模擬滑價、流動性或停牌。歷史結果不保證未來表現。"));
   return box;
 }
+function labDownload(label,data,file){
+  return button(label,()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download=file+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+}
+function labValidation(d){
+  const v=d.validation,b=panel("人工標註 · 時間外測試"+(d.demo?"（獨立合成標註集）":""));
+  b.append(labNote("依 UTC 可用日切分，合併同文或同網址。訓練 "+v.training+" 筆 · 測試 "+v.test+" 筆 · 起日 "+(v.frozen.testFromUTC||"—")),
+    labNote("中文優先依漢字辨識。F1 與召回率只計已判讀資料，請同時核對覆蓋率。"));
+  for(const note of v.warnings)b.append(labNote(note,true));
+  if(v.metrics.length)b.append(modelTable(["語言","方法","樣本","覆蓋率","Macro F1","召回率（正／中／負）"],
+    v.metrics.map(m=>[m.language,labEngines[m.method]||m.method,m.total,labPct(m.coverage),m.scores?num(m.scores.macro_f1):"—",
+      Object.keys(labLabels).map(k=>labPct(m.scores?.per_class[k].recall)).join(" / ")])));
+  b.append(labDownload("下載標註、切分與驗證結果",v,d.key+"-"+v.digest.slice(0,12)));
+  return b;
+}
+async function labProfiles(){
+  const out=$("lab-results");
+  labBusy(true);
+  try{
+    const d=await request("/api/lab",{task:"profiles"});
+    const b=panel("舊版 CLI · 固定合成範例");
+    b.append(labNote("新聞區間按來回扣費，訊號於收盤截點對齊後次棒開盤成交。完整交割請至策略回測。各模式分開檢視。"));
+    for(const p of d.profiles)b.append(element("h4",p.executionProfile),
+      labNote(p.checksum?"輸入與結果校驗碼 "+p.checksum:p.warnings.join(" ")),
+      labDownload("下載設定與原始結果",p,p.executionProfile));
+    out.replaceChildren(b);
+  }catch(e){out.replaceChildren(labNote(e.message,true));}
+  finally{labBusy(false);}
+}
 function labResults(d){
   const out=$("lab-results"), box=panel((d.demo?"合成示範":d.key)+" · "+labEngines[d.engine]);
   const counts=element("div",undefined,"lab-tags");
@@ -68,9 +100,9 @@ function labResults(d){
   counts.append(element("span","平均情緒 "+num(d.average)+"（−1 ～ 1）","ok"));
   box.append(counts,labNote((d.snapshots?d.snapshots+" 份快照 · ":"")+"輸入 "+d.input+" 筆 · 格式或時間無效 "+d.rejected+" · 重複 "+d.duplicates+" · 截止後 "+d.future+" · 無法判讀 "+d.unscored+" · 納入 "+d.scored));
   if(!d.scored) box.append(labNote("目前引擎無法判讀這批文字，請切換引擎或提供其他資料。",true));
-  if(d.evaluation) box.append(labNote("具人工標籤 "+d.evaluation.samples+" 筆 · 準確率 "+labPct(d.evaluation.accuracy)+" · Macro F1 "+num(d.evaluation.macro_f1)));
+  if(d.evaluation) box.append(labNote("全樣本預覽 · 具人工標籤 "+d.evaluation.samples+" 筆 · 準確率 "+labPct(d.evaluation.accuracy)+" · Macro F1 "+num(d.evaluation.macro_f1)));
   box.append(labNote("僅反映樣本文字傾向，無法直接推論股價漲跌。"));
-  out.replaceChildren(box);
+  out.replaceChildren(box,labValidation(d));
   if(d.task!=="sentiment") out.append(labExperiment(d));
   const samples=panel("新聞明細");
   samples.append(button("下載清洗後新聞（JSONL）",()=>{
@@ -120,6 +152,8 @@ function drawLab(){
   $("lab-news").addEventListener("input",()=>labDrafts.set(source.value,$("lab-news").value));
   for(const id of ["engine","task","cost","news"])$("lab-"+id).oninput=labReset;
   $("lab-cost").required=true;
+  const examples=button("核對舊版 CLI 範例",labProfiles);
+  examples.id="lab-profiles";$("lab-start").after(examples);
   $("lab-start").onclick=labRun;$("lab-check").onclick=labCheck;
   labReset();labCheck();
 }

@@ -28,7 +28,7 @@ PACKAGES = {
 GROUPS = {"nlp": ("snownlp", "vaderSentiment"), "ridge": ("numpy", "scipy", "scikit-learn"),
           "test": ("backtesting", "pandas"), "deep": ("torch", "transformers"), "rl": ("torch", "numpy")}
 ENGINES = ("rules", "lexicon", "nlp", "deep")
-TASKS = ("sentiment", "ridge", "test")
+TASKS = ("sentiment", "ridge", "test", "profiles")
 
 
 def local_model():
@@ -251,7 +251,7 @@ def experiment(rows, report, task, cost):
             raise ValueError(f"僅有 {len(active)} 個含新聞交易日，至少需 {minimum+1} 日才能逐期驗證。")
         first = active[max(minimum, len(active)-60)]["period"]["_entry"]
         result = feature_strategy.backtest(active, first, min_train=minimum, cost_bps=cost)
-        return dict(methods=result["methods"], test=len(result["decisions"]), train=minimum,
+        return dict(executionProfile="ridge.periods", methods=result["methods"], test=len(result["decisions"]), train=minimum,
                     start=result["decisions"][0]["entry_at"], end=result["decisions"][-1]["exit_at"])
     # The old backtest enters on the next bar. Defer any intraday story until the next session.
     import pandas as pd
@@ -262,11 +262,15 @@ def experiment(rows, report, task, cost):
     if not aligned["NewsCount"].iloc[1:-2].sum():
         raise ValueError("新聞落在暖機期或行情尾端，缺少足夠的後續開盤資料。")
     result, _, _ = backtest.run_backtest(aligned, cost_bps=cost)
-    return dict(metrics=result["metrics"], alignment=audit, start=bars[0]["open_at"], end=bars[-1]["open_at"])
+    return dict(executionProfile="next_bar_open.pre_open", metrics=result["metrics"], alignment=audit, start=bars[0]["open_at"], end=bars[-1]["open_at"])
 
 
 def analyse(root, payload):
     engine, task, cost = options(payload)
+    from . import lab_validation
+    if task == "profiles":
+        from ..adapters import legacy
+        return legacy.examples(PROJECT/"examples")
     raw, report, key, cutoff, snapshots = dataset(root, payload)
     rows, stats = news_data.preprocess(raw, cutoff=cutoff)
     limit = 150 if engine == "deep" else 1500
@@ -281,6 +285,13 @@ def analyse(root, payload):
                   distribution=dict(Counter(r["prediction"]["label"] for r in scored)),
                   average=mean(r["score"] for r in scored) if scored else None, evaluation=metrics,
                   rows=scored, cleaned=rows)
+    labelled = rows
+    if report is None:
+        labelled, _ = news_data.preprocess(sum((news_data.read_records(PROJECT/"examples"/file)
+                                                for file in ("train_demo.csv", "news_demo.csv")), []))
+    predictions = {name: scored if name == engine and labelled is rows else classify(labelled, name)[0]
+                   for name in dict.fromkeys(("rules", "lexicon", engine))}
+    result["validation"] = lab_validation.evaluate(labelled, predictions)
     if task != "sentiment":
         try:
             result["experiment"] = experiment(scored, report, task, cost)

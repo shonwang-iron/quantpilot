@@ -92,7 +92,13 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(workspace.summary(env.root/KEY/STAMP)["type"],"股票")
         self.assertTrue((env.root/KEY/STAMP/"manual-test.json").is_file())
         self.assertEqual(event_inputs.read(env.root,KEY)[0]["key"],KEY)
-        self.assertEqual(backtests.saved(env.root,"open",dict(run=run))["title"],"WAL")
+        legacy = backtests.saved(env.root,"open",dict(run=run))
+        self.assertEqual(legacy["title"],"WAL")
+        self.assertTrue(legacy["legacyOnly"])
+        self.assertEqual(legacy["legacyVersion"],version)
+        self.assertNotIn("family",legacy)
+        with self.assertRaisesRegex(ValueError,"舊版紀錄"):
+            backtests.saved(env.root,"teaching",dict(run=run))
         with recovery.reader(catalog.path(env.root)) as con:
             self.assertEqual(frozen.read(con,version),obj)
             self.assertEqual(recovery.version(con),recovery.VERSION)

@@ -22,6 +22,16 @@ def insert(con, table, fields, payload):
     con.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in values)})", values)
 
 
+def specification(view, model):
+    """Stable across issue dates, separate across model, program, feature and baseline changes."""
+    base = next((m for m in view["models"] if m["model"] == "median"), {})
+    return dict(model=model["model"], version=model["version"], baseline=base.get("version"),
+                recipe=view.get("recipe"), program=view.get("program"), python=view.get("python"),
+                calendar=view["calendar"], unit=view["unit"], length=view["length"], basis=view["basis"],
+                features=view.get("features"), packages={r["model"]:r.get("package")
+                    for r in view.get("optional", []) if r.get("package")})
+
+
 def register(con, run, version, view, created, calendar_digest=None):
     # Date, calendar, basis, horizon and algorithm define one forward observation.
     # Revisions to the same snapshot must never create another scored prediction.
@@ -42,6 +52,8 @@ def register(con, run, version, view, created, calendar_digest=None):
         row.update(train=m.get("train",view["train"]),trainEnd=m.get("trainEnd",view["origin"]),
                    impact=m.get("impact",{}),regime=view.get("regime","未知"),
                    assetType=view.get("assetType","未知"),recipe=view.get("recipe"))
+        spec = specification(view, m)
+        row.update(modelRelease=catalog.digest(spec), specification=spec)
         row.update(id=ident, referenceVersion=reference, created=created, dataVersion=version, run=run, calendarDigest=calendar_digest,
                    invalidation="資料修訂、拆股、口徑變更或日曆異動時需重新核對",
                    low=row["bands"][0]["low"] if row["bands"] else None,
@@ -93,6 +105,8 @@ def records(con, key, now):
         original = checked(body,checksum)
         if original["id"] != fid or original["key"] != key:
             raise ValueError("預測識別碼不符")
+        if "modelRelease" in original and catalog.digest(original.get("specification")) != original["modelRelease"]:
+            raise ValueError("正式預測模型版本校驗失敗")
         state = "待到期" if now < datetime.fromisoformat(original["due"]) else "到期待結算"
         entries[fid] = dict(original=original, state=state, history=[], reviews=[])
     for table, dest in [("settlements","history"), ("forecast_reviews","reviews")]:
@@ -102,6 +116,9 @@ def records(con, key, now):
             item = checked(body,checksum)
             if item["forecast"] != fid:
                 raise ValueError("結算或註記與預測識別碼不符")
+            if dest == "history" and (item.get("releaseRef") != entries[fid]["original"].get("modelRelease")
+                                      or item["previous"] != (entries[fid][dest][-1]["id"] if entries[fid][dest] else None)):
+                raise ValueError("結算的預測版本或修訂鏈不符")
             entries[fid][dest].append(item)
             if dest == "history":
                 entries[fid]["state"] = item["state"]
@@ -124,7 +141,7 @@ def summarize(entries):
     for entry in entries:
         f = entry["original"]
         key = tuple(f[k] for k in ("method","version","basis","unit","length","calendar"))
-        key += (f.get("assetType","未知"),f.get("regime","未知"))
+        key += (f.get("assetType","未知"),f.get("regime","未知"),f.get("modelRelease"))
         group = groups.setdefault(key, dict(samples=[], excluded=0, pending=0))
         if entry["state"] == "已結算":
             group["samples"].append(dict(f, **entry["history"][-1]))
@@ -133,7 +150,7 @@ def summarize(entries):
         else:
             group["pending"] += 1
     return [dict(method=k[0], version=k[1], basis=k[2], unit=k[3], length=k[4], calendar=k[5],
-                 assetType=k[6],regime=k[7],stats=metrics(v["samples"]), excluded=v["excluded"], pending=v["pending"])
+                 assetType=k[6],regime=k[7],modelRelease=k[8],stats=metrics(v["samples"]), excluded=v["excluded"], pending=v["pending"])
             for k,v in groups.items()]
 
 
@@ -148,7 +165,7 @@ def append(con, run, version, entry, outcome, created, reason=""):
     sid = uuid.uuid4().hex
     parent = previous["id"] if previous else None
     row = dict(outcome, id=sid, forecast=fid, previous=parent, run=run, dataVersion=version,
-               created=created, correction=reason)
+               created=created, correction=reason, releaseRef=entry['original'].get('modelRelease'))
     insert(con,"settlements",(sid,fid,parent,run,version),row)
     return True
 

@@ -65,6 +65,10 @@ def cohort(row, today):
         symbol = m["symbol"].upper()
         if m["id"] in roster or symbol in symbols:
             raise ValueError("同一期出現重複成分")
+        if "publishedAt" in m or "availableAt" in m:
+            pub, seen = m.get("publishedAt"), m.get("availableAt")
+            if not (day(pub) and day(seen) and pub <= seen <= selected):
+                gaps.append(symbol + " 公告或實際可用日缺漏、倒置或晚於決策")
         roster[m["id"]] = m
         symbols.add(symbol)
     for obs in outcomes:
@@ -76,6 +80,8 @@ def cohort(row, today):
         exit_day = obs.get("delisted")
         if "delisted" not in obs or (exit_day is not None and not (day(exit_day) and start <= exit_day <= end)):
             raise ValueError("每筆須填 delisted，存續填 null，下市填期間內日期")
+        if "announcedAt" in obs and not (exit_day and day(obs["announcedAt"]) and obs["announcedAt"] <= settled):
+            gaps.append(roster[obs["id"]]["symbol"] + " 下市公告與結算日不符")
         actual[obs["id"]] = obs
     missing = [m["symbol"] for k,m in roster.items() if actual.get(k,{}).get("pct") is None]
     if missing:
@@ -125,5 +131,5 @@ def assess(doc, market, today=None):
     if valid:
         averages = {k:fmean(r["returns"][k] for r in reports) for k in reports[0]["returns"]}
     return dict(pool=pool, market=market, currency=doc["currency"], basis=doc["basis"], asof=now, periods=reports, eligible=valid,
-                averages=averages, digest=catalog.digest(doc),
+                independentEligible=False, averages=averages, digest=catalog.digest(doc),
                 scope="等權歷史標的池對照" if valid else "資料不足，維持單標的探索")

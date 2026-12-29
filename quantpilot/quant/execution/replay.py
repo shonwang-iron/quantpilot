@@ -39,7 +39,7 @@ def run(root, version, config):
                 raise ValueError("含拆股歷史，須先核對未還原交易價與股息單位，再確認 verified_raw_splits")
         if not isinstance(config.get("orders"), list) or not isinstance(config.get("settings"), dict):
             raise ValueError("請提供 orders 與 settings")
-        result = simulate(asset, bars, config["orders"], actions, config["settings"])
+        result = simulate(asset, bars, config["orders"], actions, config["settings"], audited=True)
         result.update(runManifest=settings["runManifest"], priceBasis=price_basis.describe(bars),
                       version=version, config=config, start=start, end=end, engine=code)
         checksum = catalog.archive(con, catalog.encode(result).encode())

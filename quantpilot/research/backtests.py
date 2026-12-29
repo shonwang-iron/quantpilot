@@ -409,7 +409,7 @@ def evaluate(spec, name, config, update):
     model = Strategy(name, config, history, spec["events"], update, spec.get("evidence",{}).get(name))
     settings = dict(spec["settings"], stop=config.get("stop",0), take=config.get("take",0),
                     takeFirst=config.get("takeFirst",False))
-    result = simulate(spec["asset"], spec["bars"], [], spec["actions"], settings, decide=model)
+    result = simulate(spec["asset"], spec["bars"], [], spec["actions"], settings, decide=model, audited=True)
     result.update(name=LABELS[name], strategy=name, skipped=model.skipped, indicators=model.indicators,
                   maxDrawdown=drawdowns(result["equity"]))
     return result
@@ -428,22 +428,32 @@ class Cancelled(Exception):
 
 def execute(root, cfg, progress):
     progress(1, "核對行情與快照")
-    cfg=validation.options(cfg)
-    cfg.pop("takeFirst",None)
-    cfg["hybrids"] = hybrid.configure(cfg)
-    objects, specs = plans(root, cfg)
+    from . import family
+    try:
+        cfg=validation.options(cfg)
+        cfg.pop("takeFirst",None)
+        cfg["hybrids"] = hybrid.configure(cfg)
+        objects, specs = plans(root, cfg)
+        fingerprints = [catalog.digest(obj) for obj in objects]
+        if cfg.get("checked") and fingerprints != cfg["checked"]:
+            raise ValueError("預覽後資料已更新，請重新檢查")
+    except ValueError:
+        key = cfg.get("key")
+        if isinstance(key, str) and key:
+            with catalog.execution(root, dict(task="web_backtest", family=family.identity(key),
+                                              rejectedDigest=catalog.digest(cfg), config=dict(key=key))):
+                raise
+        raise
     if factors.NAME in cfg["strategies"]:
         cfg["factorRecipe"] = factors.recipe()
-    fingerprints = [catalog.digest(obj) for obj in objects]
-    if cfg.get("checked") and fingerprints != cfg["checked"]:
-        raise ValueError("預覽後資料已更新，請重新檢查")
     progress(5, "凍結資料")
     versions = [frozen.remember(root, obj) for obj in objects]
     config = dict(cfg, version=versions[0], fingerprint=versions[0], checked=versions)
     if len(versions)>1:
         config["baseVersion"] = versions[1]
-    settings = dict(task="web_backtest", config=config, revision=git_revision(), calendar=sessions.VERSION,
-                    seed=None, packages="Python 標準函式庫", engine="31.1.0")
+    from ..domain.reconcile import PROFILE
+    settings = dict(task="web_backtest", family=family.identity(cfg["key"]), executionProfile=PROFILE, config=config, revision=git_revision(), calendar=sessions.VERSION,
+                    seed=None, packages="Python 標準函式庫", engine="v2.5-ledger-1")
     settings["runManifest"] = manifest.build(settings, versions, dict(
         engine=settings["engine"], strategies=cfg["strategies"], factors=cfg.get("factorRecipe")))
     with catalog.execution(root, settings) as (con, run):
@@ -467,7 +477,8 @@ def execute(root, cfg, progress):
         if plan or cfg["sensitivity"] or cfg["stop"] or cfg["take"]:
             experiment=experiments.run_trials(con,run,objects,dict(cfg,strategies=names),plan,progress)
         progress(92, "核對每日權益並儲存")
-        report = dict(config=config, runManifest=settings["runManifest"],
+        report = dict(config=config, runManifest=settings["runManifest"], executionProfile=PROFILE,
+                      warnings=sorted({w for r in [*results, benchmark] for w in r["warnings"]}),
                       priceBasis=price_basis.describe(specs[0]["bars"]), experiment=experiment, periodEnd=specs[0]["bars"][-1]["date"],
                       notice="開發期間試算 · 分折結果另列，未包含最終保留集" if plan else NOTICE, sources=[p["note"] for p in specs], results=results,
                       bars=specs[0]["bars"], benchmark=benchmark, reference=reference(objects[0], specs[0]["bars"]),
@@ -512,10 +523,18 @@ def saved(root, op, data):
                 raise ValueError()
         except (ValueError,zlib.error) as exc:
             raise ValueError("回測結果校驗失敗") from exc
+        if not (report.get("config") or {}).get("key") or not report.get("sources"):
+            if op == "teaching":
+                raise ValueError("舊版紀錄缺少設定或來源，無法建立教學案例")
+            asset, version = con.execute("SELECT asset,version FROM web_backtests WHERE run_id=?", (run,)).fetchone()
+            return dict(report, run=run, checksum=row[0], title=row[2], created=row[3],
+                        legacyOnly=True, legacyAsset=asset, legacyVersion=version)
         if op == "teaching":
             # The dashboard series ends at development. Never load holdout results.
             return {k: report[k] for k in ("bars", "config", "periodEnd")}
+        from . import family
         holdout.info(con,run,report)
+        report["family"] = family.history(con,report)
         report["runManifest"] = manifest.read(report)
         return dict(report, run=run, checksum=row[0], title=row[2], created=row[3])
 
@@ -557,12 +576,15 @@ class Jobs:
             if data.get("confirm") is not True or set(data)!={"op","run","confirm"} or self.running():
                 raise ValueError("需在回測完成後明確確認揭露原實驗")
             return holdout.reveal(self.root,data["run"])
-        if op == "compare":
+        if op in ("compare", "groups"):
             runs = data.get("runs")
             if (not isinstance(runs,list) or not 2<=len(runs)<=6
                     or any(not isinstance(x,str) for x in runs) or len(set(runs))!=len(runs)):
                 raise ValueError("請選擇 2～6 份不同的回測紀錄")
-            return comparison.board([saved(self.root,"open",dict(run=k)) for k in runs])
+            reports = [saved(self.root,"open",dict(run=k)) for k in runs]
+            if any(r.get("legacyOnly") for r in reports):
+                raise ValueError("舊版紀錄缺少設定或來源，僅供查閱，不納入排名")
+            return comparison.grouped(reports) if op == "groups" else comparison.board(reports)
         if op == "describe":
             return describe(self.root, cfg)
         if op == "preflight":
