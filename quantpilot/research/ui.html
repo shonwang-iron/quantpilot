@@ -8,6 +8,7 @@
   <title>QuantPilot 研究中心</title>
   <link rel="stylesheet" href="/ui.css?v=__QP_BUILD__">
   <link rel="stylesheet" href="/linked.css?v=__QP_BUILD__">
+  <link rel="stylesheet" href="/chartworkspace.css?v=__QP_BUILD__">
 </head>
 <body>
   <aside id="sidebar" aria-label="研究功能">
@@ -296,15 +297,15 @@
           <label>研究標的<select id="db-key"></select></label>
           <label>圖表與排名<select id="db-chart"></select></label><button class="quiet ac-help" type="button" data-lesson="chart">怎麼看？</button>
           <button id="db-adjust" class="secondary" type="button">調整設定 ↓</button>
-          <button id="db-linked" type="button">開啟六圖連動實驗</button>
+          <button id="db-linked" type="button">開啟研究工作區</button>
           <a id="db-link" href="#overview">前往研究總覽 ↗</a>
         </div>
         <div id="db-result" aria-busy="false"></div>
         <details id="db-advanced"><summary>進階設定</summary><div class="row" id="db-options"></div></details>
         <details id="db-catalog"><summary>瀏覽全部 19 張圖表</summary><div id="db-list" aria-label="研究圖表"></div></details>
       </section>
-      <section class="card" id="linked" data-ec="__VENDOR_EC__" data-lw="__VENDOR_LW__" data-build="__QP_BUILD__" hidden aria-label="六圖連動實驗">
-        <div class="lk-row"><h2>六圖連動實驗</h2><button type="button" id="lk-back" class="secondary">返回單圖</button></div>
+      <section class="card" id="linked" data-ec="__VENDOR_EC__" data-lw="__VENDOR_LW__" data-build="__QP_BUILD__" hidden aria-label="連動研究工作區">
+        <div class="lk-row"><h2>連動研究工作區</h2><button type="button" id="lk-back" class="secondary">返回單圖</button></div>
         <div class="lk-row">
           <label>本機標的<select id="lk-key"></select></label>
           <label>比較基準<select id="lk-base"></select></label>
@@ -313,7 +314,7 @@
         </div>
         <p id="lk-status" role="status"></p>
         <fieldset id="lk-tools" disabled>
-          <legend>還原日線 · 交易所當地日期</legend>
+          <legend id="ws-basis">日線 · 交易所當地日期</legend>
           <div class="lk-row">
             <label>操作群組<select id="lk-group"></select></label>
             <label>時間<select id="lk-period"></select></label>
@@ -327,7 +328,59 @@
         </fieldset>
         <p id="lk-note" role="status"></p>
         <p>拖曳框選區間，Esc 取消。聚焦圖表後用 ← → 逐日查值，Home / End 至首尾，＋ / − 縮放。缺值顯示 N/A。</p>
+        <div id="ws-work" hidden>
+          <div class="ws-actions">
+            <button id="ws-prev" class="secondary" type="button">← 上一段</button>
+            <button id="ws-next" class="secondary" type="button">下一段 →</button>
+            <label><input id="ws-pan" type="checkbox"> 拖移圖表</label>
+            <button id="ws-edit" class="secondary" type="button" aria-expanded="false" aria-controls="ws-editor">編輯版面</button>
+            <button id="ws-jump" type="button" class="secondary">查看研究證據 ↓</button>
+          </div>
+          <div id="ws-editor" hidden>
+            <div class="ws-actions">
+              <label>範本<select id="ws-template"><option value="all">完整六圖</option><option value="flow">價量與基準</option><option value="tech">技術觀察</option></select></label>
+              <button id="ws-use" type="button" class="secondary">套用範本</button>
+              <label>可新增圖表<select id="ws-kind"></select></label><button id="ws-add" type="button">新增</button>
+              <label>本機版面<select id="ws-slot"><option value="study">研究</option><option value="compare">比較</option><option value="custom">自訂</option></select></label>
+              <label><input type="checkbox" id="ws-auto"> 此標的重開時套用</label>
+              <button id="ws-save" type="button">儲存</button><button id="ws-load" class="secondary" type="button">讀取版面</button>
+              <button id="ws-export" class="secondary" type="button">匯出 JSON</button>
+              <label>匯入預覽<input type="file" accept=".json,application/json" id="ws-file"></label>
+              <button id="ws-confirm" type="button" hidden>套用預覽</button>
+            </div>
+            <p>拖曳圖卡標題列的移動鈕，或用前移及後移排序。讀取與套用只變更畫面，按儲存才寫入本機備份範圍。</p>
+            <p id="ws-message" role="status"></p>
+          </div>
+          <div id="ws-map" aria-label="全期走勢縮圖，拖曳兩端調整或拖曳中間平移">
+            <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true"><polyline id="ws-path"></polyline></svg>
+            <div id="ws-selection"></div>
+          </div>
+          <div class="ws-actions ws-sliders">
+            <label>起點<input id="ws-left" type="range" min="0"></label>
+            <label>終點<input id="ws-right" type="range" min="0"></label>
+          </div>
+          <div class="ws-actions">
+            <label>事件標記<select id="ws-filter"><option>全部</option><option>財報</option><option>新聞</option><option>官方證實</option><option>市場預期</option><option>未證實</option><option>傳聞</option><option>隱藏</option></select></label>
+            <span id="ws-count"></span>
+            <button id="ws-list" type="button" class="secondary">展開區間事件</button>
+          </div>
+          <div id="ws-track" aria-label="操作群組事件時間軸"></div>
+        </div>
         <div id="lk-grid"></div>
+        <section id="ws-evidence" hidden>
+          <h3 id="ws-at" tabindex="-1"></h3>
+          <div id="ws-cards"></div>
+          <div class="ws-actions">
+            <label>新聞取樣<select id="ws-window"><option value="7">7 日</option><option value="30" selected>30 日</option><option value="90">90 日</option></select></label>
+            <span id="ws-coverage"></span>
+          </div>
+          <details><summary>來源與未觀測日期</summary><p id="ws-missing"></p></details>
+        </section>
+        <dialog id="ws-drawer" aria-labelledby="ws-title">
+          <div class="ws-actions"><h3 id="ws-title">事件證據</h3><button id="ws-close" type="button">關閉</button></div>
+          <p>相鄰事件及異常報酬只供事後比對，不能證明因果關係。</p>
+          <div id="ws-details"></div>
+        </dialog>
         <small id="lk-credit"></small>
       </section>
     </div>
@@ -1004,6 +1057,8 @@
         if (typeof chartData !== "object") throw new Error();
         file = "linkstore.js";
         await load(file, "__SRI_LINKSTORE__");
+        file = "chartworkspace.js";
+        await load(file, "__SRI_CHARTWORKSPACE__");
         file = "linked.js";
         await load(file, "__SRI_LINKED__");
         file = "chartcenter.js";

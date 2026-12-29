@@ -124,6 +124,8 @@ export async function bench({ev,call,until,hash,chartPort,capture}){
   assert.equal(await ev("$('lk-status').dataset.state"),"ready",await ev("$('lk-status').textContent"));
   assert.equal(await ev("document.querySelectorAll('.lk-input').length"),6);
   await capture("linked-local");
+  const {dashboard}=await import("./dashboard_check.mjs");
+  const checks=await dashboard({ev,call,until,press,capture});
   for(const name of ["ec","lw"]){
     const rounds=[];
     for(let round=1;round<=3;round++){
@@ -188,5 +190,5 @@ export async function bench({ev,call,until,hash,chartPort,capture}){
     }
     results[name]={stats,rounds};
   }
-  return {fixture:hash(payload),results};
+  return {fixture:hash(payload),checks,results};
 }

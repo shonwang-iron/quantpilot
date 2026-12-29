@@ -1,0 +1,370 @@
+"use strict";
+
+function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
+  const el=id=>$("ws-"+id),scope=$("lk-group"),grid=$("lk-grid");
+  const data=source.workspace||{type:"股票",events:[],notes:[]};
+  const api=body=>request("/api/v2/layouts",body);
+  let closed=false,editing=false,items={},preview,serial=0,dragged,lastWidgets,focusDay;
+  const names=Object.keys(panels);
+  const message=text=>{el("message").textContent=text;};
+  const current=()=>store.state.ranges[scope.value];
+  function documentLayout(){
+    const {widgets,groups,ranges,window}=store.state;
+    return {schemaVersion:2,active:scope.value,ranges,window,
+      widgets:widgets.map(w=>({...w,group:groups[w.type]}))};
+  }
+  function replace(layout){
+    const ranges={};
+    for(const [group,[from,to]] of Object.entries(layout.ranges)){
+      const subset=days.filter(d=>d>=from&&d<=to);
+      if(!subset.length)throw Error("版面區間與此標的無重疊，已保留目前設定。");
+      ranges[group]=[subset[0],subset.at(-1)];
+    }
+    store.send("LAYOUT",{...layout,ranges});
+  }
+  function editWidgets(fn){
+    const doc=documentLayout();
+    fn(doc.widgets);
+    for(const group of names){
+      if(!doc.widgets.some(w=>w.group===group)){
+        doc.ranges={...doc.ranges};delete doc.ranges[group];
+        if(doc.active===group)doc.active="A";
+      }
+    }
+    replace(doc);
+  }
+  function move(type,to){
+    editWidgets(list=>{
+      const i=list.findIndex(w=>w.type===type);
+      list.splice(to,0,...list.splice(i,1));
+    });
+    views[type].handle.focus();
+  }
+  function editMode(on){
+    editing=on;
+    el("editor").hidden=!on;
+    el("edit").textContent=on?"結束編輯":"編輯版面";
+    el("edit").setAttribute("aria-expanded",on);
+    for(const v of Object.values(views))v.controls.hidden=!on;
+  }
+  for(const [type,view] of Object.entries(views)){
+    const {card,title}=view;
+    card.dataset.type=type;
+    const controls=view.controls=element("div",undefined,"ws-actions");
+    title.after(controls);
+    const index=()=>store.state.widgets.findIndex(w=>w.type===type);
+    const handle=view.handle=button("移動",()=>message("拖曳移動鈕或使用前移與後移。"),"secondary ws-handle");
+    handle.draggable=true;
+    handle.ondragstart=e=>{dragged=type;e.dataTransfer.setData("text/plain",type);};
+    handle.ondragend=()=>{dragged=null;};
+    card.ondragover=e=>{if(dragged)e.preventDefault();};
+    card.ondrop=e=>{if(dragged){e.preventDefault();move(dragged,index());dragged=null;}};
+    const toggle=k=>editWidgets(list=>{const w=list[index()];w[k]=3-w[k];});
+    controls.append(handle,button("前移",()=>move(type,index()-1)),button("後移",()=>move(type,index()+1)),
+      button("加寬",()=>toggle("width")),button("加高",()=>toggle("height")),
+      button("移除",()=>{editWidgets(list=>list.splice(index(),1));el("kind").focus();}));
+    for(const b of controls.children)b.title=panels[type]+" · "+b.textContent;
+  }
+  function arrange(){
+    const {widgets,groups}=store.state;
+    if(lastWidgets===widgets)return;
+    lastWidgets=widgets;
+    const absent=names.filter(k=>!groups[k]);
+    setOptions(el("kind"),absent.map(k=>[k,panels[k]]),el("kind").value);
+    el("add").disabled=el("kind").disabled=!absent.length;
+    for(const p of absent)views[p].card.remove();
+    widgets.forEach(({type,width,height},i)=>{
+      const {card,controls}=views[type],buttons=controls.children;
+      if(grid.children[i]!==card)grid.insertBefore(card,grid.children[i]||null);
+      card.dataset.width=width;card.dataset.height=height;
+      buttons[1].disabled=i===0;buttons[2].disabled=i===widgets.length-1;
+      buttons[3].textContent=width===1?"加寬":"還原寬度";
+      buttons[4].textContent=height===1?"加高":"還原高度";
+      buttons[5].disabled=widgets.length===1;
+    });
+  }
+  el("edit").onclick=()=>editMode(!editing);
+  editMode(false);
+  el("add").onclick=()=>editWidgets(list=>list.push({type:el("kind").value,width:1,height:1,group:"A"}));
+  el("use").onclick=()=>{
+    const types={flow:["price","volume","benchmark"],tech:["price","macd","rsi"],all:names}[el("template").value];
+    const pair=chartCore.windowFor(days,"1Y");
+    replace({widgets:types.map(type=>({type,group:"A",width:1,height:1})),
+      active:"A",ranges:{A:pair,B:pair},window:store.state.window});
+    message("已套用範本，可復原。");
+  };
+  el("window").onchange=e=>replace({...documentLayout(),window:Number(e.target.value)});
+  const reportError=e=>{if(!closed)message(e.message);};
+  const pref=storageKey("qp:workspace:"+store.state.symbol);
+  let pinned;
+  try{pinned=localStorage.getItem(pref);}catch{}
+  el("auto").checked=!!pinned;
+  el("auto").onchange=()=>{
+    if(!el("auto").checked){
+      try{localStorage.removeItem(pref);}catch{}
+    }else message("請儲存或讀取一次以指定重開版面。");
+  };
+  async function storage(save){
+    const slot=el("slot").value,rev=items[slot]?.rev||0;
+    el("save").disabled=el("load").disabled=true;
+    try{
+      const result=await api(save?{op:"save",slot,rev,layout:documentLayout()}:{op:"list"});
+      if(closed)return;
+      items=result.items;
+      if(!items[slot]){message("此位置尚未儲存版面。");return;}
+      if(!save)replace(items[slot].layout);
+      message((save?"已儲存":"已讀取")+" · 修訂 "+items[slot].rev);
+      if(el("auto").checked){
+        try{localStorage.setItem(pref,slot);}
+        catch{message("版面已處理，瀏覽器不允許記住重開偏好。");}
+      }
+    }catch(e){reportError(e);}
+    finally{if(!closed)el("save").disabled=el("load").disabled=false;}
+  }
+  el("save").disabled=el("load").disabled=true;
+  message("");
+  api({op:"list"}).then(result=>{
+    if(closed)return;
+    items=result.items;
+    if(store.rev===0&&pinned&&Object.hasOwn(items,pinned)&&el("auto").checked){
+      el("slot").value=pinned;
+      replace(items[pinned].layout);
+      message("已套用上次指定的版面。");
+    }
+  }).catch(error=>{if(!closed){editMode(true);reportError(error);}})
+    .finally(()=>{if(!closed)el("save").disabled=el("load").disabled=false;});
+  el("save").onclick=()=>storage(true);
+  el("load").onclick=()=>storage(false);
+  el("export").onclick=()=>{
+    const file=new Blob([JSON.stringify(documentLayout(),null,2)],{type:"application/json"});
+    const a=element("a");
+    a.download="quantpilot-layout.json";a.href=URL.createObjectURL(file);a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  el("confirm").hidden=true;
+  el("file").value="";
+  el("file").onchange=async e=>{
+    const file=e.target.files[0],tick=++serial;
+    el("confirm").hidden=true;preview=null;
+    if(!file)return;
+    try{
+      if(file.size>32768)throw Error("版面檔案超過 32 KiB。");
+      const layout=JSON.parse(await file.text());
+      const result=await api({op:"preview",layout});
+      if(closed||tick!==serial)return;
+      preview=result.layout;
+      message("預覽 v"+layout.schemaVersion+" → v2 · "+preview.widgets.map(w=>panels[w.type]+" / "+w.group).join("、")+
+        " · "+preview.ranges[preview.active].join(" 至 "));
+      el("confirm").hidden=false;
+    }catch(error){if(tick===serial)reportError(error instanceof SyntaxError?Error("無法解析版面 JSON。"):error);}
+  };
+  el("confirm").onclick=()=>{
+    try{replace(preview);el("confirm").hidden=true;message("已套用預覽，尚未寫入本機。");}
+    catch(e){reportError(e);}
+  };
+
+  // The miniature, date fields, pan and keyboard all submit the same range action.
+  const prices=rows.map(r=>r.close),min=Math.min(...prices),span=Math.max(...prices)-min||1;
+  el("path").setAttribute("points",prices.map((p,i)=>[1000*(i+.5)/days.length,56-52*(p-min)/span].join(",")).join(" "));
+  const indices=range=>range.map(d=>days.indexOf(d));
+  function paint([a,b]){
+    el("left").value=a;el("right").value=b;
+    el("left").setAttribute("aria-valuetext",days[a]);el("right").setAttribute("aria-valuetext",days[b]);
+    el("selection").style.left=100*a/days.length+"%";
+    el("selection").style.width=100*(b-a+1)/days.length+"%";
+  }
+  function translated([a,b],step){
+    const delta=Math.max(-a,Math.min(step,days.length-1-b));
+    return [a+delta,b+delta];
+  }
+  function shift(step,group=scope.value){
+    const [a,b]=translated(indices(store.state.ranges[group]),step);
+    apply(group,days[a],days[b],"map");
+  }
+  for(const k of ["left","right"]){
+    const input=el(k);
+    input.max=days.length-1;
+    input.oninput=()=>{
+      const a=+el("left").value,b=+el("right").value;
+      paint(k==="left"?[Math.min(a,b),b]:[a,Math.max(a,b)]);
+    };
+    input.onchange=()=>apply(scope.value,days[el("left").value],days[el("right").value],"map");
+  }
+  const map=el("map");
+  let drag;
+  const at=e=>Math.min(days.length-1,Math.max(0,Math.floor((e.clientX-map.getBoundingClientRect().left)*days.length/map.clientWidth)));
+  map.onpointerdown=e=>{
+    if(e.button!==0)return;
+    const i=at(e),[a,b]=indices(current()),edge=6*days.length/map.clientWidth;
+    const mode=Math.abs(i-a)<=edge?"left":Math.abs(i-b)<=edge?"right":i>=a&&i<=b?"slide":"new";
+    drag={i,a,b,mode};if(e.isTrusted)map.setPointerCapture(e.pointerId);
+  };
+  map.onpointermove=e=>{
+    if(!drag)return;
+    const {a,b,mode,i}=drag,j=at(e);
+    paint(mode==="left"?[Math.min(j,b),b]:mode==="right"?[a,Math.max(a,j)]:
+      mode==="slide"?translated([a,b],j-i):[Math.min(i,j),Math.max(i,j)]);
+  };
+  map.onpointerup=e=>{if(drag){map.onpointermove(e);drag=null;el("left").onchange();}};
+  map.onpointercancel=()=>{drag=null;paint(indices(current()));};
+  el("prev").onclick=()=>{const [a,b]=indices(current());shift(a-b-1);};
+  el("next").onclick=()=>{const [a,b]=indices(current());shift(b-a+1);};
+
+  function sourceLink(parent,url,title){
+    try{
+      const dest=new URL(url);
+      if(dest.protocol!=="https:"||dest.username||dest.password)return;
+      const a=element("a",title);
+      a.href=dest.href;a.target="_blank";a.rel="noopener noreferrer";parent.append(a);
+    }catch{}
+  }
+  const para=(parent,s)=>parent.append(element("p",s));
+  function showEvents(groups){
+    const box=el("details");
+    box.replaceChildren();
+    el("title").textContent="事件證據 · "+groups.length+" 組";
+    for(const group of groups){
+      const section=element("section");
+      section.append(element("strong",group.day+"　"+group.type+" · "+group.originals.length+" 筆"));
+      for(const item of group.originals){
+        para(section,item.category+" · "+item.title);
+        para(section,"發生 "+(item.occurred||"未提供")+"　公布 "+item.published+"（"+item.session+"）");
+        para(section,"可用時間 "+(item.available||"未提供")+"　下一可反應日 "+item.reaction+"　納入日 "+item.ready);
+        if(item.period)para(section,"財報期間 "+item.period+"　"+fmt(item.value)+" "+item.unit);
+        sourceLink(section,item.url,item.source+" · 原文 ↗");
+      }
+      const result=data.reactions?.[group.day];
+      const detail=element("details");
+      detail.append(element("summary","異常報酬研究 · 市場模型"));
+      para(detail,!result?"當日無有效行情":result.gap||("事件日 "+fmt(result.day)+"%　後 5 日累計 "+
+        fmt(result.car)+"%　觀察窗 "+result.start+" 至 "+result.end+"，估計採窗前 60 至 120 筆。"));
+      section.append(detail);
+      const research=element("a","前往事件研究 ↗");
+      research.href=researchContext.href("events",{...researchContext.value,kind:"sentiment"});
+      research.onclick=()=>el("drawer").close();
+      section.append(research);box.append(section);
+    }
+    el("drawer").showModal();el("drawer").scrollTop=0;
+  }
+  let visible=[];
+  const dateIndex=new Map(days.map((d,i)=>[d,i]));
+  function pins(parent,range,groups){
+    parent.querySelectorAll(".ws-pin").forEach(n=>n.remove());
+    const [a,b]=indices(range),width=parent.clientWidth;
+    if(!width)return;
+    const clusters=[];
+    for(const g of groups){
+      const i=dateIndex.get(g.day);
+      if(i==null||i<a||i>b)continue;
+      const x=(i-a+.5)*width/(b-a+1);
+      let cluster=clusters.at(-1);
+      if(!cluster||x-cluster.x>=26){cluster={x,items:[]};clusters.push(cluster);}
+      cluster.items.push(g);
+    }
+    for(const {x,items} of clusters){
+      const pin=button(items.length===1?items[0].type[0]:String(items.length),()=>showEvents(items),"ws-pin");
+      pin.style.left=Math.max(14,Math.min(width-14,x))+"px";
+      pin.title=items[0].day+" · "+items.length+" 組事件";
+      pin.setAttribute("aria-label",pin.title);parent.append(pin);
+    }
+  }
+  function markers(){
+    const filter=el("filter").value;
+    const groups=data.events.filter(g=>filter==="全部"||g.type===filter||g.originals.some(o=>o.category===filter))
+      .sort((a,b)=>a.day.localeCompare(b.day));
+    const [from,to]=current();
+    visible=groups.filter(g=>g.day>=from&&g.day<=to);
+    pins(el("track"),current(),visible);
+    const group=store.state.groups.price;
+    if(group)pins(views.price.box,store.state.ranges[group],groups);
+    el("count").textContent=visible.length+" 組 · 依可用日標記，無行情日僅列清單";
+    el("list").disabled=!visible.length;
+  }
+  el("filter").onchange=markers;
+  el("list").onclick=()=>showEvents(visible);
+  el("close").onclick=()=>el("drawer").close();
+  el("jump").onclick=()=>{el("at").focus();el("evidence").scrollIntoView({block:"start"});};
+  function section(name){
+    const block=element("section");
+    block.append(element("strong",name));el("cards").append(block);return block;
+  }
+  function stock(day){
+    for(const label of ["財報","估值","籌碼","產業","總經"]){
+      const block=section(label),latest=new Map();
+      for(const item of data.cards||[]){
+        if(item.section!==label||item.ready>day)continue;
+        const key=item.name+" · "+item.unit,old=latest.get(key);
+        if(!old||item.period>old.period||item.period===old.period&&item.published>old.published)latest.set(key,item);
+        else if(item.period===old.period&&item.published===old.published&&item.value!==old.value)
+          latest.set(key,{...item,value:null,conflict:true});
+      }
+      if(!latest.size)para(block,"N/A · 缺當時可核對的資料");
+      for(const item of latest.values()){
+        para(block,item.name+"　"+(item.conflict?"來源矛盾，暫不採用":fmt(item.value)+" "+item.unit));
+        block.append(element("small","期間 "+(item.period||"未提供")+" · 公布 "+item.published+" · 納入 "+item.ready));
+        sourceLink(block,item.url,item.source+" ↗");
+      }
+    }
+  }
+  function fund(day){
+    const f=data.fund;
+    const eligible=rows=>rows.filter(r=>r.ready<=day&&r.date<=day).sort((a,b)=>b.date.localeCompare(a.date));
+    const fees=eligible(f.fees),cost=fees[0],track=eligible(f.tracking)[0];
+    const block=section("年度總費用率");
+    if(!cost)para(block,"N/A · 缺當時有效費率");
+    else if(fees.some(r=>r.date===cost.date&&r.value!==cost.value))para(block,"同日費率矛盾，暫不採用");
+    else{
+      para(block,fmt(cost.value)+"% · 生效 "+cost.date+" · 可用 "+cost.ready);
+      sourceLink(block,cost.url,cost.source+" ↗");
+    }
+    const nav=section("含息追蹤差");
+    para(nav,f.index||"指數未提供");
+    para(nav,track?fmt(track.value)+" 個百分點 · "+track.start+" 至 "+track.date:"N/A · 缺連續且同口徑的配對");
+    if(track){sourceLink(nav,f.navUrl,"淨值 ↗");sourceLink(nav,f.indexUrl,"指數 ↗");}
+    const history=section("歷史持股揭露"),baskets=eligible(f.baskets);
+    if(!baskets.length)para(history,"N/A · 缺當時可用的持股");
+    for(const b of baskets){
+      const detail=element("details");
+      detail.append(element("summary",b.date+" · "+(b.complete?"完整":"部分或待核對")+" · "+b.items.length+" 筆"));
+      if(b.reason)para(detail,b.reason);
+      for(const r of b.items)para(detail,r.symbol+" "+(r.name||"")+"　"+fmt(r.weight)+"%");
+      sourceLink(detail,b.url,b.source+" ↗");history.append(detail);
+    }
+    if(f.notes.length)para(nav,f.notes.join(" "));
+  }
+  function inspect(day){
+    const at=day||current()[1];
+    if(at===focusDay)return;
+    focusDay=at;
+    el("cards").replaceChildren();
+    el("at").textContent=data.type+"研究證據 · "+at+(day?" · 游標日":" · 操作區間末日");
+    if(data.type==="股票")stock(at);
+    else if(data.type==="ETF")fund(at);
+    else para(section("指數點位"),fmt(rows[dateIndex.get(at)]?.close)+" 點 · 僅列指數行情與事件");
+  }
+  function sync(){
+    arrange();paint(indices(current()));
+    el("prev").disabled=current()[0]===days[0];el("next").disabled=current()[1]===days.at(-1);
+    const window=store.state.window,stats=data.coverage?.[window];
+    el("window").value=window;
+    el("coverage").textContent=stats?"截至 "+data.asOf+" · 原件 "+stats.raw+" 筆 · 去重 "+stats.count+" 組 · 可評分 "+
+      stats.scored+" 組 · 情緒 "+fmt(stats.index)+" · 缺 "+stats.missing.length+" / "+window+" 日":"缺少新聞取樣資料";
+    el("missing").textContent=stats?"來源 "+(stats.sources.join("、")||"未提供")+"。未觀測 "+
+      (stats.missing.join("、")||"無")+"。全期排除 "+data.omitted+" 筆。按可用交易日去重，缺日依發布日與已查紀錄計算，少於 5 組不評分。"+
+      data.notes.join(" "):"";
+    markers();inspect(null);
+  }
+  el("work").hidden=el("evidence").hidden=false;
+  el("basis").textContent=(data.type==="指數"?"原始指數點位":"還原日線")+" · 交易所當地日期";
+  return {sync,inspect,markers,shift,destroy(){
+    closed=true;
+    el("drawer").close();
+    for(const k of ["track","cards","details"])el(k).replaceChildren();
+    for(const k of ["coverage","missing","at","message","count"])el(k).textContent="";
+    el("work").hidden=el("evidence").hidden=true;
+    el("path").removeAttribute("points");
+    for(const node of document.querySelectorAll('[id^="ws-"]')){
+      for(const event of ["onclick","onchange","oninput","onpointerdown","onpointermove","onpointerup","onpointercancel"])node[event]=null;
+    }
+  }};
+}
