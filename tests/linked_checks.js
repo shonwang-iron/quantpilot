@@ -1,5 +1,18 @@
 const assert=require("node:assert/strict");
 const days=Array.from({length:800},(_,i)=>chartCore.iso(Date.UTC(2022,1,i+1)));
+const sessions=["2025-01-03","2025-01-06","2025-01-07"];
+for(const [day,lo,hi] of [["2024-12-31",0,0],["2025-01-03",0,1],["2025-01-04",1,1],
+                          ["2025-01-06",1,2],["2025-01-07",2,3],["2025-01-08",3,3]]){
+  assert.equal(chartCore.bound(sessions,day),lo);
+  assert.equal(chartCore.bound(sessions,day,true),hi);
+}
+const close=Array(50000).fill(10);
+close[22]=25;close[23]=1;close[78]=2;close[79]=17;
+const reduced=chartCore.miniature(Object.freeze(close));
+assert.ok(reduced.length<=2002);
+assert.deepEqual(reduced.slice(0,5),[0,22,23,78,79]);
+assert.equal(reduced.at(-1),49999);
+assert.deepEqual(chartCore.miniature([1,2,3]),[0,1,2]);
 const events=[],frames=[];
 const store=chartCore.store(days,"TW-2330","TW-0050",["k","v","macd","rsi"],(_,event)=>{
   events.push(event);

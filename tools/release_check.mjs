@@ -373,8 +373,9 @@ try {
   await call("Runtime.enable");
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
-  if(["bench","linked"].includes(process.argv[6])){
-    const {bench}=await import(process.argv[6]==="bench"?"./ui_bench.mjs":"./linked_bench.mjs");
+  const modules={bench:"./ui_bench.mjs",linked:"./linked_bench.mjs",startup:"./candidate_bench.mjs",budget:"./candidate_bench.mjs"};
+  if(Object.hasOwn(modules,process.argv[6])){
+    const {bench}=await import(modules[process.argv[6]]);
     const result=await bench({ev,call,until,hash,chartPort,capture,requests:()=>requests});
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errs,[]);

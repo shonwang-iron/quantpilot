@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {fixture,summary} from "./ui_bench.mjs";
 
-function setup(series){
+export function setup(series){
   const select=(id,value)=>{const el=$(id);el.value=value;el.dispatchEvent(new Event("change"));};
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
@@ -19,14 +19,14 @@ function setup(series){
     // Intentionally ignore cancellation so the first symbol can finish last.
     if(mode==="slow")await wait({"TW-2330":820,"TW-0050":420,"US-AAPL":10}[key]);
     if(mode==="failed")return Response.json({error:{message:"離線失敗測試"}},{status:503});
-    const bars=mode==="empty"?[]:series[0].map(([day,v],i)=>{
+    const bars=mode==="empty"?[]:series.bars?.map(b=>({...b,symbol:key}))??series[0].map(([day,v],i)=>{
       const close=120+v;
       return {symbol:key,row:[day,close-1,close+2,close-2,close,60+series[1][i][1]],
         linked:{macd:series[2][i][1],rsi:50+series[3][i][1]/2,
           mood:day==="2023-03-02"?null:series[4][i][1],benchmark:100+series[5][i][1]}};
     });
     return Response.json({rev,version:versions,data:{bars},warnings:[],meta:{sources:{[key]:{
-      unit:key==="US-AAPL"?"USD":"TWD",date:series[0].at(-1)[0],source:"合成重播 "+key,
+      unit:key==="US-AAPL"?"USD":"TWD",date:series.bars?.at(-1).row[0]??series[0].at(-1)[0],source:"合成重播 "+key,
       benchmark:"合成指數",benchmarkSource:"合成重播",zone:"測試日曆"}}}});
   };
   async function ready(state="ready"){
@@ -101,7 +101,7 @@ function setup(series){
     }
     return true;
   }
-  window.demo={replay,race};
+  window.demo={replay,race,fire,paint,ready,figures,queries:()=>calls};
 }
 
 export async function bench({ev,call,until,hash,chartPort,capture}){

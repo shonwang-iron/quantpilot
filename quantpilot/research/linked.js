@@ -66,16 +66,24 @@ const linkedLab=(()=>{
     const series=chart.addSeries(candle?lib.CandlestickSeries:line?lib.LineSeries:lib.HistogramSeries,
       {color:blue,lineWidth:2,upColor:up,downColor:down,borderVisible:false,wickUpColor:up,wickDownColor:down,
         lastValueVisible:false,priceLineVisible:false,pointMarkersVisible:dates.length===1});
-    series.setData(dates.map((time,i)=>{
-      const v=values[i];
-      if(v==null)return {time};
-      if(candle)return {time,open:v[0],high:v[1],low:v[2],close:v[3]};
-      // Lightweight Charts joins whitespace by default. Hide the outgoing segment at each gap.
-      const gap=line&&i+1<values.length&&values[i+1]==null;
-      return {time,value:v,color:gap?"transparent":v<0&&!line?down:blue};
-    }));
-    chart.timeScale().setVisibleLogicalRange({from:0,to:dates.length-1});
-    return {destroy:()=>chart.remove(),x:i=>chart.timeScale().logicalToCoordinate(i),
+    let single=dates.length===1;
+    function update(dates,values){
+      if(single!==(dates.length===1)){
+        single=dates.length===1;
+        series.applyOptions({pointMarkersVisible:single});
+      }
+      series.setData(dates.map((time,i)=>{
+        const v=values[i];
+        if(v==null)return {time};
+        if(candle)return {time,open:v[0],high:v[1],low:v[2],close:v[3]};
+        // Lightweight Charts joins whitespace by default. Hide the outgoing segment at each gap.
+        const gap=line&&i+1<values.length&&values[i+1]==null;
+        return {time,value:v,color:gap?"transparent":v<0&&!line?down:blue};
+      }));
+      chart.timeScale().setVisibleLogicalRange({from:0,to:dates.length-1});
+    }
+    update(dates,values);
+    return {update,destroy:()=>chart.remove(),x:i=>chart.timeScale().logicalToCoordinate(i),
       y:v=>series.priceToCoordinate(v)};
   }
 
@@ -143,7 +151,8 @@ const linkedLab=(()=>{
       cancel();
       if(!force&&currentRange===range){point(-1);return;}
       currentRange=range;
-      rows=all.filter(r=>r.day>=range[0]&&r.day<=range[1]);
+      const days=desk.days,previous=mode;
+      rows=all.slice(chartCore.bound(days,range[0]),chartCore.bound(days,range[1],true));
       const dates=rows.map(r=>r.day);
       mode=panel==="price"&&!rows.some(r=>r.price)?"close":panel;
       const values=rows.map(r=>r[mode]??null),nums=values.flat().filter(Number.isFinite);
@@ -153,8 +162,13 @@ const linkedLab=(()=>{
         " · "+values.filter(v=>v!=null).length+" / "+rows.length+" 日";
       input.setAttribute("aria-valuemin","0");input.setAttribute("aria-valuemax",rows.length-1);
       point(-1);
-      plot?.destroy();
-      plot=render(host,name,mode,dates,values);
+      // Reuse a compatible canvas on range changes. Force a fresh one on theme,
+      // size, engine or series-type changes and when entering/leaving an empty state.
+      if(!force&&plot?.update&&previous===mode&&nums.length)plot.update(dates,values);
+      else{
+        plot?.destroy();
+        plot=render(host,name,mode,dates,values);
+      }
     }
     const at=x=>Math.max(0,Math.min(rows.length-1,Math.floor((x-input.getBoundingClientRect().left)*rows.length/input.clientWidth)));
     const move=i=>store.cursor(group.value,rows[i]?.day,panel);
@@ -229,7 +243,7 @@ const linkedLab=(()=>{
     }
     function apply(group,from,to,origin){
       field("group").value=group;
-      if(!from||!to||from>to||!days.some(d=>d>=from&&d<=to)){
+      if(!from||!to||from>to||chartCore.bound(days,from)>=chartCore.bound(days,to,true)){
         field("note").textContent="請輸入包含有效交易日的起迄日期。";return;
       }
       if(!store.send("RANGE_CHANGED",{group,from,to},origin))sync();

@@ -1,0 +1,58 @@
+name: Offline verification
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -B -X utf8 -m tools.v2_acceptance quick
+
+  desktop:
+    if: github.event_name == 'workflow_dispatch'
+    needs: quick
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare disposable acceptance environment
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r requirements-acceptance.txt
+          .\.venv\Scripts\python.exe -m pip check
+      - run: .\.venv\Scripts\python.exe -B -X utf8 -m tools.v2_acceptance candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-evidence
+          if-no-files-found: error
+          path: |
+            quant_output/acceptance/candidate-*/checks.json
+            quant_output/acceptance/candidate-*/candidate.json
+            quant_output/acceptance/candidate-*/candidate.sha256
+            quant_output/acceptance/candidate-*/sbom.json
+            quant_output/acceptance/candidate-*/licenses.tsv
