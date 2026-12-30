@@ -2,7 +2,7 @@
 
 在自己的電腦上研究台股、美股、ETF 與指數。QuantPilot 把每次研究保存成一份有日期的快照，讓你回頭查資料來源、比較兩次判斷，再用當時可取得的資料回測策略、追蹤預測誤差。
 
-[下載正式版](https://github.com/shonwang-iron/quantpilot/releases/latest) · [研究中心手冊](RESEARCH.md) · [命令列工具手冊](docs/CLI.md) · [範例資料](examples/) · [V2 離線驗收與回退](docs/release.md)
+[下載正式版](https://github.com/shonwang-iron/quantpilot/releases/latest) · [研究中心手冊](RESEARCH.md) · [命令列工具手冊](docs/CLI.md) · [範例資料](examples/) · [V2 離線驗收與回退](docs/release.md) · [發行審查](docs/release.md#離線發行審查)
 
 ## 從研究中心開始
 

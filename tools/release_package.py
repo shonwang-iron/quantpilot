@@ -30,8 +30,8 @@ def archive(commit, path):
         for entry in sorted(tree, key=lambda e: e.name):
             if entry.isdir() or entry.name.endswith("/.gitattributes"):
                 continue
-            if not entry.isfile() or Path(entry.name).suffix.lower() not in {
-                    ".md", ".txt", ".py", ".mjs", ".js", ".html", ".css", ".csv", ".json", ".svg", ".jsonl", ".png"}:
+            if not entry.isfile() or (entry.name != "LICENSE" and Path(entry.name).suffix.lower() not in {
+                    ".md", ".txt", ".py", ".mjs", ".js", ".html", ".css", ".csv", ".json", ".svg", ".jsonl", ".png"}):
                 raise ValueError("未審查的檔案 " + entry.name)
             out.writestr(ZipInfo(entry.name), tree.extractfile(entry).read())
         version = updates.parse_catalog(tree.extractfile("quantpilot/research/releases.py").read())
@@ -91,7 +91,7 @@ def seal(folder, commit):
 def verify(folder, commit, expected):
     # Use the operator's trusted values. Never trust the digest adjacent to the ZIP.
     path = folder/"candidate.json"
-    if not re.fullmatch("[a-f0-9]{40}", commit) or digest(path) != expected:
+    if path.is_symlink() or not re.fullmatch("[a-f0-9]{40}", commit) or digest(path) != expected:
         raise ValueError("來源或清單雜湊不符")
     index = json.loads(path.read_bytes())
     if (index["format"] != FORMAT or index["channel"] != "test" or index["commit"] != commit

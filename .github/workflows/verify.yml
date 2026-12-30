@@ -56,3 +56,4 @@ jobs:
             quant_output/acceptance/candidate-*/candidate.sha256
             quant_output/acceptance/candidate-*/sbom.json
             quant_output/acceptance/candidate-*/licenses.tsv
+            quant_output/acceptance/candidate-*/review-template.json
