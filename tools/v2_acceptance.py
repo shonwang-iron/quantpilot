@@ -68,6 +68,15 @@ def quick():
                 failures=[t.id() for t, _ in result.errors + result.failures])
 
 
+def isolated_quick():
+    # Unit tests may clear process-wide environment variables, including Git configuration.
+    child = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "tools.v2_acceptance", "quick"],
+                           cwd=ROOT, stdout=subprocess.PIPE, timeout=300)
+    result = json.loads(child.stdout)
+    result["ok"] = result["ok"] and child.returncode == 0
+    return result
+
+
 def percentile(values):
     ordered = sorted(values)
     return dict(n=len(values), p50=ordered[math.ceil(.5*len(values))-1],
@@ -157,7 +166,7 @@ def candidate(executable):
         raise ValueError("封存版本不符")
     pkg.inventory(folder, pins())
     shutil.copyfile(ROOT/"docs"/"release.md", folder/"changes.md")
-    tasks = dict(quick=quick, restore=lambda:rollback_check.drill(folder, version),
+    tasks = dict(quick=isolated_quick, restore=lambda:rollback_check.drill(folder, version),
                  regression=lambda:regression(executable, folder), performance=lambda:performance(executable))
     for key, task in tasks.items():
         print(key, flush=True)

@@ -3,6 +3,16 @@
 // Exchange-local day labels are encoded as UTC midnight, never browser-local dates.
 const chartCore=(()=>{
   const iso=time=>new Date(time).toISOString().slice(0,10);
+  // Sorted session labels. The upper bound is exclusive, including on market holidays.
+  function bound(days,day,upper=false){
+    let lo=0,hi=days.length;
+    while(lo<hi){
+      const mid=Math.floor((lo+hi)/2);
+      if(days[mid]<day||(upper&&days[mid]===day))lo=mid+1;
+      else hi=mid;
+    }
+    return lo;
+  }
   function windowFor(days,period){
     const end=days.at(-1),date=new Date(end);
     if(period==="MAX")return [days[0],end];
@@ -15,7 +25,7 @@ const chartCore=(()=>{
       date.setUTCDate(Math.min(date.getUTCDate(),day)+1);
     }
     const start=iso(date);
-    return [days.find(d=>d>=start),end];
+    return [days[bound(days,start)],end];
   }
 
   function store(days,symbol,benchmark,panels,notify,frame=requestAnimationFrame){
@@ -63,7 +73,8 @@ const chartCore=(()=>{
           else delete ranges[panel];
           next={...state,groups:{...state.groups,[panel]:group},ranges};
         }else if(kind==="RANGE_CHANGED"&&Object.hasOwn(state.ranges,group)){
-          const first=days.find(d=>d>=from),last=days.findLast(d=>d<=to);
+          if(!from||!to)return false;
+          const first=days[bound(days,from)],last=days[bound(days,to,true)-1];
           if(!first||!last||first>last)return false;
           const old=state.ranges[group];
           if(old[0]===first&&old[1]===last)return false;
@@ -144,5 +155,5 @@ const chartCore=(()=>{
     }
     return {read,clear};
   }
-  return {store,windowFor,queries,iso};
+  return {store,windowFor,queries,iso,bound};
 })();
