@@ -47,6 +47,25 @@ store.cursor("A",null,"k");store.destroy();frames.shift()();
 assert.equal(events.length,before+1);
 assert.deepEqual(chartCore.windowFor(["2024-02-29","2024-03-01","2024-03-31"],"1M"),["2024-03-01","2024-03-31"]);
 
+const widgets=chartCore.store(days,"TW-2330",null,["rsi"],()=>{},fn=>frames.push(fn));
+const id=chartCore.nextId(widgets.state.widgets,"rsi");
+assert.equal(id,"rsi-2");
+const original=widgets.state.widgets[0],baseRange=widgets.state.ranges.A;
+widgets.send("LAYOUT",{widgets:[{...original,group:"A"},{...original,id,option:"rsi7",group:id}],
+  ranges:{...widgets.state.ranges,[id]:initial},window:7});
+widgets.send("RANGE_CHANGED",{group:id,from:days[1],to:days[5]});
+assert.equal(widgets.state.ranges.A,baseRange);
+assert.deepEqual(widgets.state.ranges[id],[days[1],days[5]]);
+widgets.send("GROUP_CHANGED",{panel:id,group:"B"});
+assert.equal(widgets.state.ranges[id],undefined);
+widgets.send("UNDO");
+assert.equal(widgets.state.groups[id],id);
+assert.deepEqual(widgets.state.widgets.map(w=>w.option),["rsi","rsi7"]);
+widgets.send("UNDO");widgets.send("UNDO");
+assert.deepEqual(widgets.state.widgets,[original]);
+widgets.send("REDO");assert.equal(widgets.state.widgets[1].id,id);
+widgets.destroy();
+
 async function leases(){
   let count=0,resolve,active;
   const start=signal=>new Promise(done=>{count++;resolve=done;active=signal;});

@@ -32,3 +32,15 @@
 #ws-cards details{max-height:280px;overflow:auto}
 #ws-work :focus-visible{scroll-margin-block:130px 30px}
 #linked [hidden]{display:none!important}
+
+#lk-grid .ws-tools{gap:6px;margin:10px 0 6px}
+#lk-grid .ws-tools button{font-size:.86rem;min-height:30px;padding:4px 10px}
+#lk-grid .ws-source{border-top:1px solid var(--line);padding-top:8px;font-size:.88rem;overflow-wrap:anywhere}
+#lk-grid .ws-source summary{color:var(--accent);cursor:pointer;font-weight:600}
+#lk-grid .ws-source p{margin:5px 0}
+#lk-grid article.ws-expanded,#lk-grid article:fullscreen{
+  position:fixed;inset:0;z-index:1000;overflow:auto;box-sizing:border-box;
+  width:100vw;height:100dvh;padding:24px;border-radius:0;--plot:max(270px,calc(100dvh - 325px))
+}
+#lk-grid article.ws-expanded .ws-actions:not(.ws-tools){display:none}
+body:has(#lk-grid .ws-expanded){overflow:hidden}

@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.11", "V2 桌機研究工作區",
+            ("在圖表中心開啟研究工作區，複製同型圖表，分別設定指標與時間區間。", "start"),
+            ("每張圖可全螢幕檢視、核對來源和最後觀測日期，或匯出含比較基準的 CSV 與 PNG。", "start")),
     release("2.0.0.beta.10", "V2 本機營收申報",
             ("在資料管理中心的標準資料匯入選擇財報，試匯台股月營收或美股 10-K 年營收。", "data"),
             ("按代號及期間檢查申報缺口、下載待填 CSV，核對各次修訂和來源時間。", "data")),

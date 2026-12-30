@@ -95,24 +95,44 @@ def timeline(rows, events=(), facts=(), market="TW", *, indicator_version=VERSIO
     return result
 
 
+def rsi_series(prices, length):
+    """Wilder smoothing within one continuous segment, without rounding intermediate values."""
+    gain = loss = 0
+    for i, price in enumerate(prices):
+        if i:
+            delta = price-prices[i-1]
+            n = min(i, length)
+            gain = (gain*(n-1)+max(delta, 0))/n
+            loss = (loss*(n-1)+max(-delta, 0))/n
+        yield (100*gain/(gain+loss) if gain+loss else 50) if i >= length else None
+
+
+def workspace_rsi(rows, market, lengths):
+    """Warm up before pagination. Never carry a prior segment through a session gap."""
+    start = 0
+    for i in range(1, len(rows)+1):
+        if i < len(rows) and sessions.continuous(rows[i-1], rows[i], market):
+            continue
+        prices = [row["adjusted"] for row in rows[start:i]]
+        for values in zip(*(rsi_series(prices, n) for n in lengths)):
+            yield dict(zip(lengths, values))
+        start = i
+
+
 def _segment(rows, news, version=VERSION):
     prices = [r["adjusted"] for r in rows]
     volumes = [r.get("volume") for r in rows]
     macd = MACD(version=version)
     returns = [log(b/a) for a, b in zip(prices, prices[1:])]
     line = []
-    gain = loss = 0
+    strength = rsi_series(prices, 14)
     smooth = ema(prices, 20)
     ranges = directional(rows)
     obv = 0
     for i, price in enumerate(prices):
         stamp = rows[i]["date"]
         ma = {str(n): sum(prices[i+1-n:i+1])/n for n in SPANS if i+1 >= n}
-        if i:
-            delta = price-prices[i-1]
-            gain = (gain*min(i-1, 13)+max(delta, 0))/min(i, 14)
-            loss = (loss*min(i-1, 13)+max(-delta, 0))/min(i, 14)
-        rsi = (100*gain/(gain+loss) if gain+loss else 50) if i >= 14 else None
+        rsi = next(strength)
         flags = []
         t = dict(date=stamp, ma=ma, rsi=rsi, flags=flags, events=news.get(stamp, []), **next(ranges))
         if i >= 19:

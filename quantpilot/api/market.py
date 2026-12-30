@@ -38,6 +38,15 @@ def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False, diagno
         base["linked"] = {t["date"]: dict(macd=t.get("histogram"), rsi=t.get("rsi"),
                           mood=scores.get(t["date"]), benchmark=closes.get(t["date"]))
                           for t in base["line"]}
+        if workspace_view:
+            from ..research.layouts import OPTIONS
+            lengths = [int(k[3:]) for k in OPTIONS["rsi"] if k != "rsi"]
+            counts = {m["date"]: m.get("count") for m in mood}
+            strength = technicals.workspace_rsi(base["rows"], key[:2], lengths)
+            for t, values in zip(base["line"], strength, strict=True):
+                day = t["date"]
+                base["linked"][day].update(dif=t.get("dif"), signal=t.get("signal"), count=counts.get(day),
+                                           **{f"rsi{n}": value for n, value in values.items()})
     return base, digest
 
 

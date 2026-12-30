@@ -30,6 +30,35 @@ class LayoutTests(unittest.TestCase):
         self.manager.activate(dict(current=trial["id"], id="original", confirm=True))
         self.assertEqual(before, original.getvalue())
 
+    def test_repeated_rsi_round_trip_and_isolated_identity(self):
+        saved = layouts.validate(LEGACY)
+        self.assertEqual(layouts.validate(saved), saved)
+        widgets = [dict(type="rsi", id="rsi", option="rsi7", group="A", width=1, height=1),
+                   dict(type="rsi", id="rsi-2", option="rsi21", group="rsi-2", width=2, height=2)]
+        ranges = dict(saved["ranges"], **{"rsi-2": ["2025-03-15", PAIR[1]]})
+        layout = dict(saved, schemaVersion=3, widgets=widgets, ranges=ranges, active="rsi-2")
+        items = layouts.exchange(self.home, dict(op="save", slot="custom", rev=0, layout=layout))["items"]
+        self.assertEqual(items["custom"]["layout"], layout)
+        trial = self.trial(self.export())
+        self.manager.activate(dict(current="original", id=trial["id"], confirm=True))
+        self.assertEqual(layouts.read(self.manager.root), items)
+
+    def test_reject_invalid_widget_options_and_unsafe_ids(self):
+        widget = dict(type="rsi", id="rsi", group="A", option="rsi", width=1, height=1)
+        doc = dict(layouts.validate(LEGACY), schemaVersion=3)
+        widgets = [widget] + [dict(widget, id=f"rsi-{n}") for n in range(2, 13)]
+        self.assertEqual(layouts.validate(dict(doc, widgets=widgets))["widgets"], widgets)
+        for bad in [dict(id="__proto__"), dict(id="price"), dict(id="rsi-1"), dict(option="close"),
+                    dict(option="rsi999"), dict(option=True), dict(option={}), dict(group="rsi-2"),
+                    dict(symbol="TW-2330"), dict(url="https://example.org")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                layouts.validate(dict(doc, widgets=[widget | bad]))
+        for invalid in [[widget, widget], widgets + [dict(widget, id="price", type="price", option="price")]]:
+            with self.assertRaises(ValueError):
+                layouts.validate(dict(doc, widgets=invalid))
+        with self.assertRaises(ValueError):
+            layouts.validate(dict(doc, widgets=[widget], active="rsi-2"))
+
     def test_layout_rejects_bad_control_or_payload(self):
         standard = layouts.validate(LEGACY)
         for bad in [dict(LEGACY, schemaVersion=77), dict(LEGACY, range=PAIR[::-1]),
@@ -59,6 +88,21 @@ class ChartAPI(unittest.TestCase):
         post(save, 409)
         post(dict(save, rev=1, layout=dict(layout, schemaVersion=5)), 400)
         self.assertEqual(post(dict(op="list"))["items"], first)
+
+    def test_widget_rsi_warms_up_before_query_and_resets_after_gap(self):
+        from quantpilot.research import technicals
+        req = dict(platform.QUERY, linked=True, workspace=True, basis="adjusted")
+        bars = self.ask(req)["data"]["bars"]
+        by_day = {bar["row"][0]:bar["linked"] for bar in bars}
+        self.assertEqual(by_day["2025-07-31"]["rsi7"], 50)
+        self.assertIsNone(by_day["2025-08-04"]["rsi6"])
+        self.assertIsNone(by_day["2025-08-05"]["rsi21"])
+        series = [20,21,18,19,24,21,19,22,25,18]
+        short, long = [list(technicals.rsi_series(series, n)) for n in (6,9)]
+        self.assertEqual(short[:6], [None]*6)
+        self.assertAlmostEqual(short[6], 100*7/15)
+        self.assertAlmostEqual(long[9], 100*13/28)
+        self.assertNotEqual(short[9], long[9])
 
     def test_cards_and_financial_release(self):
         doc = json.loads(self.file.read_text(encoding="utf8"))

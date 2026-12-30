@@ -28,11 +28,28 @@ const chartCore=(()=>{
     return [days[bound(days,start)],end];
   }
 
+  const limit=12;
+  const options={
+    price:{price:"日 K",close:"收盤線"},volume:{volume:"成交量",thousands:"成交量（千股）"},
+    macd:{macd:"MACD 柱",dif:"DIF 線",signal:"訊號線"},
+    rsi:{rsi:"RSI 14",rsi6:"RSI 6",rsi7:"RSI 7",rsi9:"RSI 9",rsi21:"RSI 21",rsi28:"RSI 28",rsi30:"RSI 30"},
+    mood:{mood:"7 日情緒",count:"7 日可評分筆數"},benchmark:{benchmark:"基準收盤",relative:"基準首值為 100"}
+  };
+  const widget=({type,id=type,option=type,width=1,height=1})=>({id,type,option,width,height});
+  function nextId(widgets,type){
+    for(let n=1;n<=limit;n++){
+      const id=n===1?type:type+"-"+n;
+      if(!widgets.some(w=>w.id===id))return id;
+    }
+  }
+  function caption({type,id,option}){
+    return options[type][option]+(id===type?"":" · #"+id.split("-")[1]);
+  }
   function store(days,symbol,benchmark,panels,notify,frame=requestAnimationFrame){
     const initial=windowFor(days,"1Y"),past=[],future=[],seen=new Set();
     const groups=Object.fromEntries(panels.map(p=>[p,"A"]));
     let state={symbol,benchmark,groups,ranges:{A:initial,B:initial},
-      widgets:panels.map(type=>({type,width:1,height:1})),window:30};
+      widgets:panels.map(type=>widget({type})),window:30};
     let rev=0,seq=0,busy=false,closed=false,scheduled=false;
     const pending=new Map();
     function cursor(group,day,origin){
@@ -64,9 +81,9 @@ const chartCore=(()=>{
       }else{
         if(kind==="LAYOUT"){
           const {widgets,ranges,window}=payload;
-          const groups=Object.fromEntries(widgets.map(w=>[w.type,w.group]));
-          next={...state,widgets:widgets.map(({type,width,height})=>({type,width,height})),groups,ranges,window};
-        }else if(kind==="GROUP_CHANGED"&&panels.includes(panel)&&["A","B",panel].includes(group)){
+          const groups=Object.fromEntries(widgets.map(w=>[w.id??w.type,w.group]));
+          next={...state,widgets:widgets.map(widget),groups,ranges,window};
+        }else if(kind==="GROUP_CHANGED"&&Object.hasOwn(state.groups,panel)&&["A","B",panel].includes(group)){
           if(state.groups[panel]===group)return false;
           const ranges={...state.ranges};
           if(group===panel)ranges[group]=ranges[state.groups[panel]];
@@ -175,5 +192,5 @@ const chartCore=(()=>{
     if(points.at(-1)!==n-1)points.push(n-1);
     return points;
   }
-  return {store,windowFor,queries,iso,bound,miniature};
+  return {limit,options,widget,nextId,caption,store,windowFor,queries,iso,bound,miniature};
 })();

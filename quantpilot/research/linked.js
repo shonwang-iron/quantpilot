@@ -38,7 +38,7 @@ const linkedLab=(()=>{
   function render(host,name,type,dates,values){
     const css=getComputedStyle(host),color=k=>css.getPropertyValue("--"+k).trim();
     const up=color("rising"),down=color("falling"),blue=color("series");
-    const candle=type==="price",line=["rsi","benchmark","close"].includes(type);
+    const candle=type==="price",line=type.startsWith("rsi")||["benchmark","close","relative","dif","signal"].includes(type);
     const numbers=values.flat().filter(Number.isFinite);
     if(!numbers.length){
       host.append(element("span","N/A · 區間無有效資料","lk-empty"));
@@ -54,7 +54,7 @@ const linkedLab=(()=>{
           showSymbol:dates.length===1,symbolSize:5,barMaxWidth:24,
           lineStyle:{color:blue,width:2},itemStyle:candle?{color:up,color0:down,borderColor:up,borderColor0:down}:
             {color:line?blue:p=>p.value<0?down:blue}}]});
-      return {destroy:()=>chart.dispose(),x:i=>chart.convertToPixel({xAxisIndex:0},i),
+      return {image:()=>chart.renderToCanvas({pixelRatio:2}),destroy:()=>chart.dispose(),x:i=>chart.convertToPixel({xAxisIndex:0},i),
         y:v=>chart.convertToPixel({yAxisIndex:0},v)};
     }
     const lib=LightweightCharts;
@@ -83,7 +83,7 @@ const linkedLab=(()=>{
       chart.timeScale().setVisibleLogicalRange({from:0,to:dates.length-1});
     }
     update(dates,values);
-    return {update,destroy:()=>chart.remove(),x:i=>chart.timeScale().logicalToCoordinate(i),
+    return {update,image:()=>chart.takeScreenshot(),destroy:()=>chart.remove(),x:i=>chart.timeScale().logicalToCoordinate(i),
       y:v=>series.priceToCoordinate(v)};
   }
 
@@ -115,24 +115,83 @@ const linkedLab=(()=>{
     const environment=document.querySelector('meta[name="quantpilot-environment"]').content;
     return cache.read({environment,body},signal,s=>fetchRows({...body,rev},s));
   }
-  function chart(panel,unit,name,store,apply){
+  function widgetCsv(metadata,rows,values,mode){
+    const cell=v=>{
+      let s=String(v??"");
+      if(typeof v==="string"&&/^\s*[=+@-]/.test(s))s="'"+s;
+      return '"'+s.replaceAll('"','""')+'"';
+    };
+    const fields=mode==="price"?["開","高","低","收"]:["數值"];
+    const data=[["日期",...fields,...Object.keys(metadata)]];
+    rows.forEach(({day},i)=>data.push([day,...(mode==="price"?values[i]??[null,null,null,null]:[values[i]]),
+      ...Object.values(metadata)]));
+    return new Blob(["\ufeff",data.map(r=>r.map(cell).join(",")).join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});
+  }
+  function widgetImage(meta,plot,limits,file,failed){
+    const canvas=element("canvas"),c=canvas.getContext("2d"),css=getComputedStyle($("linked"));
+    canvas.width=Math.max(1200,plot.width);
+    const h=Math.min(1600,Math.max(360,Math.round(plot.height*canvas.width/plot.width)));
+    canvas.height=h+246;
+    c.fillStyle=css.getPropertyValue("--card");c.fillRect(0,0,canvas.width,canvas.height);
+    c.fillStyle=css.getPropertyValue("--ink");
+    const write=(s,y)=>c.fillText(s,26,y,canvas.width-52);
+    c.font="bold 30px sans-serif";write(meta.標的+"   "+meta.圖表+"（"+meta.單位+"）",42);
+    c.font="22px sans-serif";write(meta.區間+"   "+meta.時區+"   "+meta.口徑+"   "+meta.觀測狀態,80);
+    c.drawImage(plot,24,100,canvas.width-48,h);
+    write(limits,h+130);
+    write("來源　"+meta.來源+"　快照 "+meta.快照+"　"+meta.快照版本,h+162);
+    write("基準　"+meta.比較基準+"　"+meta.行情時效,h+194);
+    write("QuantPilot   ·   "+meta.實例+"   ·   "+field("credit").textContent,h+226);
+    canvas.toBlob(blob=>{if(blob)transferDesk.save(blob,file);else failed();},"image/png");
+  }
+
+  function chart(panel,unit,name,store,apply,context){
     const card=element("article"),title=element("div",undefined,"lk-row"),group=element("select");
-    group.setAttribute("aria-label",panels[panel]+"連動群組");
+    const heading=element("h3");
     setOptions(group,[["A","A 組"],["B","B 組"],[panel,"獨立"]],"A");
     group.onchange=()=>store.send("GROUP_CHANGED",{panel,group:group.value},panel);
-    title.append(element("h3",panels[panel]+" · "+unit),group);
+    title.append(heading,group);
     const out=element("output"),box=element("div",undefined,"lk-box"),host=element("div",undefined,"lk-canvas");
     const input=element("div",undefined,"lk-input"),line=element("i"),cross=element("em"),brush=element("b");
     const axis=element("small"),limits=element("small");
     input.tabIndex=0;input.setAttribute("role","slider");
-    input.setAttribute("aria-label",panels[panel]+"，左右鍵逐日查值");
+    const actions=element("div",undefined,"ws-actions ws-tools"),info=element("details",undefined,"ws-source");
+    const summary=element("summary","資料來源"),details=element("div");
+    info.append(summary,details);
     line.hidden=cross.hidden=brush.hidden=true;
     input.append(brush,line,cross);box.append(host,input);card.append(title,out,box,axis,limits);
+    card.append(actions,info);
     field("grid").append(card);
-    let rows=[],plot,drag,index=-1,currentRange,mode;
+    let rows=[],plot,drag,index=-1,currentRange,mode,option,values,metadata;
+    const full=button("全螢幕",async()=>{
+      if(document.fullscreenElement===card){await document.exitFullscreen();return;}
+      if(card.classList.contains("ws-expanded")){expand(false);return;}
+      try{await card.requestFullscreen();}
+      catch{expand(true);}
+    },"secondary ws-full");
+    function expand(on){
+      card.classList.toggle("ws-expanded",on);
+      full.textContent=on?"退出全螢幕":"全螢幕";
+      full.setAttribute("aria-pressed",on);
+      if(on)full.focus();
+    }
+    card.onfullscreenchange=()=>expand(document.fullscreenElement===card);
+    card.onkeydown=e=>{if(e.key==="Escape"&&card.classList.contains("ws-expanded")&&!document.fullscreenElement)expand(false);};
+    const error=element("span",undefined,"quality-warn");
+    error.setAttribute("role","status");
+    function download(ext){
+      error.textContent="";
+      try{
+        const file=context.key+"-"+panel+"-"+option+"-"+currentRange.join("_")+"."+ext;
+        if(ext==="csv")transferDesk.save(widgetCsv(metadata,rows,values,mode),file);
+        else widgetImage(metadata,plot.image(),limits.textContent,file,()=>{error.textContent="圖片匯出失敗。";});
+      }catch{error.textContent="無法匯出，請檢查圖表資料。";}
+    }
+    const image=button("PNG",()=>download("png"),"secondary ws-png");
+    actions.append(full,button("CSV",()=>download("csv"),"secondary ws-csv"),image,error);
     function point(i){
       index=i;
-      const row=rows[i]||rows.at(-1),value=row[mode];
+      const row=rows[i]||rows.at(-1),value=values[i<0?rows.length-1:i];
       const label=Array.isArray(value)?value.map((v,i)=>"開高低收"[i]+" "+fmt(v)).join(" · "):fmt(value);
       line.hidden=i<0;
       const price=Array.isArray(value)?value[3]:value;
@@ -149,15 +208,40 @@ const linkedLab=(()=>{
       group.value=store.state.groups[panel];
       const range=store.state.ranges[group.value];
       cancel();
-      if(!force&&currentRange===range){point(-1);return;}
+      const widget=store.state.widgets.find(w=>w.id===panel);
+      if(!force&&currentRange===range&&option===widget.option){point(-1);return;}
       currentRange=range;
+      option=widget.option;
       const days=desk.days,previous=mode;
       rows=all.slice(chartCore.bound(days,range[0]),chartCore.bound(days,range[1],true));
-      const dates=rows.map(r=>r.day);
-      mode=panel==="price"&&!rows.some(r=>r.price)?"close":panel;
-      const values=rows.map(r=>r[mode]??null),nums=values.flat().filter(Number.isFinite);
+      const dates=rows.map(r=>r.day),caption=chartCore.caption(widget);
+      mode=option==="price"&&!rows.some(r=>r.price)?"close":option;
+      const anchor=mode==="relative"?rows.find(r=>Number.isFinite(r.benchmark)&&r.benchmark>0):null;
+      const basis=anchor?.benchmark;
+      values=rows.map(r=>{
+        if(mode==="relative")return basis&&Number.isFinite(r.benchmark)?100*r.benchmark/basis:null;
+        if(mode==="thousands")return Number.isFinite(r.volume)?r.volume/1000:null;
+        return r[mode]??null;
+      });
+      const nums=values.flat().filter(Number.isFinite);
+      const units=({relative:"點",thousands:"千股",count:"筆"})[mode]||unit;
+      heading.textContent=caption+" · "+units;
+      group.setAttribute("aria-label",caption+"連動群組");
+      input.setAttribute("aria-label",caption+"，左右鍵逐日查值");
+      const last=dates[values.findLastIndex(v=>v!=null)];
+      const stamp=last?"最近觀測 "+last+(last<dates.at(-1)?" · 末日缺值":""):"區間無觀測";
+      const benchmark=widget.type==="benchmark",mood=widget.type==="mood";
+      const origin=benchmark?context.benchmark:mood?"研究快照 · 新聞情緒統計":context.source;
+      const quote=benchmark?context.baseBasis+(anchor?" · "+anchor.day+" = 100":""):mood?"近 7 日快照樣本":widget.type==="volume"?"日成交量":context.basis;
+      metadata={標的:context.key,圖表:option==="price"&&mode==="close"?caption+"（僅收盤）":caption,單位:units,區間:currentRange.join(" 至 "),來源:origin,
+        比較基準:context.benchmark,快照:context.date,口徑:quote,時區:context.zone,
+        觀測狀態:stamp,實例:panel,快照版本:context.version,基準版本:context.baseVersion,行情時效:context.age};
+      summary.textContent="來源 · "+stamp;
+      details.replaceChildren(...Object.entries(metadata).map(([k,v])=>element("p",k+"　"+v)));
+      image.disabled=!nums.length;
+      error.textContent="";
       axis.replaceChildren(element("span",dates[0]),element("span",dates.at(-1)));
-      limits.textContent=(mode==="close"?"缺完整開高低，顯示收盤線 · ":"")+
+      limits.textContent=(mode==="close"&&option==="price"?"缺完整開高低，顯示收盤線 · ":"")+
         (nums.length?"觀測範圍 "+fmt(Math.min(...nums))+" ～ "+fmt(Math.max(...nums)):"無觀測")+
         " · "+values.filter(v=>v!=null).length+" / "+rows.length+" 日";
       input.setAttribute("aria-valuemin","0");input.setAttribute("aria-valuemax",rows.length-1);
@@ -212,32 +296,34 @@ const linkedLab=(()=>{
       }
     };
     return {draw,host,card,title,box,cursor:day=>point(rows.findIndex(r=>r.day===day)),
-      switchTo(next,all){name=next;if(store.state.groups[panel])draw(all,true);else currentRange=null;},destroy:()=>plot?.destroy()};
+      switchTo(next,all){name=next;if(store.state.groups[panel])draw(all,true);else currentRange=null;},destroy:()=>{plot?.destroy();card.remove();}};
   }
 
-  function mount(rows,source,key,base,name){
-    const days=rows.map(r=>r.day),ids=Object.keys(panels),views={};
+  function mount(rows,source,key,base,name,context){
+    const days=rows.map(r=>r.day),views={};
     let tools;
-    const store=chartCore.store(days,key,base,ids,(state,event)=>{
+    const store=chartCore.store(days,key,base,Object.keys(panels),(state,event)=>{
       if(event.kind==="CROSSHAIR_MOVED"){
         const day=event.at==null?null:iso(event.at);
-        for(const p of ids)if(state.groups[p]===event.group)views[p].cursor(day);
+        for(const {id} of state.widgets)if(state.groups[id]===event.group)views[id].cursor(day);
         tools.inspect(day,event.group);
       }else{
+        reconcile();
         sync(event.kind==="LAYOUT"?event.payload.active:null);
-        for(const p of ids)if(state.groups[p])views[p].draw(rows,false);
+        for(const view of Object.values(views))view.draw(rows,false);
       }
     });
     const units={price:source.unit,volume:"股",macd:source.unit,rsi:"點",mood:"指數",benchmark:base?(key.startsWith("TW-")?"TWD":"USD"):"點"};
     function sync(active){
       const scope=field("group"),pairs=[["A","A 組"],["B","B 組"]];
-      for(const p of ids)if(store.state.groups[p]===p)pairs.push([p,panels[p]+"（獨立）"]);
+      for(const w of store.state.widgets)if(store.state.groups[w.id]===w.id)pairs.push([w.id,chartCore.caption(w)+"（獨立）"]);
       setOptions(scope,pairs,typeof active==="string"?active:scope.value);
       const [from,to]=store.state.ranges[scope.value];
       field("from").value=from;field("to").value=to;
       field("period").value=["1Y",...Object.keys(periods)].find(k=>k!=="custom"&&
         chartCore.windowFor(days,k).join()===from+","+to)||"custom";
-      field("note").textContent=scope.selectedOptions[0].text+" · "+from+" 至 "+to;
+      field("note").textContent=key+" · "+scope.selectedOptions[0].text+" · "+from+" 至 "+to+
+        " · 基準 "+context.benchmark+" · "+context.age;
       tools?.sync();
       field("undo").disabled=!store.undo;field("redo").disabled=!store.redo;
     }
@@ -265,25 +351,36 @@ const linkedLab=(()=>{
     const widths=new WeakMap(),resize=new ResizeObserver(entries=>{
       for(const {target} of entries)if(target.clientWidth&&target.clientWidth+"x"+target.clientHeight!==widths.get(target)){
         widths.set(target,target.clientWidth+"x"+target.clientHeight);
-        views[target.dataset.panel].draw(rows,true);
+        const view=views[target.dataset.panel];
+        if(view?.host===target)view.draw(rows,true);
       }
       tools?.markers();
     });
-    observer=new MutationObserver(()=>{for(const p of ids)if(store.state.groups[p])views[p].draw(rows,true);});
+    observer=new MutationObserver(()=>{for(const v of Object.values(views))v.draw(rows,true);});
     observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
-    desk={days,switchTo(next){
-      for(const p of ids)views[p].switchTo(next,rows);
+    desk={days,key,switchTo(next){
+      name=next;
+      for(const v of Object.values(views))v.switchTo(next,rows);
     },destroy(){
       tools?.destroy();resize.disconnect();observer.disconnect();store.destroy();
       for(const view of Object.values(views))view.destroy();
       for(const el of field("tools").querySelectorAll("button,select"))el.onclick=el.onchange=null;
     }};
-    for(const p of ids){
-      const view=views[p]=chart(p,units[p],name,store,apply);
-      view.host.dataset.panel=p;
-      widths.set(view.host,view.host.clientWidth+"x"+view.host.clientHeight);
-      view.draw(rows,true);resize.observe(view.host);
+    function reconcile(){
+      for(const [id,view] of Object.entries(views))if(!store.state.groups[id]){
+        resize.unobserve(view.host);
+        view.destroy();
+        delete views[id];
+      }
+      for(const {id,type} of store.state.widgets)if(!views[id]){
+        const view=views[id]=chart(id,units[type],name,store,apply,context);
+        view.host.dataset.panel=id;
+        widths.set(view.host,view.host.clientWidth+"x"+view.host.clientHeight);
+        resize.observe(view.host);
+      }
     }
+    reconcile();
+    for(const view of Object.values(views))view.draw(rows,true);
     tools=desk.tools=chartWorkspace({views,store,days,rows,panels,apply,fmt,source});
     tools.sync();
   }
@@ -300,6 +397,7 @@ const linkedLab=(()=>{
   }
   function refresh(){
     const rev=++generation;
+    const layout=desk?.key===field("key").value?desk.tools.documentLayout():null;
     clearTimeout(timer);controller?.abort();clear();
     const item=latestItems().find(i=>i.key===field("key").value);
     if(!item){status("empty","請先建立本機股票或 ETF 研究。");return;}
@@ -315,14 +413,21 @@ const linkedLab=(()=>{
         if(signal.aborted||rev!==generation)return;
         const {rows,source,warnings}=data;
         if(!rows.length){status("empty",item.key+" · 快照中沒有可用的日線。");return;}
-        let label=source.benchmark+"（"+source.benchmarkSource+"）";
+        const label=other?base.key+"（"+other.source.source+" · "+other.source.date+"）":
+          source.benchmark+"（"+source.benchmarkSource+"）";
+        const lastDay=rows.at(-1).day;
+        const today=new Intl.DateTimeFormat("sv-SE",{timeZone:item.key.startsWith("TW-")?"Asia/Taipei":"America/New_York"}).format(new Date());
+        const lag=Math.round((Date.parse(today)-Date.parse(lastDay))/86400000);
+        const age="行情至 "+lastDay+"（"+(lag<0?"晚於本機日期":lag===0?"今日":"距今 "+lag+" 個日曆日")+"）";
+        const context={key:item.key,benchmark:label,age,date:source.date,source:source.source,zone:source.zone,
+          version:item.stamp,baseVersion:base?.stamp??item.stamp,baseBasis:other?"還原日線":"快照指數收盤",basis:item.latest.type==="指數"?"原始點位":"還原日線"};
         if(other){
           const prices=new Map(other.rows.map(r=>[r.day,r.close]));
-          label=base.key+"（"+other.source.source+" · "+other.source.date+"）";
-          mount(rows.map(r=>({...r,benchmark:prices.get(r.day)??null})),source,item.key,base.key,name);
-        }else mount(rows,source,item.key,null,name);
+          mount(rows.map(r=>({...r,benchmark:prices.get(r.day)??null})),source,item.key,base.key,name,context);
+        }else mount(rows,source,item.key,null,name,context);
+        if(layout)desk.tools.restore(layout);
         desk.summary=item.key+" · "+source.source+" · 快照 "+source.date+" · "+source.zone+
-          " · 基準 "+label+" · 同日比對 · 漲紅跌綠"+
+          " · "+age+" · 基準 "+label+" · 同日比對 · 漲紅跌綠"+
           (warnings.includes("MISSING_SESSIONS")?" · 有缺漏交易日，僅列有效行情":"")+
           (warnings.includes("UNKNOWN_CALENDAR")?" · 部分年度休市日未核對":"");
         status("ready",desk.summary);
