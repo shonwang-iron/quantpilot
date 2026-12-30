@@ -61,8 +61,15 @@ export async function dashboard({ev,call,until,press,capture}){
   await press("Enter",13);
   await ev(rsi+".querySelector('select').value='rsi';"+rsi+".querySelector('select').onchange()");
   await select("lk-group","rsi");await select("lk-period","1M");
+  await ev(rsi+".querySelector('.ws-copy').click()");
+  const clone="document.querySelector('#lk-grid [data-id=rsi-2]')";
+  await ev(clone+".querySelector('.ws-option').value='rsi7';"+clone+".querySelector('.ws-option').onchange()");
+  await select("lk-group","rsi-2");await select("lk-period","3M");
   const saved=await visible();
   assert.deepEqual(saved[2].slice(0,4),["rsi","2","1","rsi"]);
+  assert.notEqual(await ev(rsi+".querySelector('output').textContent"),await ev(clone+".querySelector('output').textContent"));
+  assert.deepEqual(saved[3].slice(0,4),["rsi","2","1","rsi-2"]);
+  assert.notEqual(saved[2][4],saved[3][4]);
   await until("!$('ws-save').disabled");
   await click("ws-auto");await click("ws-save");await until("$('ws-message').textContent.includes('已儲存')");
   await capture("workspace-edit");
@@ -92,9 +99,47 @@ export async function dashboard({ev,call,until,press,capture}){
     dt.items.add(new File([JSON.stringify(${JSON.stringify(doc)})],"layout.json",{type:"application/json"}));
     $("ws-file").files=dt.files;return $("ws-file").onchange({target:$("ws-file")});
   })()`);
+  assert.equal(json.schemaVersion,3);
+  assert.deepEqual(json.widgets.filter(w=>w.type==="rsi").map(w=>[w.id,w.option]),[["rsi","rsi"],["rsi-2","rsi7"]]);
+  assert.ok(!JSON.stringify(json).includes("TW-2330"));
+  for(const legacy of [{schemaVersion:1,panels:["price","rsi"],range:json.ranges.A},
+    {schemaVersion:2,active:"A",window:30,ranges:{A:json.ranges.A,B:json.ranges.B},
+      widgets:[{type:"rsi",group:"A",width:1,height:1}]}]){
+    await upload(legacy);await click("ws-confirm");
+    assert.equal((await visible()).length,legacy.panels?.length??1);
+    assert.equal(await ev(rsi+".querySelector('.ws-option').value"),"rsi");
+  }
   await click("ws-use");await upload(json);
   assert.equal(await ev("$('ws-confirm').hidden"),false);
   await click("ws-confirm");assert.deepEqual(await visible(),saved);
+  assert.equal(await ev(clone+".querySelector('.ws-option').value"),"rsi7");
+  assert.match(await ev(clone+".querySelector('.ws-source').textContent"),/來源.*比較基準.*快照版本/);
+  assert.match(await read("lk-note"),/TW-2330.*基準.*行情至/);
+  await ev(clone+".querySelector('.ws-full').click()");
+  await until(clone+".classList.contains('ws-expanded')");
+  await ev(clone+".querySelector('.ws-full').click()");
+  await until("!"+clone+".classList.contains('ws-expanded')");
+  for(const engine of ["ec","lw"]){
+    await select("lk-engine",engine);await ready();
+    const exported=await ev(`(async()=>{
+      const save=transferDesk.save,results=[];
+      try{
+        transferDesk.save=(blob,file)=>results.push({blob,file});
+        const widget=${clone};
+        widget.querySelector('.ws-csv').click();widget.querySelector('.ws-png').click();
+        for(let n=0;n<60&&results.length<2;n++)await new Promise(r=>setTimeout(r,30));
+        const [csv,png]=results;
+        if(!png)return {error:widget.querySelector('.quality-warn').textContent||"missing png"};
+        const bitmap=await createImageBitmap(png.blob);
+        return {csv:(await csv.blob.text()).split("\\n").slice(0,2).join(" "),file:png.file,
+          type:png.blob.type,width:bitmap.width};
+      }finally{transferDesk.save=save;}
+    })()`);
+    assert.ok(!exported.error,engine+" "+exported.error);
+    assert.match(exported.csv,/來源.*比較基準.*TW-2330.*RSI 7/s);
+    assert.equal(exported.type,"image/png");assert.ok(exported.width>=1200);
+    assert.match(exported.file,/TW-2330-rsi-2.*png$/);
+  }
   await upload({...json,schemaVersion:999});
   assert.equal(await ev("$('ws-confirm').hidden"),true);assert.deepEqual(await visible(),saved);
   await select("lk-group","A");
@@ -108,6 +153,11 @@ export async function dashboard({ev,call,until,press,capture}){
   assert.deepEqual((await visible())[2],saved[2]);
   await ev("$('lk-reset').focus()");await press("Enter",13);
   assert.equal(await ev("$('lk-from').value"),before);
+  await select("lk-base","TW-0050");await ready();
+  assert.match(await read("lk-note"),/基準 TW-0050/);
+  assert.match(await ev(clone+".querySelector('.ws-source').textContent"),/TW-0050/);
+  assert.equal(await ev(clone+".querySelector('.ws-option').value"),"rsi7");
+  assert.deepEqual(await visible(),saved);
   // DASH-005: real ETF and index, in addition to the delayed fetch race in linked_bench.
   await select("lk-key","TW-0050");await ready();
   assert.match(await read("ws-cards"),/0.2%/);
@@ -120,5 +170,5 @@ export async function dashboard({ev,call,until,press,capture}){
   assert.match(await ev("document.querySelector('#lk-grid h3').textContent"),/點/);
   assert.doesNotMatch(await read("ws-cards"),/989,898|0.4%/);
   await click("lk-back");await until("!!document.querySelector('#db-result article')");
-  return {fixture:"workspace-v1",published,reaction,layout:saved,originals:4,types:["股票","ETF","指數"]};
+  return {fixture:"workspace-v1",published,reaction,layout:saved,layoutSchema:json.schemaVersion,exports:["CSV","PNG"],originals:4,types:["股票","ETF","指數"]};
 }

@@ -52,7 +52,7 @@ export function setup(series){
     const mount=performance.now()-t,cursor=[],brush=[];
     check(calls===before+1,"single query");
     check(document.querySelectorAll("#lk-grid .lk-canvas canvas").length>=6,"renderers");
-    const independent=document.querySelectorAll("#lk-grid select")[5];
+    const independent=document.querySelectorAll("#lk-grid .lk-row select")[5];
     independent.value="benchmark";independent.onchange();
     const previous=figures()[5];
     const dates=series[0].slice(-365).map(row=>row[0]);

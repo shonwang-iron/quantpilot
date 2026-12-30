@@ -3,6 +3,10 @@ from datetime import date
 import json
 
 KINDS = ("price", "volume", "macd", "rsi", "mood", "benchmark")
+LIMIT = 12
+OPTIONS = dict(price=("price", "close"), volume=("volume", "thousands"),
+               macd=("macd", "dif", "signal"), rsi=("rsi", "rsi6", "rsi7", "rsi9", "rsi21", "rsi28", "rsi30"),
+               mood=("mood", "count"), benchmark=("benchmark", "relative"))
 SLOTS = ("study", "compare", "custom")
 FILE = "layouts.json"
 
@@ -15,7 +19,7 @@ def require(ok):
 def validate(doc):
     require(isinstance(doc, dict))
     version = doc.get("schemaVersion")
-    require(type(version) is int and version in (1, 2))
+    require(type(version) is int and version in (1, 2, 3))
     if version == 1:
         require(set(doc) == {"schemaVersion", "panels", "range"} and isinstance(doc["panels"], list))
         doc = dict(schemaVersion=2, widgets=[dict(type=p, group="A", width=1, height=1)
@@ -24,14 +28,23 @@ def validate(doc):
     require(set(doc) == {"schemaVersion", "widgets", "ranges", "active", "window"})
     require(type(doc["window"]) is int and doc["window"] in (7, 30, 90))
     widgets = doc["widgets"]
-    require(isinstance(widgets, list) and 1 <= len(widgets) <= len(KINDS))
+    require(isinstance(widgets, list) and 1 <= len(widgets) <= (LIMIT if version == 3 else len(KINDS)))
     seen, scopes = set(), {"A", "B"}
     for w in widgets:
-        require(isinstance(w, dict) and set(w) == {"type", "group", "width", "height"})
+        keys = {"type", "group", "width", "height"}
+        if version == 3:
+            keys.update(("id", "option"))
+        require(isinstance(w, dict) and set(w) == keys)
         kind = w["type"]
-        require(kind in KINDS and kind not in seen)
-        seen.add(kind)
-        require(w["group"] in ("A", "B", kind))
+        require(kind in KINDS)
+        identity = kind
+        if version == 3:
+            identity = w["id"]
+            require(identity == kind or identity in [f"{kind}-{n}" for n in range(2, LIMIT+1)])
+            require(w["option"] in OPTIONS[kind])
+        require(identity not in seen)
+        seen.add(identity)
+        require(w["group"] in ("A", "B", identity))
         scopes.add(w["group"])
         require(all(type(w[k]) is int and w[k] in (1, 2) for k in ("width", "height")))
     ranges = doc["ranges"]

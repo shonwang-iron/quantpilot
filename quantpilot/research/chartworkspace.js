@@ -31,22 +31,25 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   }
   function documentLayout(){
     const {widgets,groups,ranges,window}=store.state;
-    return {schemaVersion:2,active:scope.value,ranges,window,
-      widgets:widgets.map(w=>({...w,group:groups[w.type]}))};
+    return {schemaVersion:3,active:scope.value,ranges,window,
+      widgets:widgets.map(w=>({...w,group:groups[w.id]}))};
   }
   function replace(layout){
     const ranges={};
     for(const [group,[from,to]] of Object.entries(layout.ranges)){
-      const subset=days.filter(d=>d>=from&&d<=to);
-      if(!subset.length)throw Error("版面區間與此標的無重疊，已保留目前設定。");
-      ranges[group]=[subset[0],subset.at(-1)];
+      const a=chartCore.bound(days,from),b=chartCore.bound(days,to,true)-1;
+      if(a>b)throw Error("版面區間與此標的無重疊，已保留目前設定。");
+      // Reuse unchanged ranges so a parameter edit only redraws the affected chart.
+      const old=store.state.ranges[group];
+      ranges[group]=old&&old[0]===days[a]&&old[1]===days[b]?old:[days[a],days[b]];
     }
     store.send("LAYOUT",{...layout,ranges});
   }
   function editWidgets(fn){
     const doc=documentLayout();
-    fn(doc.widgets);
-    for(const group of names){
+    fn(doc.widgets,doc);
+    for(const group of Object.keys(doc.ranges)){
+      if(group==="A"||group==="B")continue;
       if(!doc.widgets.some(w=>w.group===group)){
         doc.ranges={...doc.ranges};delete doc.ranges[group];
         if(doc.active===group)doc.active="A";
@@ -54,59 +57,79 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     }
     replace(doc);
   }
-  function move(type,to){
+  function move(id,to){
     editWidgets(list=>{
-      const i=list.findIndex(w=>w.type===type);
+      const i=list.findIndex(w=>w.id===id);
       list.splice(to,0,...list.splice(i,1));
     });
-    views[type].handle.focus();
+    views[id].handle.focus();
   }
   function editMode(on){
     editing=on;
     el("editor").hidden=!on;
     el("edit").textContent=on?"結束編輯":"編輯版面";
     el("edit").setAttribute("aria-expanded",on);
-    for(const v of Object.values(views))v.controls.hidden=!on;
+    for(const v of Object.values(views))if(v.controls)v.controls.hidden=!on;
   }
-  for(const [type,view] of Object.entries(views)){
+  function add(type,original){
+    if(store.state.widgets.length>=chartCore.limit)return;
+    editWidgets((list,doc)=>{
+      const id=chartCore.nextId(list,type);
+      const w=original?list.find(w=>w.id===original):null;
+      const group=w?id:"A";
+      if(w)doc.ranges={...doc.ranges,[id]:doc.ranges[w.group]};
+      list.splice(w?list.indexOf(w)+1:list.length,0,{...chartCore.widget({type}),...w,id,group});
+    });
+  }
+  function controlsFor({id,type},view){
     const {card,title}=view;
-    card.dataset.type=type;
+    card.dataset.type=type;card.dataset.id=id;
     const controls=view.controls=element("div",undefined,"ws-actions");
+    controls.hidden=!editing;
     title.after(controls);
-    const index=()=>store.state.widgets.findIndex(w=>w.type===type);
+    const index=()=>store.state.widgets.findIndex(w=>w.id===id);
     const handle=view.handle=button("移動",()=>message("拖曳移動鈕或使用前移與後移。"),"secondary ws-handle");
     handle.draggable=true;
-    handle.ondragstart=e=>{dragged=type;e.dataTransfer.setData("text/plain",type);};
+    handle.ondragstart=e=>{dragged=id;e.dataTransfer.setData("text/plain",id);};
     handle.ondragend=()=>{dragged=null;};
     card.ondragover=e=>{if(dragged)e.preventDefault();};
     card.ondrop=e=>{if(dragged){e.preventDefault();move(dragged,index());dragged=null;}};
     const toggle=k=>editWidgets(list=>{const w=list[index()];w[k]=3-w[k];});
-    controls.append(handle,button("前移",()=>move(type,index()-1)),button("後移",()=>move(type,index()+1)),
+    controls.append(handle,button("前移",()=>move(id,index()-1)),button("後移",()=>move(id,index()+1)),
       button("加寬",()=>toggle("width")),button("加高",()=>toggle("height")),
-      button("移除",()=>{editWidgets(list=>list.splice(index(),1));el("kind").focus();}));
+      button("移除",()=>{editWidgets(list=>list.splice(index(),1));el("kind").focus();}),
+      button("複製",()=>add(type,id),"secondary ws-copy"));
     for(const b of controls.children)b.title=panels[type]+" · "+b.textContent;
+    const label=element("label","參數"),choice=view.choice=element("select");
+    choice.className="ws-option";
+    setOptions(choice,Object.entries(chartCore.options[type]),type);
+    choice.onchange=()=>editWidgets(list=>{list[index()].option=choice.value;});
+    label.append(choice);controls.append(label);
   }
   function arrange(){
-    const {widgets,groups}=store.state;
+    const {widgets}=store.state;
     if(lastWidgets===widgets)return;
     lastWidgets=widgets;
-    const absent=names.filter(k=>!groups[k]);
-    setOptions(el("kind"),absent.map(k=>[k,panels[k]]),el("kind").value);
-    el("add").disabled=el("kind").disabled=!absent.length;
-    for(const p of absent)views[p].card.remove();
-    widgets.forEach(({type,width,height},i)=>{
-      const {card,controls}=views[type],buttons=controls.children;
+    const full=widgets.length>=chartCore.limit;
+    el("add").disabled=el("kind").disabled=full;
+    el("size").textContent=widgets.length+" / "+chartCore.limit+" 張"+(full?" · 已達上限":"");
+    widgets.forEach((w,i)=>{
+      const {id,width,height}=w,view=views[id];
+      if(!view.controls)controlsFor(w,view);
+      const {card,controls}=view,buttons=controls.children;
       if(grid.children[i]!==card)grid.insertBefore(card,grid.children[i]||null);
       card.dataset.width=width;card.dataset.height=height;
       buttons[1].disabled=i===0;buttons[2].disabled=i===widgets.length-1;
       buttons[3].textContent=width===1?"加寬":"還原寬度";
       buttons[4].textContent=height===1?"加高":"還原高度";
-      buttons[5].disabled=widgets.length===1;
+      buttons[5].disabled=widgets.length===1;buttons[6].disabled=full;
+      view.choice.value=w.option;
     });
   }
   el("edit").onclick=()=>editMode(!editing);
   editMode(false);
-  el("add").onclick=()=>editWidgets(list=>list.push({type:el("kind").value,width:1,height:1,group:"A"}));
+  setOptions(el("kind"),Object.entries(panels),"price");
+  el("add").onclick=()=>add(el("kind").value);
   el("use").onclick=()=>{
     const types={flow:["price","volume","benchmark"],tech:["price","macd","rsi"],all:names}[el("template").value];
     const pair=chartCore.windowFor(days,"1Y");
@@ -174,7 +197,7 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
       const result=await api({op:"preview",layout});
       if(closed||tick!==serial)return;
       preview=result.layout;
-      message("預覽 v"+layout.schemaVersion+" → v2 · "+preview.widgets.map(w=>panels[w.type]+" / "+w.group).join("、")+
+      message("預覽 v"+layout.schemaVersion+" → v3 · "+preview.widgets.map(w=>chartCore.caption(chartCore.widget(w))+" / "+w.group).join("、")+
         " · "+preview.ranges[preview.active].join(" 至 "));
       el("confirm").hidden=false;
     }catch(error){if(tick===serial)reportError(error instanceof SyntaxError?Error("無法解析版面 JSON。"):error);}
@@ -305,8 +328,10 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     const [from,to]=current();
     visible=groups.filter(g=>g.day>=from&&g.day<=to);
     pins(el("track"),current(),visible);
-    const group=store.state.groups.price;
-    if(group)pins(views.price.box,store.state.ranges[group],groups);
+    for(const {type,id} of store.state.widgets)if(type==="price"){
+      const range=store.state.ranges[store.state.groups[id]];
+      pins(views[id].box,range,groups);
+    }
     el("count").textContent=visible.length+" 組 · 依可用日標記，無行情日僅列清單";
     el("list").disabled=!visible.length;
   }
@@ -380,7 +405,7 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     el("cutoff").textContent=(review()?"事後快照 ":"操作群組截止 ")+end;
     el("basis-note").textContent=review()?
       "含快照日期前的後續轉載與已到期報酬。僅供事後比較，不能證明因果。":
-      "事件和新聞取樣以操作群組末日為準，調整迄日可回看。游標只切換證據卡，六圖行情與情緒曲線沿用原快照。";
+      "事件和新聞取樣以操作群組末日為準，調整迄日可回看。游標只切換證據卡，圖表行情與情緒曲線沿用原快照。";
     el("window").value=window;
     el("coverage").textContent=stats?"截至 "+end+" · 原件 "+stats.raw+" 筆 · 去重 "+stats.count+" 組 · 可評分 "+
       stats.scored+" 組 · 情緒 "+fmt(stats.index)+" · 缺 "+stats.missing.length+" / "+window+" 日":"缺少新聞取樣資料";
@@ -391,7 +416,9 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   }
   el("work").hidden=el("evidence").hidden=false;
   el("basis").textContent=(data.type==="指數"?"原始指數點位":"還原日線")+" · 交易所當地日期";
-  return {sync,inspect,markers,shift,destroy(){
+  return {sync,inspect,markers,shift,documentLayout,restore(doc){
+    try{replace(doc);}catch(error){editMode(true);reportError(error);}
+  },destroy(){
     closed=true;
     el("drawer").close();
     for(const k of ["track","cards","details"])el(k).replaceChildren();

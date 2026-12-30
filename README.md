@@ -130,7 +130,7 @@ macOS／Linux 使用 `python3 -m venv .venv` 建立環境，後續將 `.\.venv\S
 
 - [V2 Phase 6 可查證研究與風險](docs/V2-ASSURANCE.md)包含主張與反證審核、五期限預測實驗室、組合凍結與尾損歸因、本機健康與去識別匯出。
 - [V2 Phase 5 交易與模型稽核](docs/V2-QUANT.md)說明成交對帳、跨次試驗、標註切分、候選審查與正式預測版本追溯。
-- [V2 Phase 4 桌機研究工作區](docs/V2-WORKSPACE.md)從「圖表中心 → 開啟研究工作區」進入，支援時間縮圖、自訂版面、股票與 ETF 證據卡、指數點位及事件原文。
+- [V2 桌機研究工作區](docs/V2-WORKSPACE.md)從「圖表中心 → 開啟研究工作區」進入。編輯版面可複製圖表，比較不同 RSI 週期。各圖可全螢幕檢視、查閱來源或匯出 CSV 與 PNG。
 - [V2 Phase 3 六圖連動實驗](docs/V2-CHARTS.md)記錄分組框選、鍵盤查值、復原及兩套本機圖表引擎的效能比較。
 - [V2 Phase 2 本機資料服務](docs/V2-LOCAL.md)說明批次行情、健檢續傳、來源版本與 V1 備份試還原。
 - [V2 Phase 0～1 對照資料與重播手冊](docs/V2-BASELINE.md)涵蓋六圖量測、MACD 版本、事件時點、日曆匯入、價格口徑和執行清單。
