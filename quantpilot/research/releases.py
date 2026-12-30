@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.9", "V2 正式版審查與回退",
+            ("離線候選包新增審查表，可核對版本、驗收、授權與未解 P0。", "data"),
+            ("依 docs/release.md 在隔離副本重演舊版還原，保留審查與回退紀錄。", "start")),
     release("2.0.0.beta.8", "V2 研究時點與服務驗證",
             ("在研究工具固定新聞測試起日，下載訓練摘要與跨期衝突紀錄。", "data"),
             ("在圖表工作區切換截至區間末日與事後分析，核對來源與五日觀察窗。", "start"),

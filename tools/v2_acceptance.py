@@ -60,7 +60,8 @@ def quick():
     for path in scripts:
         subprocess.run(["node", "--check", str(path)], check=True, timeout=20)
     suite = unittest.defaultTestLoader.loadTestsFromNames([
-        "tests.test_updates", "tests.test_v2_contracts", "tests.test_release_check", "tests.test_candidate"])
+        "tests.test_updates", "tests.test_v2_contracts", "tests.test_release_check", "tests.test_candidate",
+        "tests.test_release_review"])
     result = unittest.TextTestRunner().run(suite)
     return dict(ok=result.wasSuccessful() and result.testsRun > 0 and not result.skipped,
                 tests=result.testsRun, scripts=len(scripts), dependencies=len(locked),
@@ -197,7 +198,9 @@ def candidate(executable):
     pkg.write(folder/"checks.json", report)
     expected = pkg.seal(folder, source["commit"])
     pkg.verify(folder, source["commit"], expected)
-    return dict(ok=not failed, failed=failed, commit=source["commit"], manifest=expected,
+    from .release_review import template
+    pkg.write(folder/"review-template.json", template(source["commit"], version, expected))
+    return dict(ok=not failed, failed=failed, commit=source["commit"], version=version, manifest=expected,
                 pending=report["pending"], releaseReady=False)
 
 

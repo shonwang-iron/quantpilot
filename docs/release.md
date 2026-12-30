@@ -1,5 +1,11 @@
 # QuantPilot V2 離線驗收與回退
 
+## 2.0.0.beta.9 · Phase 7.3
+
+- 候選驗收新增 `review-template.json`。人工審查和回退演練另存紀錄，原始驗收與程式 ZIP 不變。未核可維持 beta。
+- 新增 [離線審查流程](#離線發行審查)。在可信任的工具目錄用 `python -m tools.release_review --help` 查看指令。
+- 回退子程序隔離使用者套件與環境路徑，無需 Git 或額外 Python 套件。沿用 V1 備份格式，沒有資料庫遷移或更新正式論點。
+
 ## 2.0.0.beta.8 · Phase 7.1～7.2b
 
 - 修正 [新聞訓練切分](V2-QUANT.md) 受晚到標註影響的問題，保留既有快照及下載檔。
@@ -51,9 +57,56 @@ python -B -X utf8 -m tools.v2_acceptance verify D:\candidate --commit <完整提
 
 以上尖括號需連同內容換成實際值。核對兩個 ZIP、版本及全部列管檔案。相同提交重建兩個 ZIP 應有相同 SHA-256。時間、桌機與量測會改變驗收檔和清單雜湊。隨附雜湊僅供傳輸比對。簽章機制尚未部署，規劃以獨立管道提供可信公鑰，換鑰時由舊鑰簽署交接並公告撤銷紀錄，失去信任時停止發行並重新驗證。
 
-### 人工放行
+## 離線發行審查
 
-技術通過仍保留 releaseReady=false。負責人需在受控審核紀錄確認同一 SHA、清單雜湊、乾淨桌機證據、未解 P0 為零、回退副本可用及權利檢查。確認專案授權、兩套圖表的授權與 NOTICE、backtesting 及其他套件的使用情境、新聞和資料條款、模型來源及商用權利。licenses.tsv 只摘錄安裝套件中繼資料或標示 NOASSERTION，SBOM 列驗收環境鎖定版本和隨附圖表，未表示已授權。任一未確認即停止對外發行。
+### 先驗收，再交接
+
+1. 以要交付的乾淨提交執行上面的 candidate。確認結束碼為 0，保存結果目錄、完整提交 SHA、版本及清單 SHA-256。每次重跑都會產生新清單，先前的核准不可沿用。PR 合併、版號更新或改到正式版時須重新驗收。
+2. 交接清單列管的所有檔案、清單本身及空白審查表。人工核准表與結果放在受控目錄，避免提交到 Git 或 CI。請從獨立可信的審核管道取得識別值。相鄰的 candidate.sha256 只供傳輸比對。
+3. 在乾淨 Windows 桌機的隔離帳戶，從**先前已信任**的工具根目錄執行。無需 Git、Node 或第三方 Python 套件。assess 會執行已核對的兩個程式包，先確認來源可信，切勿用待驗包內的程式自證。工具只在暫存副本演練，不讀取現有研究資料。下例假設已備妥 D:\candidate 和獨立的 D:\review 目錄。
+
+```powershell
+$folder = 'D:\candidate'
+$commit = Read-Host '完整提交 SHA'
+$version = Read-Host '候選版號，不含 v'
+$manifest = Read-Host '可信候選清單 SHA-256'
+$identity = @($folder, '--commit', $commit, '--version', $version, '--sha256', $manifest)
+python -S -B -X utf8 -m tools.release_review assess @identity --record D:\review\trial.json
+```
+
+未附 --review 的演練一律待審。工具先比對清單、完整 SHA、版本、ZIP 與各檔案，再核對快檢、回歸套件、跳測、建置、效能預算、相依版本、啟動探測、SBOM 及授權表。通過才解壓。以 v1.49.0 產生合成資料與備份，V2 拒絕損毀檔、試還原並重新開啟，最後切回 V1，交易、回測校驗碼、報告、HTML、備份及執行編號須在本輪三步一致。每次演練會建立新的合成執行編號。
+
+### 負責人填寫
+
+從 review-template.json **複製一份**到 D:\review\owner.json。保留 format、commit、version 和 manifest。下列欄位由實際負責人核對，使用 UTF-8 JSON 儲存。證據欄填可追溯的審查紀錄編號或文件摘要，避免放入金鑰或私人研究資料。
+
+|欄位|核對內容|
+|---|---|
+|owner、reviewedAt、decision|負責人、含時區的 ISO 8601 審查時間與決定。只有明確填 approved 才視為核准。|
+|openP0、p0Evidence|未解 P0 數量必須是整數 0，附上缺陷複核依據。空白或布林值不接受。|
+|cleanDesktop、desktopEvidence|確認目標桌機乾淨並通過離線演練後填 true，引用上一步的演練紀錄摘要。|
+|rollbackCopy、rollbackEvidence|確認已保留可讀的舊程式、相符環境與資料副本後填 true，記錄副本校驗依據。合成測試無法代替這一步。|
+|rights.project|核對兩版程式的使用和分發權利。不可因倉庫可讀而推定。|
+|rights.dependencies|逐項核對 licenses.tsv 和 sbom.json，包括隨附圖表、NOTICE、backtesting 與僅供驗收的套件。|
+|rights.data、rights.models|分開核對範例、新聞、資料條款及模型來源與商用權利。即使未隨附權重，仍須確認範圍並附依據。|
+
+每類權利都需要 status、reviewer 和 evidence，只有 status 為 approved 且兩個文字欄位皆有內容才通過。licenses.tsv 保持原始盤點狀態，不得直接編輯它代替審查。人工聲明和責任人身分需由受控流程確認，程式不驗證自然人身分，也不代替授權判斷。
+
+```powershell
+python -S -B -X utf8 -m tools.release_review assess @identity --review D:\review\owner.json --record D:\review\decision.json
+$recordHash = Read-Host '從可信審核紀錄取得 recordSHA256'
+python -S -B -X utf8 -m tools.release_review verify @identity --record D:\review\decision.json --record-sha256 $recordHash
+```
+
+assess 每次都會重新演練，拒絕覆寫已有紀錄。將輸出的 recordSHA256 與候選識別值另存受控管道。verify 只讀複驗，不執行 ZIP。兩者都不會建立標籤、上傳或安裝。
+
+|結束碼|處置|
+|---|---|
+|0|正式版號、技術證據、演練及人工審查均通過。仍由負責人另行決定發布。|
+|1|校驗失敗、輸入不符、無法寫入或演練失敗。停止交接，保留原檔及終端機錯誤。|
+|2|核驗完成但禁止正式發行。查看 blockers。任何 beta 都屬此類，即使人工審查已完成。|
+
+原始 checks.json 的 releaseReady 始終是 false。正式放行只看與獨立可信雜湊一致的審查紀錄，不得只看技術驗收、CI 或 reviewApproved。
 
 ### 操作與回退
 

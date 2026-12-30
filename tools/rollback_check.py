@@ -83,7 +83,7 @@ def drill(folder, version):
         for step in ("save", "trial", "reopen"):
             target = "candidate" if step == "trial" else "rollback"
             output = subprocess.check_output(
-                [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), step, str(work), run], cwd=work / target,
+                [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(Path(__file__).resolve()), step, str(work), run], cwd=work / target,
                 env=dict(os.environ, PATH="", PYTHONPATH="", PYTHONNOUSERSITE="1"), timeout=90)
             result = results[step] = json.loads(output)
             if result["version"] != (version if step == "trial" else "1.49.0"):
