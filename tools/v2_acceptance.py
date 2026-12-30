@@ -111,12 +111,25 @@ def violations(startup, rounds):
 
 def performance(executable):
     samples = []
-    with rc.chart_server(True) as port:
-        for i in range(20):
+    with tempfile.TemporaryDirectory() as evidence, rc.chart_server(True) as port:
+        progress = Path(evidence)/"progress.json"
+        def measure(mode):
+            progress.write_text("{}", encoding="utf8")
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-                samples.append(rc.browser_check(executable, profile, port, port, bench="startup"))
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-            report = rc.browser_check(executable, profile, port, port, bench="budget")
+                return rc.browser_check(executable, profile, port, port, evidence, bench=mode)
+        try:
+            for i in range(20):
+                stage = f"startup-{i+1}"
+                samples.append(measure("startup"))
+            stage = "budget"
+            report = measure("budget")
+        except Exception as exc:
+            try:
+                partial = json.loads(progress.read_bytes())
+            except (ValueError, OSError):
+                partial = {}
+            return dict(ok=False, error=type(exc).__name__, failedStage=stage, samples=samples,
+                        partial=partial, fixture="TC-PERF-001.v1")
     startup = {k:percentile([r[k] for r in samples]) for k in ("cold", "warm")}
     failures = violations(startup, report["rounds"])
     if any(s["blocked"] or not s["ok"] or s["browser"] != report["browser"] for s in samples):

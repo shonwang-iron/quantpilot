@@ -1,6 +1,8 @@
 // Disposable desktop CDP only. Keep the real local API timings separate from UI stress.
 import assert from "node:assert/strict";
 import os from "node:os";
+import {writeFileSync} from "node:fs";
+import {join} from "node:path";
 import {setup} from "./linked_bench.mjs";
 import {summary} from "./ui_bench.mjs";
 
@@ -76,26 +78,40 @@ async function interact(){
 
 export async function bench({call,ev,until,chartPort,hash}){
   const url="http://127.0.0.1:"+chartPort+"/#dashboard?key=TW-2330";
-  const open=async()=>{
+  const rounds=[],probes=[],folder=process.argv[5];
+  const checkpoint=stage=>{
+    if(folder)writeFileSync(join(folder,"progress.json"),JSON.stringify({stage,rounds,probes}));
+  };
+  const open=async label=>{
+    checkpoint(label);
     await call("Page.navigate",{url:"about:blank"});
     await until("location.href==='about:blank'");
     await call("Page.navigate",{url});
-    await until("!!document.querySelector('#db-result article') && ['key','start','end'].every(k=>{const e=document.getElementById('db-'+k);return e&&!e.disabled&&e.options.length>1})");
+    try{
+      await until("!!document.querySelector('#db-result article') && ['key','start','end'].every(k=>{const e=document.getElementById('db-'+k);return e&&!e.disabled&&e.options.length>1})");
+    }finally{
+      const probe=await ev("typeof qpService==='undefined'?null:qpService.probe").catch(()=>null);
+      probes.push({label,probe});
+      checkpoint(label);
+    }
     return ev("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(performance.now()))))");
   };
-  if(process.argv[6]==="startup")return {cold:await open(),warm:await open()};
-  const rounds=[];
+  if(process.argv[6]==="startup")return {cold:await open("cold"),warm:await open("warm"),probes};
   for(const count of [1260,5000,50000,100000]){
     const data=fixture(count),payload=JSON.stringify(data),digest=hash(payload);
     for(let round=1;round<=3;round++){
-      await open();
+      const label=count+"-"+round;
+      await open(label+"-open");
+      checkpoint(label+"-api");
       const {api,rows}=await ev("("+local.toString()+")()");
+      checkpoint(label+"-charts");
       await ev("("+setup.toString()+")("+payload+")");
       const {zoom,cursor,...stats}=await ev("("+interact.toString()+")()");
       assert.equal(stats.queries,1);
       rounds.push({count,round,digest,displayRows:data.bars.length,apiRows:rows,...stats,
         api:summary(api),cursor:summary(cursor),zoom:summary(zoom)});
+      checkpoint(label+'-complete');
     }
   }
-  return {rounds,cpu:os.cpus()[0].model,ram:os.totalmem(),dpi:96,gpu:"disabled",viewport:"1280x800"};
+  return {rounds,probes,cpu:os.cpus()[0].model,ram:os.totalmem(),dpi:96,gpu:"disabled",viewport:"1280x800"};
 }

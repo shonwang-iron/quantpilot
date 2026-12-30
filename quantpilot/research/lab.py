@@ -285,13 +285,18 @@ def analyse(root, payload):
                   distribution=dict(Counter(r["prediction"]["label"] for r in scored)),
                   average=mean(r["score"] for r in scored) if scored else None, evaluation=metrics,
                   rows=scored, cleaned=rows)
-    labelled = rows
+    # Keep the preview/legacy experiment contract. Validation needs every original observation.
+    validation_raw = raw
     if report is None:
-        labelled, _ = news_data.preprocess(sum((news_data.read_records(PROJECT/"examples"/file)
-                                                for file in ("train_demo.csv", "news_demo.csv")), []))
+        validation_raw = sum((news_data.read_records(PROJECT/"examples"/file)
+                              for file in ("train_demo.csv", "news_demo.csv")), [])
+        labelled, _ = news_data.preprocess(validation_raw)
+    else:
+        labelled = rows
+    originals, _ = news_data.preprocess(validation_raw, cutoff=cutoff, deduplicate=False)
     predictions = {name: scored if name == engine and labelled is rows else classify(labelled, name)[0]
                    for name in dict.fromkeys(("rules", "lexicon", engine))}
-    result["validation"] = lab_validation.evaluate(labelled, predictions)
+    result["validation"] = lab_validation.evaluate(originals, predictions, payload.get("testFromUTC"))
     if task != "sentiment":
         try:
             result["experiment"] = experiment(scored, report, task, cost)

@@ -16,7 +16,7 @@ function labReset(){
       test:"開盤前彙整新聞，均分高於 0.2 才在下一交易日開盤模擬買入，持有一個交易日。"}[task]);
 }
 function labBusy(busy){
-  for(const key of ["source","engine","task","news","start","check","cost","profiles"]) $("lab-"+key).disabled=busy;
+  for(const key of ["source","engine","task","news","start","check","cost","boundary","profiles"]) $("lab-"+key).disabled=busy;
 }
 async function labCheck(){
   const env=$("lab-env");
@@ -70,8 +70,11 @@ function labDownload(label,data,file){
 }
 function labValidation(d){
   const v=d.validation,b=panel("人工標註 · 時間外測試"+(d.demo?"（獨立合成標註集）":""));
-  b.append(labNote("依 UTC 可用日切分，合併同文或同網址。訓練 "+v.training+" 筆 · 測試 "+v.test+" 筆 · 起日 "+(v.frozen.testFromUTC||"—")),
+  const split=v.frozen.schemaVersion===2?(v.frozen.boundaryMode==="fixed"?"固定":"自動")+"切分 v2":"舊版切分，請重新驗證";
+  b.append(labNote(split+" · 依 UTC 可用日先切分再去重。訓練 "+v.training+" 筆 · 測試 "+v.test+" 筆 · 起日 "+(v.frozen.testFromUTC||"—")),
     labNote("中文優先依漢字辨識。F1 與召回率只計已判讀資料，請同時核對覆蓋率。"));
+  if(v.frozen.trainingDigest)b.append(labNote("訓練資料 "+v.frozen.trainingDigest.slice(0,12)+
+    " · 擬合參數 "+(v.frozen.fitDigest?.slice(0,12)||"未擬合")+" · 完整雜湊與排除紀錄可下載。"));
   for(const note of v.warnings)b.append(labNote(note,true));
   if(v.metrics.length)b.append(modelTable(["語言","方法","樣本","覆蓋率","Macro F1","召回率（正／中／負）"],
     v.metrics.map(m=>[m.language,labEngines[m.method]||m.method,m.total,labPct(m.coverage),m.scores?num(m.scores.macro_f1):"—",
@@ -118,6 +121,8 @@ async function labRun(){
   const task=$("lab-task").value, source=$("lab-source").value, status=$("lab-status");
   if(task!=="sentiment"&&!$("lab-cost").reportValidity())return;
   const data={engine:$("lab-engine").value,task,cost:task==="sentiment"?10:Number($("lab-cost").value)};
+  if(!$("lab-boundary").reportValidity())return;
+  if($("lab-boundary").value)data.testFromUTC=$("lab-boundary").value;
   if(source==="demo")data.demo=true;
   else{
     [data.key,data.stamp]=source.split("/");
@@ -150,7 +155,7 @@ function drawLab(){
     $("lab-news").value=labDrafts.get(source.value)||"";labReset();
   };
   $("lab-news").addEventListener("input",()=>labDrafts.set(source.value,$("lab-news").value));
-  for(const id of ["engine","task","cost","news"])$("lab-"+id).oninput=labReset;
+  for(const id of ["engine","task","cost","news","boundary"])$("lab-"+id).oninput=labReset;
   $("lab-cost").required=true;
   const examples=button("核對舊版 CLI 範例",labProfiles);
   examples.id="lab-profiles";$("lab-start").after(examples);

@@ -148,13 +148,19 @@ def reactions(events, base, region, end):
     market = event_study.series(base["bench"], region, end)
     results = {}
     for d in {e["day"] for e in events}:
+        maturity = d
+        for _ in range(5):
+            maturity = sessions.next_session(maturity, region) if maturity else None
+        if not maturity or maturity > end:
+            results[d] = dict(maturity=maturity, gap="五日觀察窗未到期" if maturity else "交易日曆不足")
+            continue
         if d not in positions:
             continue
         row = event_study.window(dates, positions[d], 5, returns, market, {}, region, 1)
         if isinstance(row, str):
-            results[d] = dict(gap=row)
+            results[d] = dict(gap=row, maturity=maturity)
         else:
-            results[d] = dict(gap=row["controlGap"], day=row.get("ar0"), car=row["car"],
+            results[d] = dict(maturity=maturity, gap=row["controlGap"], day=row.get("ar0"), car=row["car"],
                               start=row["start"], end=row["end"])
     return results
 
@@ -176,7 +182,8 @@ def project(root, key, report, base):
         notes.append("本機補充資料無法核對，來源涵蓋可能不足。")
     groups, omitted = news(data, asset, end)
     sampled = event_stream.sampled(data)
-    result = dict(type=kind, events=groups, coverage=windows(groups, sampled, end),
+    result = dict(type=kind, events=groups, sampled=sorted(d for d in sampled if day(d) and d<=end),
+                  coverage=windows(groups, sampled, end),
                   omitted=omitted, notes=notes, asOf=end)
     if kind == "股票":
         result["cards"] = stock_cards(data, region, end, report.get("flows") or [])

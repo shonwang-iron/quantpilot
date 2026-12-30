@@ -11,6 +11,24 @@ from tools import release_package as pkg, v2_acceptance as gate
 
 
 class CandidateTests(unittest.TestCase):
+    def test_partial_desktop_failure_retains_completed_rounds(self):
+        from contextlib import nullcontext
+
+        def interrupted(executable, profile, port, charts, evidence, bench):
+            if bench == "startup":
+                return {"cold":123,"warm":45}
+            pkg.write(Path(evidence)/"progress.json", dict(stage="5000-2-open", rounds=[{"count":1260}]))
+            raise TimeoutError()
+
+        with patch.object(gate.rc, "chart_server", return_value=nullcontext(1234)), \
+                patch.object(gate.rc, "browser_check", side_effect=interrupted):
+            result = gate.performance("edge")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failedStage"],"budget")
+        self.assertEqual(len(result["samples"]),20)
+        self.assertEqual(result["partial"]["stage"],"5000-2-open")
+        self.assertEqual(result["partial"]["rounds"][0]["count"],1260)
+
     def test_environment_and_dependency_policy(self):
         with patch.dict(os.environ, {"TEST_PASSWORD":"x", "TEST_API_KEY":"x", "GH_TOKEN":"x"}, clear=True):
             gate.rc.sanitize()

@@ -8,6 +8,27 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   const names=Object.keys(panels);
   const message=text=>{el("message").textContent=text;};
   const current=()=>store.state.ranges[scope.value];
+  // Scoping the review never mutates a saved layout or a source snapshot.
+  el("mode").value="asof";
+  const review=()=>el("mode").value==="review";
+  const cutoff=()=>review()?data.asOf:current()[1];
+  const originalsAt=(group,end)=>group.originals.filter(item=>item.ready<=end);
+  function coverage(end,n){
+    if(review())return data.coverage?.[n];
+    const dates=Array.from({length:n},(_,i)=>chartCore.iso(Date.parse(end)-86400000*i));
+    const first=dates.at(-1),leads=[],raw=[];
+    for(const g of data.events){
+      if(g.type!=="新聞"||g.day>end)continue;
+      const available=originalsAt(g,end);
+      if(g.day>=first&&available.length)leads.push(available[0]);
+      for(const item of available)if(item.ready>=first)raw.push(item);
+    }
+    const scored=leads.filter(r=>Number.isFinite(r.score));
+    const seen=new Set([...(data.sampled||[]),...raw.map(r=>r.published.slice(0,10))]);
+    return {count:leads.length,raw:raw.length,scored:scored.length,
+      index:scored.length>=5?100*scored.reduce((sum,r)=>sum+r.score,0)/scored.length:null,
+      sources:Array.from(new Set(raw.map(r=>r.source))).sort(),missing:dates.reverse().filter(d=>!seen.has(d))};
+  }
   function documentLayout(){
     const {widgets,groups,ranges,window}=store.state;
     return {schemaVersion:2,active:scope.value,ranges,window,
@@ -225,7 +246,7 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   function showEvents(groups){
     const box=el("details");
     box.replaceChildren();
-    el("title").textContent="事件證據 · "+groups.length+" 組";
+    el("title").textContent=(review()?"事後分析":"事件證據")+" · 截至 "+cutoff()+" · "+groups.length+" 組";
     for(const group of groups){
       const section=element("section");
       section.append(element("strong",group.day+"　"+group.type+" · "+group.originals.length+" 筆"));
@@ -238,11 +259,14 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
       }
       const result=data.reactions?.[group.day];
       const detail=element("details");
-      detail.append(element("summary","異常報酬研究 · 市場模型"));
-      para(detail,!result?"當日無有效行情":result.gap||("事件日 "+fmt(result.day)+"%　後 5 日累計 "+
+      detail.append(element("summary","事後報酬 · 市場模型"));
+      const pending=result?.maturity>cutoff()||result?.end>cutoff();
+      para(detail,pending?"五日觀察窗未到期 · "+(result.maturity||result.end):
+        !result?"當日無有效行情":result.gap||("事件日 "+fmt(result.day)+"%　後 5 日累計 "+
         fmt(result.car)+"%　觀察窗 "+result.start+" 至 "+result.end+"，估計採窗前 60 至 120 筆。"));
       section.append(detail);
-      const research=element("a","前往事件研究 ↗");
+      if(!review()){box.append(section);continue;}
+      const research=element("a","前往事後事件研究 ↗");
       research.href=researchContext.href("events",{...researchContext.value,kind:"sentiment"});
       research.onclick=()=>el("drawer").close();
       section.append(research);box.append(section);
@@ -273,7 +297,10 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   }
   function markers(){
     const filter=el("filter").value;
-    const groups=data.events.filter(g=>filter==="全部"||g.type===filter||g.originals.some(o=>o.category===filter))
+    const end=cutoff();
+    const groups=data.events.filter(g=>g.day<=end)
+      .map(g=>({...g,originals:originalsAt(g,end)}))
+      .filter(g=>g.originals.length&&(filter==="全部"||g.type===filter||g.originals.some(o=>o.category===filter)))
       .sort((a,b)=>a.day.localeCompare(b.day));
     const [from,to]=current();
     visible=groups.filter(g=>g.day>=from&&g.day<=to);
@@ -284,6 +311,7 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     el("list").disabled=!visible.length;
   }
   el("filter").onchange=markers;
+  el("mode").onchange=()=>{focusDay=null;sync();};
   el("list").onclick=()=>showEvents(visible);
   el("close").onclick=()=>el("drawer").close();
   el("jump").onclick=()=>{el("at").focus();el("evidence").scrollIntoView({block:"start"});};
@@ -336,11 +364,11 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     if(f.notes.length)para(nav,f.notes.join(" "));
   }
   function inspect(day){
-    const at=day||current()[1];
+    const at=review()?cutoff():(day&&day<=cutoff()?day:cutoff());
     if(at===focusDay)return;
     focusDay=at;
     el("cards").replaceChildren();
-    el("at").textContent=data.type+"研究證據 · "+at+(day?" · 游標日":" · 操作區間末日");
+    el("at").textContent=data.type+"研究證據 · "+at+(review()?" · 事後快照":day===at?" · 游標日":" · 操作區間末日");
     if(data.type==="股票")stock(at);
     else if(data.type==="ETF")fund(at);
     else para(section("指數點位"),fmt(rows[dateIndex.get(at)]?.close)+" 點 · 僅列指數行情與事件");
@@ -348,13 +376,17 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   function sync(){
     arrange();paint(indices(current()));
     el("prev").disabled=current()[0]===days[0];el("next").disabled=current()[1]===days.at(-1);
-    const window=store.state.window,stats=data.coverage?.[window];
+    const window=store.state.window,end=cutoff(),stats=coverage(end,window);
+    el("cutoff").textContent=(review()?"事後快照 ":"操作群組截止 ")+end;
+    el("basis-note").textContent=review()?
+      "含快照日期前的後續轉載與已到期報酬。僅供事後比較，不能證明因果。":
+      "事件和新聞取樣以操作群組末日為準，調整迄日可回看。游標只切換證據卡，六圖行情與情緒曲線沿用原快照。";
     el("window").value=window;
-    el("coverage").textContent=stats?"截至 "+data.asOf+" · 原件 "+stats.raw+" 筆 · 去重 "+stats.count+" 組 · 可評分 "+
+    el("coverage").textContent=stats?"截至 "+end+" · 原件 "+stats.raw+" 筆 · 去重 "+stats.count+" 組 · 可評分 "+
       stats.scored+" 組 · 情緒 "+fmt(stats.index)+" · 缺 "+stats.missing.length+" / "+window+" 日":"缺少新聞取樣資料";
     el("missing").textContent=stats?"來源 "+(stats.sources.join("、")||"未提供")+"。未觀測 "+
-      (stats.missing.join("、")||"無")+"。全期排除 "+data.omitted+" 筆。按可用交易日去重，缺日依發布日與已查紀錄計算，少於 5 組不評分。"+
-      data.notes.join(" "):"";
+      (stats.missing.join("、")||"無")+"。按可用交易日去重，缺日依發布日與已查紀錄計算，少於 5 組不評分。"+
+      (review()?"快照全期排除 "+data.omitted+" 筆。"+data.notes.join(" "):"已查日期為快照紀錄，未必有逐日取得時刻。"):"";
     markers();inspect(null);
   }
   el("work").hidden=el("evidence").hidden=false;
@@ -363,7 +395,7 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
     closed=true;
     el("drawer").close();
     for(const k of ["track","cards","details"])el(k).replaceChildren();
-    for(const k of ["coverage","missing","at","message","count"])el(k).textContent="";
+    for(const k of ["coverage","missing","at","message","count","cutoff","basis-note"])el(k).textContent="";
     el("work").hidden=el("evidence").hidden=true;
     el("path").removeAttribute("points");
     for(const node of document.querySelectorAll('[id^="ws-"]')){

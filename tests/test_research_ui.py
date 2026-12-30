@@ -189,6 +189,13 @@ class UITests(unittest.TestCase):
         self.assertIn('id="guide-history"', page)
         self.assertNotIn("__QP_RELEASES__", page)
 
+    def test_startup_identity_never_scans_disk(self):
+        with patch.object(ui_bundle, "build_id", side_effect=AssertionError("unexpected scan")):
+            status, raw = self.request("GET", "/api/version?mode=identity")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw), self.server.bundle.info)
+        self.assertNotIn(self.server.token, raw)
+
     def test_same_version_different_build_and_unreadable_disk(self):
         info = self.server.bundle.info
         with patch.object(ui_bundle, "build_id", return_value="new-build"):

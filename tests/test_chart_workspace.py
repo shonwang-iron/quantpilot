@@ -81,6 +81,20 @@ class ChartAPI(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_reprints_respect_observation_date_and_window_maturity(self):
+        asset = dict(symbol="2330", name="台積電", market="TW")
+        first = headline("2025-03-17", 8)
+        later = dict(headline("2025-03-19", 8), url=first["url"]+"b", source="Late")
+        for end,count in [("2025-03-17",1),("2025-03-21",2)]:
+            groups, _ = evidence.news(dict(events=[first,later]), asset, end)
+            for stats in evidence.windows(groups,set(),end).values():
+                self.assertEqual((stats["count"],stats["raw"]),(1,count))
+                self.assertEqual("Late" in stats["sources"],count==2)
+            reaction = evidence.reactions(groups,dict(rows=[],bench=[]),"TW",end)["2025-03-17"]
+            self.assertEqual(reaction["maturity"],"2025-03-24")
+            self.assertIn("未到期",reaction["gap"])
+            self.assertNotIn("car",reaction)
+
     def test_news_dedup_missing_and_late(self):
         asset = dict(symbol="2330", name="台積電", market="TW")
         row = headline("2025-03-17", 8)

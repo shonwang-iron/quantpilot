@@ -71,6 +71,43 @@ class Profiles(unittest.TestCase):
         for link in audit["links"]:
             self.assertEqual(doc["cashflows"][link["flow"]]["amount"],doc["fills"][link["fill"]]["net"])
 
+    def test_late_annotations_cannot_rewrite_training(self):
+        raw = [dict(text=word+" firm", available_at=f"2025-03-{i:02d}T02:00:00Z",
+                    url=f"https://example.org/{i}", label=("negative","neutral","positive")[(i-1)%3])
+               for i,word in enumerate("alpha bravo charlie delta echo foxtrot golf hotel".split(),1)]
+        def trial(data):
+            with patch.object(lab, "dataset", return_value=(data, {}, "TEST", None, 0)):
+                return lab.analyse(None, dict(testFromUTC="2025-03-07"))["validation"]
+        original = trial(raw)
+        self.assertEqual((original["training"],original["test"]),(6,2))
+        def training(result):
+            f = result["frozen"]
+            return ([r["id"] for r in f["rows"] if r["split"]=="train"], f["trainingDigest"],
+                    f["vocabulary"], f["fitDigest"])
+        self.assertIn("alpha", original["frozen"]["vocabulary"])
+        for text,url in [("alpha firm", "new"), ("alpha firm!", "new"), ("bridge only", raw[0]["url"]),
+                         ("alpha firm!", raw[1]["url"])]:
+            late = dict(raw[-1], text=text, url=url, label="positive")
+            result = trial(raw+[late])
+            self.assertEqual(training(result),training(original))
+            self.assertEqual(result["test"],2)
+            event, = result["frozen"]["qualityEvents"]
+            self.assertTrue(event["overlap"] and event["conflict"])
+        self.assertEqual(training(trial(raw[:6])),training(original))
+        late = dict(raw[0],available_at="2025-03-06T19:00:00-05:00", label="positive")
+        self.assertEqual(training(trial(raw+[late])),training(original))
+        with self.assertRaises(ValueError):
+            lab_validation.freeze([], "2025-02-29")
+
+    def test_cross_boundary_url_chain_excluded_as_a_group(self):
+        raw = [dict(text=text, available_at=f"2025-03-0{i}T12:00:00Z",label="neutral",
+                    url="https://example.org/"+url)
+               for i,(text,url) in enumerate([("first","1"),("second","2"),("second!","1")],1)]
+        rows, _ = news_data.preprocess(raw, deduplicate=False)
+        frozen = lab_validation.freeze(rows, "2025-03-02")
+        self.assertEqual([r["text"] for r in frozen["rows"]], ["first"])
+        self.assertEqual(frozen["qualityEvents"][0]["size"],2)
+
     def test_news_groups_fit_and_abstentions(self):
         raw = [dict(text=t, available_at=f"2025-02-{i:02d}T12:00:00Z",label=label)
                for i,(t,label) in enumerate([("excellent gains","positive"),("severe losses","negative"),

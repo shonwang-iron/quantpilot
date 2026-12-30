@@ -360,10 +360,13 @@
             <label>終點<input id="ws-right" type="range" min="0"></label>
           </div>
           <div class="ws-actions">
+            <label>研究證據<select id="ws-mode"><option value="asof">截至區間末日</option><option value="review">事後分析</option></select></label>
+            <strong id="ws-cutoff" role="status"></strong>
             <label>事件標記<select id="ws-filter"><option>全部</option><option>財報</option><option>新聞</option><option>官方證實</option><option>市場預期</option><option>未證實</option><option>傳聞</option><option>隱藏</option></select></label>
             <span id="ws-count"></span>
             <button id="ws-list" type="button" class="secondary">展開區間事件</button>
           </div>
+          <p id="ws-basis-note"></p>
           <div id="ws-track" aria-label="操作群組事件時間軸"></div>
         </div>
         <div id="lk-grid"></div>
@@ -738,8 +741,10 @@
           <label>資料來源<select id="lab-source"></select></label>
           <label>情緒引擎<select id="lab-engine"></select></label>
           <label>研究項目<select id="lab-task"></select></label>
+          <label>測試起日（UTC，選填）<input id="lab-boundary" type="date" aria-describedby="lab-split-help"></label>
           <label id="lab-fee" hidden>單邊成本（基點）<input id="lab-cost" type="number" value="10" min="0" max="999.99" step="0.01"></label>
         </div>
+        <p id="lab-split-help">留空依標註日期自動切分。比較不同批次時請固定測試起日。</p>
         <details id="lab-import">
           <summary>改用自備新聞（CSV 或 JSONL）</summary>
           <p>貼上同標的資料取代快照新聞，清空可復原。必填 text 或 title，以及含時區的實際取得時間 available_at。可加 symbol、source、published_at、label。</p>
@@ -934,10 +939,38 @@
       reload.hidden = !retry;
     }
     reload.onclick = () => location.reload();
+    const failures = {
+      network:"無法連線，請確認本機服務已啟動。",
+      timeout:"等待版本回應超過 3 秒，請稍後重試。",
+      http:"服務拒絕版本查詢，請檢查終端機紀錄。",
+      format:"版本回應缺少欄位或格式無效。",
+      mismatch:"網頁與服務版本不符，請重新載入。"
+    };
+    let lastProbe;
     async function version() {
-      const response = await fetch("/api/version", {cache:"no-store", signal:AbortSignal.timeout(3000)});
-      if (!response.ok) throw new Error();
-      return response.json();
+      const start = performance.now();
+      let status = null, reason = "network";
+      try {
+        const response = await fetch("/api/version?mode=identity", {cache:"no-store", signal:AbortSignal.timeout(3000)});
+        status = response.status;
+        reason = "http";
+        if (!response.ok) throw new Error();
+        const raw = await response.text();
+        reason = "format";
+        const info = JSON.parse(raw);
+        if (!info || !Object.keys(expected).every(k=>typeof info[k]==="string" && info[k])) throw new Error();
+        reason = Object.keys(expected).every(k=>info[k]===expected[k]) ? "ok" : "mismatch";
+        return info;
+      } catch(error) {
+        if (error.name==="TimeoutError" || error.name==="AbortError") reason="timeout";
+        throw error;
+      } finally {
+        lastProbe = {reason, status, ms:Math.round(performance.now()-start)};
+      }
+    }
+    function probeMessage() {
+      const {reason,status,ms}=lastProbe;
+      return location.origin+" · "+ms+" ms"+(status==null?"":" · HTTP "+status)+" · "+failures[reason];
     }
     function check(info, locked = false) {
       if (restarting || stale) return false;
@@ -945,7 +978,8 @@
         stale = true;
         restart.disabled = true;
         main.inert = true;
-        notice("頁面與服務版本不一致，或服務已重新啟動。請重新載入頁面。", true);
+        notice(lastProbe?.reason==="mismatch" ? probeMessage() :
+          location.origin+" · 頁面與服務版本不一致，或服務已重新啟動。請重新載入頁面。", true);
         return false;
       }
       restart.disabled = locked;
@@ -1107,13 +1141,13 @@
       } catch {
         if (!file) {
           byId("version").textContent = "無法驗證版本";
-          notice("無法驗證服務版本。請確認 8765 的服務已啟動。若為舊版，請在原終端機按 Ctrl+C，再執行 python -m quantpilot.research.ui。", true);
+          notice("無法驗證服務版本 · "+probeMessage(), true);
         } else {
           notice("無法載入或執行 " + file + "。請重新載入頁面，若仍失敗請重新啟動服務。", true);
         }
       }
     }
-    return {start, check, get paused() { return restarting || stale; },
+    return {start, check, get probe() { return lastProbe && {...lastProbe}; }, get paused() { return restarting || stale; },
       loaded() { ready = true; main.hidden = false; notice(""); }};
   })();
   qpService.start();
