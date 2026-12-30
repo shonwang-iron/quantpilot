@@ -380,9 +380,29 @@ async function layout(){
   assert.deepEqual(errors,[]);
   assert.equal(await ev("q('#error').hidden"),true);
 }
+// DevToolsActivePort can appear before the disposable browser has a page.
+// Only wait for the harness. Never retry navigation, API requests or measured actions.
+async function debugPage(){
+  const url="http://127.0.0.1:"+debug+"/json/list";
+  for(let attempt=1;attempt<=10;attempt++){
+    try{
+      const response=await fetch(url,{signal:AbortSignal.timeout(1500)});
+      if(!response.ok)throw Error("DevTools HTTP "+response.status);
+      const page=(await response.json()).find(x=>x.type==="page");
+      if(page?.webSocketDebuggerUrl)return page.webSocketDebuggerUrl;
+    }catch(error){
+      const code=error.cause?.code;
+      if(!["ECONNREFUSED","ECONNRESET","UND_ERR_SOCKET"].includes(code)||attempt===10)
+        throw Error("DevTools discovery: "+(code||error.cause?.message||error.message));
+      console.error("DevTools pending",attempt,code);
+    }
+    await wait(150);
+  }
+  throw Error("DevTools page unavailable");
+}
+
 try {
-  const targets=await (await fetch("http://127.0.0.1:"+debug+"/json/list")).json();
-  ws=new WebSocket(targets.find(x=>x.type==="page").webSocketDebuggerUrl);
+  ws=new WebSocket(await debugPage());
   await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
   ws.addEventListener("message",e=>{
     const d=JSON.parse(e.data);
