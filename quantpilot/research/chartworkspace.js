@@ -164,9 +164,12 @@ function chartWorkspace({views,store,days,rows,panels,apply,fmt,source}){
   };
 
   // The miniature, date fields, pan and keyboard all submit the same range action.
-  const prices=rows.map(r=>r.close),min=Math.min(...prices),span=Math.max(...prices)-min||1;
-  el("path").setAttribute("points",prices.map((p,i)=>[1000*(i+.5)/days.length,56-52*(p-min)/span].join(",")).join(" "));
-  const indices=range=>range.map(d=>days.indexOf(d));
+  const prices=rows.map(r=>r.close),indicesToDraw=chartCore.miniature(prices);
+  const sampled=indicesToDraw.map(i=>prices[i]);
+  const min=Math.min(...sampled),span=Math.max(...sampled)-min||1;
+  const points=indicesToDraw.map(i=>[1000*(i+.5)/days.length,56-52*(prices[i]-min)/span].join(","));
+  el("path").setAttribute("points",points.join(" "));
+  const indices=range=>range.map(d=>chartCore.bound(days,d));
   function paint([a,b]){
     el("left").value=a;el("right").value=b;
     el("left").setAttribute("aria-valuetext",days[a]);el("right").setAttribute("aria-valuetext",days[b]);

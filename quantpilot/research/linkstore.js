@@ -155,5 +155,25 @@ const chartCore=(()=>{
     }
     return {read,clear};
   }
-  return {store,windowFor,queries,iso,bound};
+  // Limit the miniature's SVG work to two extrema per horizontal unit.
+  // Return original indices so pointer hit tests and event markers stay on the full axis.
+  function miniature(values,width=1000){
+    const n=values.length;
+    if(n<=width*2)return values.map((_,i)=>i);
+    const points=[0];
+    for(let x=0;x<width;x++){
+      const start=Math.floor(x*n/width),end=Math.floor((x+1)*n/width);
+      let low=start,high=start;
+      for(let i=start+1;i<end;i++){
+        if(values[i]<values[low])low=i;
+        if(values[i]>values[high])high=i;
+      }
+      for(const index of [Math.min(low,high),Math.max(low,high)]){
+        if(index!==points.at(-1))points.push(index);
+      }
+    }
+    if(points.at(-1)!==n-1)points.push(n-1);
+    return points;
+  }
+  return {store,windowFor,queries,iso,bound,miniature};
 })();
