@@ -41,6 +41,14 @@ def offline():
         return json.loads(summary.read_text(encoding="utf8"))
 
 
+def sanitize():
+    for key in list(os.environ):
+        if key.upper().endswith(("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_CREDENTIALS")) or key in (
+                "SEC_USER_AGENT", "QUANTPILOT_SENTIMENT_MODEL", "PYTHONPATH"):
+            del os.environ[key]
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+
+
 def run_suite():
     sys.addaudithook(restrict_network)
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
@@ -60,7 +68,7 @@ def run_suite():
         subprocess.run(["node", "--check", str(file)], check=True, timeout=20)
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
     result = unittest.TextTestRunner().run(suite)
-    return dict(ok=result.wasSuccessful() and result.testsRun > 0 and not result.skipped,
+    return dict(ok=result.wasSuccessful() and result.testsRun > 0 and not result.skipped and not differences,
                 tests=result.testsRun, scripts=len(files), dependencyDifferences=differences, skipped=[test.id() for test, _ in result.skipped],
                 failures=[test.id() for test, _ in result.failures + result.errors])
 
@@ -202,7 +210,7 @@ def browser_check(executable, profile, port, charts, evidence=None, bench=False)
         debug = int(active.read_text().splitlines()[0])
         result = subprocess.run(["node", str(Path(__file__).with_suffix(".mjs")), str(debug), str(port), str(charts),
                                  str(evidence) if evidence else "", bench or "release"],
-                                check=True, stdout=subprocess.PIPE, timeout=180)
+                                check=True, stdout=subprocess.PIPE, timeout=420 if bench == 'budget' else 180)
         return json.loads(result.stdout)
     finally:
         try:
@@ -252,9 +260,7 @@ def main():
     parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
     args = parser.parse_args()
     os.chdir(ROOT)
-    for key in list(os.environ):
-        if key.endswith(("_API_KEY","_TOKEN","_SECRET")) or key in ("SEC_USER_AGENT", "QUANTPILOT_SENTIMENT_MODEL"):
-            del os.environ[key]
+    sanitize()
     report = dict(mode=args.mode, started=catalog.now(), version=ui_bundle.VERSION,
                   commit=ui_bundle.git_revision(), build=ui_bundle.build_id(ui_bundle.signature()),
                   suiteDigest=suite_digest(), schema=recovery.VERSION, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
