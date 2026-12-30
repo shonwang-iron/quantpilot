@@ -7,7 +7,7 @@ import re
 import sqlite3
 
 from ..quant import catalog
-from . import import_schema as schema, import_tables, market, refresh, thesis, transfer, transfer_catalog
+from . import availability, disclosures, import_schema as schema, import_tables, market, refresh, thesis, transfer, transfer_catalog
 
 LIMIT = 20 * 1024**2
 SCHEMA = "quantpilot.import.v1"
@@ -119,7 +119,14 @@ def supplemental(kind, row, old):
     return False
 
 
-def classify(root, kind, records):
+def classify(root, kind, records, feed=None):
+    def observation(row):
+        if not feed:
+            return identity(kind, row)
+        # The same month may appear as a month or its end date in older snapshots.
+        period = availability.period_end(row.get("period"))
+        return asset(row), period, row.get("metric")
+
     known, types = defaultdict(list), {}
     valid = [r for r in records if not r["errors"]]
     keys = {asset(r["row"]) for r in valid}
@@ -128,22 +135,25 @@ def classify(root, kind, records):
     for key in keys:
         types[key], old = snapshot(root,key,kind)
         for row in old:
-            known[identity(kind,row)].append(("本機快照", row))
+            known[observation(row)].append(("本機快照", row))
     for version,row in versions(root,kind):
         if asset(row) in keys:
-            known[identity(kind,row)].append((version,row))
+            known[observation(row)].append((version,row))
 
     grouped = defaultdict(list)
     for record in valid:
         row = record["row"]
         product = types[asset(row)]
+        if feed and product and product != "股票":
+            record["errors"]["symbol"] = "申報資料只適用股票"
+            continue
         if kind in ("etf","fees","nav") and product and product!="ETF":
             record["errors"]["symbol"]="本機標的不是 ETF"
             continue
         if kind=="prices" and product and product!=row["product"]:
             record["errors"]["product"]="與本機研究標的類型不同"
             continue
-        grouped[identity(kind,row)].append(record)
+        grouped[observation(row)].append(record)
     key_field = schema.KEYS[kind].split()[0]
     for ident, group in grouped.items():
         prior = known.get(ident, [])
@@ -159,6 +169,11 @@ def classify(root, kind, records):
                 state, why = "conflict","同檔重複鍵內容不同，請核對第 "+"、".join(str(x["line"]) for x in group[:8])+" 列"
             elif r is not first:
                 state, why = "duplicate",f"與第 {first['line']} 列重複"
+            elif feed:
+                # Annual and quarterly facts can have the same end date.
+                matches = [(v, old) for v, old in prior
+                           if old.get("disclosure") or not old.get("start") or old["start"] == row.get("start")]
+                state, why = disclosures.classify(r, matches)
             elif not prior:
                 state, why = "add",""
             elif (kind in ("industry", "news") and row.get("reviewed")
@@ -221,9 +236,15 @@ def classify(root, kind, records):
 def trial(root, data, kind, *, profile=None):
     name, text = data.get("name"), data.get("content")
     headers, rows=import_tables.read(name,text,kind)
-    mapping=import_tables.mapping(kind,headers,data.get("mapping",{}))
+    feed = data.get("disclosure")
+    if feed is not None and (profile or kind != "facts" or feed not in disclosures.TITLES):
+        raise ValueError("請選擇支援的本機申報範本")
+    fields = disclosures.fields(feed) if feed else schema.fields(kind)
+    mapping=import_tables.mapping(kind,headers,data.get("mapping",{}),fields=fields)
     if data["op"]=="columns":
         return dict(headers=headers,mapping=mapping,examples=[row for _,row,_ in rows[:5]],total=len(rows))
+    if feed and data.get("rightsConfirmed") is not True:
+        raise ValueError("請確認有權在本機使用資料且已核對原件")
     if len([v for v in mapping.values() if v])!=len(set(mapping.values())-{""}):
         raise ValueError("多個來源欄位對應到同一欄，請調整對應或選擇忽略")
     defaults = data.get("defaults",{})
@@ -240,7 +261,10 @@ def trial(root, data, kind, *, profile=None):
         if issue:
             row,errors={},{"":issue}
         else:
-            row,errors=schema.normalize(kind,values,now)
+            if feed:
+                row,errors = disclosures.normalize(feed,values,now)
+            else:
+                row,errors=schema.normalize(kind,values,now)
             if profile:
                 if row.get("market")!=profile["market"]:
                     errors["market"]="與來源設定市場不符"
@@ -252,10 +276,10 @@ def trial(root, data, kind, *, profile=None):
                 trust="使用者提供" if profile["type"]=="local" else "第三方"
                 row["source"]=trust+" · "+profile["name"]
         records.append(dict(line=line,row=row,errors=errors,raw=raw))
-    classify(root,kind,records)
+    classify(root,kind,records,feed)
     counts = Counter()
     accepted, issues, changes, preview = [], [], [], []
-    names = {f["key"]:f["label"] for f in schema.fields(kind)}
+    names = {f["key"]:f["label"] for f in fields}
     inverse = {target:h for h,target in mapping.items() if target}
     for r in records:
         row, line = r["row"],r["line"]
@@ -274,6 +298,8 @@ def trial(root, data, kind, *, profile=None):
         if len(preview)<8:
             preview.append(dict(line=line,state=LABELS[state],row=row))
     conditions = dict(format=SCHEMA,kind=kind,name=name,content=text,defaults=defaults,mapping=mapping)
+    if feed:
+        conditions.update(disclosure=feed, rightsConfirmed=True)
     if profile:
         conditions["sourceProfile"]={k:profile[k] for k in ("id","type","name","purpose","market","timezone") if k in profile}
     approval = catalog.digest([conditions,accepted,changes,issues])
@@ -326,8 +352,13 @@ def history(root, version=None):
 def exchange(root, data):
     op,kind=data.get("op"),data.get("kind")
     if op=="schema":
-        return {k:dict(title=v,fields=schema.fields(k)) for k,v in schema.KINDS.items()}
+        result = {k:dict(title=v,fields=schema.fields(k)) for k,v in schema.KINDS.items()}
+        result["facts"]["disclosures"] = {k:dict(title=v,fields=disclosures.fields(k))
+                                           for k,v in disclosures.TITLES.items()}
+        return result
     try:
+        if op == "coverage" and data.get("disclosure") in disclosures.TITLES:
+            return disclosures.coverage(data["disclosure"], data, versions(root, "facts"))
         if op=="history":
             return history(root)
         if op=="read" and isinstance(data.get("version"),str) and re.fullmatch("[a-f0-9]{64}",data["version"]):

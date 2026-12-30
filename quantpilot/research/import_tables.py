@@ -146,8 +146,8 @@ def read(name, text, kind):
     return headers,rows
 
 
-def mapping(kind, headers, custom):
-    fields = schema.fields(kind)
+def mapping(kind, headers, custom, *, fields=None):
+    fields = fields or schema.fields(kind)
     aliases = {a.strip().casefold():f["key"] for f in fields for a in f["aliases"] if a}
     if not isinstance(custom,dict) or not custom.keys() <= set(headers):
         raise ValueError("欄位對應已改變，請重新讀取")

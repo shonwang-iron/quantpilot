@@ -6,7 +6,8 @@ const importDesk=(()=>{
   const kind=()=>el("kind").value;
   const eventType=()=>["news","industry"].includes(kind());
   const fundType=()=>["etf","fees","nav","index"].includes(kind());
-  const fields=()=>schema[kind()].fields;
+  const feed=()=>kind()==="facts"?el("feed").value:"";
+  const fields=()=>feed()?schema.facts.disclosures[feed()].fields:schema[kind()].fields;
   const status=text=>{el("status").textContent=text;};
   const names=["market","symbol","source","file_id","url","version_id","obtained","currency","volume_unit","product"];
   let ready,schema,input,columns,trial,scope,seq=0;
@@ -33,7 +34,7 @@ const importDesk=(()=>{
         rows.push(keys.map(k=>values[k]??""));
       }
     }
-    csv((gaps?scope.key+"-gaps-":"template-")+kind(),rows);
+    csv((gaps?scope.key+"-gaps-":"template-")+(feed()||kind()),rows);
   }
   function invalidate(){
     ++seq;trial=null;
@@ -41,21 +42,74 @@ const importDesk=(()=>{
     el("confirm").disabled=true;el("preview").disabled=!columns;
     status(columns?"欄位或資料已變更，請重新試匯。":"");
   }
+  let querySeq=0;
+  function clearCoverage(){
+    ++querySeq;
+    el("summary").textContent="";
+    el("timeline").replaceChildren();
+    el("missing").disabled=true;
+  }
+  function guideDisclosures(){
+    clearCoverage();
+    el("feed-label").hidden=kind()!=="facts";
+    el("disclosures").hidden=el("consent").hidden=!feed();
+    el("rights").checked=false;
+    if(!feed())return;
+    const tw=feed()==="tw_monthly";
+    el("instructions").textContent=tw?
+      "台股月營收（新台幣千元）｜使用 TWSE t187ap05_L 的公司代號、資料年月、營業收入-當月營收，另補來源與時間。區間填 YYYY-MM。":
+      "美股年營收（美元）｜每列一筆 SEC 10-K 或 10-K/A 全年營收，填寫申報編號、us-gaap 標籤及完整會計年度。查詢填期末所在年份 YYYY。";
+    const year=new Date().getFullYear()-1;
+    el("ticker").value="";
+    el("ticker").placeholder=tw?"2330":"DEMO";
+    el("from").value=tw?year+"-01":String(year-4);
+    el("to").value=tw?year+"-12":String(year);
+  }
+  async function coverage(){
+    clearCoverage();
+    const current=querySeq, disclosure=feed(), tw=disclosure==="tw_monthly";
+    const summary=el("summary");
+    summary.textContent="正在核對本機版本…";
+    try{
+      const data=await post("coverage",{disclosure,symbol:el("ticker").value,start:el("from").value,end:el("to").value});
+      if(current!==querySeq)return;
+      const gaps=data.periods.filter(p=>!p.versions.length);
+      summary.textContent=data.symbol+" · 共 "+data.periods.length+" 期，缺 "+gaps.length+" 期。歷史版本依匯入順序由新到舊。";
+      const rows=data.periods.flatMap(p=>p.versions.length?p.versions.map((r,i)=>[
+        p.period,i?"歷史":r.revised_at?"修訂":"已匯入",r.value+" "+r.unit,r.start?r.start+" 至 "+r.period:r.period,
+        r.version_id,r.file_id,r.form||r.source,r.tag||"—",r.published_at,r.revised_at||"—",r.available_at,
+        r.obtained,r.batch.slice(0,12),r.url]):[[p.period,"缺口",p.reason,p.nextStep,...Array(10).fill("—")]]);
+      el("timeline").replaceChildren(modelTable(["查詢期","狀態","金額或原因","觀測期間或下一步","版本","文件","來源","標籤",
+        "發布","修訂","歷史可用","取得","匯入批次","原件網址"],rows));
+      el("missing").disabled=!gaps.length;
+      el("missing").onclick=()=>{
+        const keys=fields().map(f=>f.key);
+        csv(data.symbol+"-"+disclosure,[keys,...gaps.map(p=>{
+          const values={symbol:data.symbol,unit:tw?"千元":"USD",...(tw?{period:p.period,
+            url:fields().find(f=>f.key==="url").example}:{form:"10-K",end_year:p.period})};
+          return keys.map(k=>values[k]??"");
+        })]);
+      };
+    }catch(e){if(current===querySeq)summary.textContent=e.message;}
+  }
   function guide(){
+    guideDisclosures();
     const rows=fields().map(f=>[f.key,f.label,f.rule,f.unit,f.example]);
     const headers=["欄位","中文名稱","需求","單位與填寫說明","範例"];
     el("event-proof").hidden=!eventType();
     el("etf-proof").hidden=!fundType();
-    el("proof").hidden=!["prices","actions","facts"].includes(kind());
+    el("proof").hidden=!!feed()||!["prices","actions","facts"].includes(kind());
     el("fields").replaceChildren(modelTable(headers,rows));
-    el("guide").onclick=()=>csv("fields-"+kind(),[headers,...rows]);
-    for(const k of names)el(k).parentElement.hidden=!fields().some(f=>f.key===k);
+    el("guide").onclick=()=>csv("fields-"+(feed()||kind()),[headers,...rows]);
+    for(const k of names)el(k).parentElement.hidden=(!!feed()&&k==="market")||!fields().some(f=>f.key===k);
+    el("gaps").hidden=!!feed();
+    el("range").hidden=!!feed();
     el("gaps").disabled=!scope||scope.kind!==kind();
     el("range").textContent=el("gaps").disabled?"在健檢結果的資料類別中可下載缺漏日期待填表。":
       scope.key+" · "+scope.days.length+" 個缺漏日或期別，請核對後填入來源和實際資料。";
   }
   function mapKey(){
-    return storageKey("qp:imports:v1:"+kind()+":"+JSON.stringify(columns.headers));
+    return storageKey("qp:imports:v1:"+(feed()||kind())+":"+JSON.stringify(columns.headers));
   }
   function mapping(){
     return Object.fromEntries([...el("mapping").querySelectorAll("select")].map((s,i)=>[columns.headers[i],s.value]));
@@ -79,6 +133,7 @@ const importDesk=(()=>{
   }
   async function read(){
     const file=el("file").files[0];
+    el("rights").checked=false;
     columns=input=null;invalidate();
     el("map").hidden=true;
     if(!file)return;
@@ -88,6 +143,7 @@ const importDesk=(()=>{
       status("讀取本機檔案…");
       const content=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
       const data={kind:kind(),name:file.name,content};
+      if(feed())data.disclosure=feed();
       const result=await post("columns",data);
       if(v!==seq)return;
       input=data;columns=result;mapFields(true);
@@ -130,6 +186,7 @@ const importDesk=(()=>{
   async function preview(){
     invalidate();
     const v=seq, args={...input,defaults:defaults(),mapping:mapping()};
+    if(feed())args.rightsConfirmed=el("rights").checked;
     status("逐列核對中…");el("preview").disabled=true;
     try{
       const result=await post("preview",args);
@@ -147,13 +204,14 @@ const importDesk=(()=>{
   async function commit(){
     if(!trial)return;
     const {args,result}=trial;
-    el("inputs").disabled=el("kind").disabled=el("confirm").disabled=true;
+    el("inputs").disabled=el("kind").disabled=el("feed").disabled=el("confirm").disabled=true;
     try{
       const data=await post("confirm",{...args,approval:result.approval,confirm:true});
-      invalidate();status("已另存 "+data.total+" 列 · 版本 "+data.version.slice(0,12)+(eventType()?" · 請在事件研究按「分析事件」。":fundType()?" · 請重新整理研究總覽查看 ETF 試算。":""));
+      invalidate();status("已另存 "+data.total+" 列 · 版本 "+data.version.slice(0,12)+(eventType()?" · 請在事件研究按「分析事件」。":fundType()?" · 請重新整理研究總覽查看 ETF 試算。":feed()?" · 在資料健檢勾選財報，執行一鍵補足資料後可使用新版本。":""));
       await history();
+      if(feed()&&el("ticker").value.trim())await coverage();
     }catch(e){invalidate();el("error").textContent=e.message;}
-    finally{el("inputs").disabled=el("kind").disabled=false;}
+    finally{el("inputs").disabled=el("kind").disabled=el("feed").disabled=false;}
   }
   async function download(original){
     try{
@@ -166,7 +224,15 @@ const importDesk=(()=>{
   async function initialize(){
     schema=await post("schema");
     el("kind").replaceChildren(...Object.entries(schema).map(([key,d])=>new Option(d.title,key)));
-    el("kind").onchange=()=>{guide();read();};
+    for(const [id,item] of Object.entries(schema.facts.disclosures))el("feed").add(new Option(item.title,id));
+    el("kind").onchange=()=>{el("feed").value="";guide();read();};
+    el("feed").onchange=()=>{
+      for(const k of names)el(k).value="";
+      guide();read();
+    };
+    el("rights").onchange=invalidate;
+    el("query").oninput=clearCoverage;
+    el("check").onclick=coverage;
     el("blank").onclick=()=>template(false);
     el("gaps").onclick=()=>template(true);
     el("file").onchange=read;
@@ -196,6 +262,7 @@ const importDesk=(()=>{
     button.onclick=async()=>{
       await load();
       if(!ready||el("kind").disabled)return;
+      el("feed").value="";
       scope={days,key:result.key,kind:group.kind,prefill};
       el("card").open=true;el("kind").value=group.kind;
       el("file").value="";

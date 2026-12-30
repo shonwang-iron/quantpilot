@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.10", "V2 本機營收申報",
+            ("在資料管理中心的標準資料匯入選擇財報，試匯台股月營收或美股 10-K 年營收。", "data"),
+            ("按代號及期間檢查申報缺口、下載待填 CSV，核對各次修訂和來源時間。", "data")),
     release("2.0.0.beta.9", "V2 正式版審查與回退",
             ("離線候選包新增審查表，可核對版本、驗收、授權與未解 P0。", "data"),
             ("依 docs/release.md 在隔離副本重演舊版還原，保留審查與回退紀錄。", "start")),

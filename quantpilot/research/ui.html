@@ -440,10 +440,25 @@
         <summary>標準資料匯入　<span class="muted">CSV、JSON、JSONL · 欄位對應、試匯與錯誤修正</span></summary>
         <div class="row">
           <label>資料類型 <select id="imp-kind"></select></label>
+          <label id="imp-feed-label" hidden>申報範本 <select id="imp-feed"><option value="">一般財報</option></select></label>
           <button id="imp-blank" class="secondary">下載空白 CSV</button>
           <button id="imp-guide" class="secondary">下載欄位說明</button>
           <button id="imp-gaps" class="secondary" disabled>下載缺口 CSV</button>
         </div>
+        <section id="imp-disclosures" class="dh-category" hidden>
+          <h3>本機申報缺口與更正履歷</h3>
+          <p id="imp-instructions"></p>
+          <p class="muted">僅統計此範本已確認的原件。缺口可能尚未公告，請勿補零。查詢範圍不限制下方試匯。</p>
+          <div class="row" id="imp-query">
+            <label>股票代號 <input id="imp-ticker" maxlength="20" size="10"></label>
+            <label>起期 <input id="imp-from" size="10"></label>
+            <label>迄期 <input id="imp-to" size="10"></label>
+            <button class="secondary" id="imp-check">查詢本機缺口</button>
+            <button class="secondary" id="imp-missing" disabled>下載申報缺口 CSV</button>
+          </div>
+          <p id="imp-summary" role="status"></p>
+          <div id="imp-timeline"></div>
+        </section>
         <details class="dh-category" id="imp-event-proof" hidden>
           <summary>如何建立三季產業序列與新聞覆蓋日？</summary>
           <p>核對原件後填 reviewed 為「是」，保留來源、HTTPS 網址、文件編號、版本、可用及取得時間。發布時間與可用時間請附時區。只供參考的列不進入事件研究。</p>
@@ -492,6 +507,7 @@
             <div id="imp-mapping" class="imp-grid"></div>
             <details><summary>原始資料前 5 列</summary><div id="imp-raw"></div></details>
           </div>
+          <label id="imp-consent" hidden><input id="imp-rights" type="checkbox"> 我有權在本機使用這份檔案，且已核對原件、金額單位、發布與歷史可用時間。系統不連線查證。</label>
           <div class="row"><button id="imp-preview" disabled>開始試匯</button><span id="imp-status" role="status"></span></div>
         </fieldset>
         <p id="imp-error" class="quality-block" role="alert"></p>
