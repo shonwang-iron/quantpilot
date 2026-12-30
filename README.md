@@ -4,6 +4,8 @@
 
 [下載正式版](https://github.com/shonwang-iron/quantpilot/releases/latest) · [研究中心手冊](RESEARCH.md) · [命令列工具手冊](docs/CLI.md) · [範例資料](examples/) · [V2 離線驗收與回退](docs/release.md) · [發行審查](docs/release.md#離線發行審查)
 
+在「資料管理中心 → 標準資料匯入 → 財報」可[離線匯入台股月營收與美股 10-K 年營收](docs/V2-DISCLOSURES.md)，查詢缺口與比對更正版本。
+
 ## 從研究中心開始
 
 準備 **Python 3.10 以上**和支援 JavaScript 的桌機瀏覽器。核心介面、投資學堂與下方的離線示範只用 Python 標準函式庫，不需要 API 金鑰。還沒有 Python 可先看[安裝步驟](docs/CLI.md#安裝-python)。

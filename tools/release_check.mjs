@@ -314,6 +314,36 @@ async function verifyCharts(){
   await ev("q('#lk-back').click()");
   await until("q('#linked').hidden && !!q('#db-result article')");
 }
+async function verifyDisclosures(){
+  await ev(`q('#imp-card').open=true;q('#imp-kind').value='facts';q('#imp-kind').onchange();
+    q('#imp-feed').value='sec_annual';q('#imp-feed').onchange();`);
+  assert.match(await ev("q('#imp-fields').textContent"),/10-K\/A/);
+  await ev(`q('#imp-feed').value='tw_monthly';q('#imp-feed').onchange();
+    q('#imp-ticker').value='9999';q('#imp-from').value='2025-06';q('#imp-to').value='2025-07';
+    q('#imp-check').click()`);
+  await until("q('#imp-summary').textContent.includes('缺 2 期')");
+  await ev("window.downloaded=null;q('#imp-missing').click()");
+  await until("window.downloaded?.type.startsWith('text/csv')");
+  assert.match(await ev("downloaded.text()"),/9999.*2025-06.*2025-07/s);
+  await ev(`(()=>{const files=new DataTransfer();
+    const row={公司代號:"9999",資料年月:"11406","營業收入-當月營收":100,unit:"千元",
+      url:"https://openapi.twse.com.tw/v1/opendata/t187ap05_L",file_id:"synthetic",version_id:"v1",
+      published_at:"2025-07-08T10:00:00+08:00",available_at:"2025-07-08T11:00:00+08:00",obtained:"2025-07-09T10:00:00+08:00"};
+    files.items.add(new File([JSON.stringify([row])],"synthetic.json"));
+    q('#imp-file').files=files.files;q('#imp-file').onchange();})()`);
+  await until("!q('#imp-preview').disabled");
+  await ev("q('#imp-preview').click()");
+  await until("q('#imp-error').textContent.includes('有權')");
+  await ev("q('#imp-rights').click();q('#imp-preview').click()");
+  await until("!q('#imp-confirm').disabled");
+  await ev("q('#imp-confirm').click()");
+  await until("q('#imp-summary').textContent.includes('缺 1 期') && !q('#imp-feed').disabled");
+  assert.match(await ev("q('#imp-timeline').textContent"),/synthetic/);
+  await ev("q('#imp-preview').click()");
+  await until("!q('#imp-result').hidden && q('#imp-stats').textContent.includes('重複 1')");
+  assert.ok(await ev("q('#imp-confirm').disabled"));
+  await ev("q('#imp-card').open=false");
+}
 async function verifyInputs(){
   await ev("location.hash='data?key=TW-2454'");
   await until("!q('#data').hidden && q('#dh-key').value==='TW-2454' && !q('#dh-run').disabled");
@@ -349,6 +379,7 @@ async function verifyInputs(){
   await until("!q('#imp-etf-proof').hidden");
   await ev("q('#imp-kind').value='news';q('#imp-kind').onchange()");
   await until("!q('#imp-event-proof').hidden && q('#imp-fields').textContent.includes('sample_status')");
+  await verifyDisclosures();
   await ev("location.hash='overview?key=TW-0050'");
   await until("q('.etf-history select')?.options.length===2");
   await ev("q('[data-study=預測實驗室]').click()");

@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from copy import deepcopy
 
-from . import availability, event_stream, health_observations as obs, import_schema, market
+from . import availability, disclosures, event_stream, health_observations as obs, import_schema, market
 from . import quality, sessions, standard_import
 
 
@@ -157,9 +157,13 @@ def apply(packet, entries, plan, now):
             label = row.get("date") or row["period"]+" "+row["metric"]
             if kind=="actions" and row["kind"]!="dividends":
                 continue
-            clean, errors = import_schema.normalize(kind,row,now)
+            ref = row.get("disclosure") or {}
+            if kind == "facts" and ref.get("feed") in disclosures.TITLES:
+                clean, errors = disclosures.normalize(ref["feed"], row, now)
+            else:
+                clean, errors = import_schema.normalize(kind,row,now)
             evidence = {k:row[k] for k in ("source","url","file_id","version_id","obtained","published_at",
-                                          "available_at","revised_at") if k in row}
+                                          "available_at","revised_at","disclosure") if k in row}
             evidence.update(batch=version, reviewed=True, official=False)
             if errors or clean!=row or row.get("reviewed") is not True:
                 why = "原件欄位或時間無法重驗"
