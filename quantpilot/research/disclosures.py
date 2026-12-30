@@ -113,7 +113,9 @@ def classify(record, prior):
         return "duplicate", "這份原件已匯入，保留目前版本"
     if not prior:
         return "add", ""
-    version, old = prior[0]
+    # Snapshots precede batches in the general importer. Compare against the
+    # last accepted extract while still checking every conflicting version.
+    version, old = next(((v, r) for v, r in prior if r.get("disclosure")), prior[0])
     record["previous"] = dict(version=version, changes={
         k: [old.get(k), row.get(k)] for k in ("value", "unit", "version_id", "file_id", "published_at",
                                              "available_at", "obtained", "revised_at", "tag", "form")

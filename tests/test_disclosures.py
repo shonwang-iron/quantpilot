@@ -89,6 +89,19 @@ class Disclosures(unittest.TestCase):
         self.assertEqual([r["value"] for r in result["periods"][0]["versions"]], [180, 200])
         self.assertFalse(result["periods"][1]["versions"])
 
+    def test_preview_compares_against_latest_import_with_snapshot_present(self):
+        self.fixture([dict(metric="monthly_revenue", period="2025-07", value=100, unit="千元")])
+        first = self.commit(args(disclosures.TW, TW))
+        second = self.commit(args(disclosures.TW, dict(TW, revised_at=REVISED, available_at=REVISED,
+                             obtained=REVISED, version_id="v2", **{"營業收入-當月營收": 90})))
+        later = "2025-08-20T11:00:00+08:00"
+        third = dict(TW, revised_at=later, available_at=later, obtained=later, version_id="v3",
+                     **{"營業收入-當月營收": 95})
+        preview = self.call("preview", **args(disclosures.TW, third))
+        self.assertEqual(second["changes"][0]["version"], first["version"])
+        self.assertEqual(preview["changes"][0]["version"], second["version"])
+        self.assertEqual(preview["changes"][0]["changes"]["value"], [90, 95])
+
     def test_repair_freezes_versions_and_preserves_original_research(self):
         self.fixture([])
         original = self.path.read_bytes()
