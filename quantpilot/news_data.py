@@ -146,7 +146,7 @@ def read_records(path):
         return [json.loads(line) for line in stream if line.strip()]
 
 
-def preprocess(records, min_chars=4, keywords=None, *, cutoff=None):
+def preprocess(records, min_chars=4, keywords=None, *, cutoff=None, deduplicate=True):
     if min_chars < 1:
         raise ValueError('min-chars 必須大於 0')
     accepted, rejected = [], []
@@ -184,6 +184,8 @@ def preprocess(records, min_chars=4, keywords=None, *, cutoff=None):
                              'label': label, 'sources': [source], 'quality_flags': flags})
         except (KeyError, ValueError, TypeError) as exc:
             rejected.append({'record_index': index, 'reason': str(exc)})
+    if not deduplicate:
+        return accepted, dict(input_records=len(records), rejected=rejected, after_cutoff=future)
     deduplicated = {}
     conflicts = set()
     duplicates = 0

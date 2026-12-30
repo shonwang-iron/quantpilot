@@ -351,6 +351,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 return self.json(200, dict(self.server.jobs.status(), service=self.server.bundle.status()))
             if path == "/api/version":
+                # Boot/reconnect only need the immutable identity of the active worker.
+                if urlsplit(self.path).query == "mode=identity":
+                    return self.json(200, self.server.bundle.info)
                 return self.json(200, self.server.bundle.status(refresh=True))
             if path == "/api/reports":
                 return self.json(200, reports(self.server.root))

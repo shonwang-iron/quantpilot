@@ -135,6 +135,39 @@ async function verifyAcademy(){
   assert.equal(await ev(state),before);
 }
 
+// Simulate startup failures only in a disposable profile. No application token is recorded.
+async function verifyBoot(){
+  const cases={network:null,timeout:null,http:503,format:200,mismatch:200};
+  for(const [reason,status] of Object.entries(cases)){
+    await call("Page.navigate",{url:"about:blank"});
+    await until("location.href==='about:blank'");
+    const {identifier}=await call("Page.addScriptToEvaluateOnNewDocument",{source:`{
+      const original=window.fetch.bind(window), mode="${reason}";
+      window.fetch=async(path,options)=>{
+        if(path!=="/api/version?mode=identity")return original(path,options);
+        if(mode==="network")throw new TypeError();
+        if(mode==="timeout")return new Promise((resolve,reject)=>
+          options.signal.addEventListener("abort",()=>reject(options.signal.reason),{once:true}));
+        if(mode==="http")return new Response("",{status:503});
+        if(mode==="format")return new Response("{");
+        return Response.json({app:"old",build:"other",version:"test",instance:"stale"});
+      };
+    }`});
+    try{
+      await call("Page.navigate",{url:url+"/"});
+      await until("typeof qpService!=='undefined' && !!qpService.probe");
+      const probe=await ev("qpService.probe");
+      assert.equal(probe.reason,reason);
+      assert.equal(probe.status,status);
+      assert.ok(probe.ms>=(reason==="timeout"?2900:0));
+      assert.ok((await ev("document.getElementById('service-message').textContent")).includes(url));
+      assert.equal(await ev("!document.querySelector('script[src*=\"chartbrief\"]') && document.querySelector('main').hidden"),true);
+    }finally{
+      await call("Page.removeScriptToEvaluateOnNewDocument",{identifier});
+    }
+  }
+}
+
 async function verifyCharts(){
   await call("Page.navigate",{url:"http://127.0.0.1:"+chartPort+"/#dashboard?key=TW-2330"});
   await until("document.querySelectorAll('#db-list button').length===19");
@@ -383,6 +416,7 @@ try {
   }else await acceptance();
 
   async function acceptance(){
+  await verifyBoot();
   await verifyCharts();
   await verifyInputs();
   await ev("location.hash='lab'");
@@ -390,8 +424,9 @@ try {
   await ev("q('#lab-profiles').click()");
   await until("q('#lab-results').textContent.includes('next_bar_open')");
   assert.match(await ev("q('#lab-results').textContent"),/nonoverlapping_round_trips/);
-  await ev("q('#lab-source').value='demo';q('#lab-source').onchange();q('#lab-start').click()");
+  await ev("q('#lab-source').value='demo';q('#lab-source').onchange();q('#lab-boundary').value='2025-03-07';q('#lab-start').click()");
   await until("q('#lab-results').textContent.includes('時間外測試')");
+  assert.match(await ev("q('#lab-results').textContent"),/固定切分 v2.*2025-03-07/);
   await call("Page.navigate",{url:url+"/#overview"});
   await until("document.querySelectorAll('#instrument option').length===4&&!document.querySelector('#version').disabled");
   await ev("window.q=s=>document.querySelector(s);true");

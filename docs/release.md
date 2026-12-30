@@ -1,5 +1,12 @@
 # QuantPilot V2 離線驗收與回退
 
+## 2.0.0.beta.8 · Phase 7.1～7.2b
+
+- 修正 [新聞訓練切分](V2-QUANT.md) 受晚到標註影響的問題，保留既有快照及下載檔。
+- [服務版本診斷](V2-LOCAL.md) 分離啟動身分與磁碟檢查。桌機驗收注入斷線、逾時、HTTP 拒絕、無效回應及版本差異。成功樣本記錄 probes，失敗時在 checks.json 的 stages.performance 查閱 failedStage、samples 和 partial。partial 包含最近階段、完成的輪次及版本探測結果，不記錄 token 或研究內容。
+- [研究工作區](V2-WORKSPACE.md) 新增區間末日與事後分析模式。測試轉載、來源、統計分母及報酬到期。
+- 不變更備份格式與原始研究資料。退回前版時保留此次驗證清單及原始輸入，舊的新聞驗證結果請勿作為獨立保留集證據。
+
 ## 2.0.0.beta.7 · Phase 7 測試通道
 
 - 新增 PR 快檢、手動桌機驗收、六圖效能預算、兩版原始碼包、相依清冊與跨版回退演練。可由[提交紀錄](https://github.com/shonwang-iron/quantpilot/commits/main/)核對合併 PR 與來源 SHA。

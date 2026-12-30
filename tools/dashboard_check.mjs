@@ -28,6 +28,22 @@ export async function dashboard({ev,call,until,press,capture}){
   await press("Escape",27);
   await until("!$('ws-drawer').open");
   await setRange(published,reaction);
+  for(const n of ["7","30","90"]){
+    await select("ws-window",n);
+    assert.match(await read("ws-coverage"),/原件 2 筆 · 去重 1 組/);
+    assert.doesNotMatch(await read("ws-missing"),/延後轉載/);
+  }
+  await click("ws-list");
+  assert.match(await read("ws-details"),/五日觀察窗未到期/);
+  assert.doesNotMatch(await read("ws-details"),/延後轉載|後 5 日累計/);
+  await click("ws-close");
+  await select("ws-mode","review");
+  assert.match(await read("ws-coverage"),/原件 3 筆 · 去重 1 組/);
+  await click("ws-list");
+  assert.match(await read("ws-details"),/延後轉載/);
+  assert.match(await read("ws-details"),/後 5 日累計/);
+  await click("ws-close");
+  await select("ws-mode","asof");
   await ev("document.querySelector('.lk-input').focus()");await press("Home",36);
   await until("$('ws-at').textContent.includes('"+published+"')");
   assert.doesNotMatch(await read("ws-cards"),/989,898/);

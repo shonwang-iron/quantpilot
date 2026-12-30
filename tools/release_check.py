@@ -127,6 +127,7 @@ def chart_server(linked=False):
             data["facts"] = [filing]
             article = dict(headline(stamp, 876), published_at=clock, event_date=stamp)
             data["events"] = [dict(article, url=article["url"]+str(i)) for i in range(3)]
+            data["events"][-1].update(source="延後轉載", obtained=case.rows[-12]["date"]+"T10:00:00+08:00")
             case.path.write_text(json.dumps(doc), encoding="utf8")
         path = case.fixture("TW-0050", benchmark(case.rows, .24))
         doc = json.loads(path.read_text(encoding="utf8"))
