@@ -1,4 +1,4 @@
-"""Run from the repository root with python -m tools.release_check [release|offline|browser|bench|linked|stress|live]."""
+"""Run from the repository root with python -m tools.release_check [release|offline|browser|bench|linked|comparison|stress|live]."""
 import argparse
 from contextlib import contextmanager
 from datetime import date
@@ -98,7 +98,7 @@ def live():
 
 
 @contextmanager
-def chart_server(linked=False):
+def chart_server(linked=False, comparison=False):
     """Keep full chart fixtures independent of the legacy and migration checks."""
     from quantpilot.research.ui import Server
     from tests.test_event_studies import ResearchTests, benchmark
@@ -155,6 +155,15 @@ def chart_server(linked=False):
         data["facts"] = [dict(metric="eps",period="2025-06-30",unit="元/股",value=1)]
         (path/"report.json").write_text(json.dumps(doc), encoding="utf8")
         (path/"dashboard.html").touch()
+        if comparison:
+            # Synthetic, distinct local reports. The first peer has one missing session.
+            for n in range(1, 20):
+                rows = [dict(r, adjusted=r["close"]*(1+n*i/100000))
+                        for i,r in enumerate(case.rows[-252:]) if n != 1 or i != 222]
+                path = case.fixture(f"TW-{9000+n}", rows)
+                doc = json.loads(path.read_text(encoding="utf8"))
+                doc["asset"]["name"] = f"合成比較 {n}"
+                path.write_text(json.dumps(doc), encoding="utf8")
         with Server(("127.0.0.1", 0), case.root) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -188,7 +197,8 @@ def browser(executable, evidence=None, *, bench=False):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with chart_server(bench == "linked") as charts:
+                comparison = str(bench).startswith("compare-")
+                with chart_server(bench == "linked" or comparison, comparison) as charts:
                     return browser_check(executable, profile, server.server_port, charts, evidence, bench)
             finally:
                 server.shutdown()
@@ -231,6 +241,27 @@ def suite_digest():
     return catalog.digest([(p.relative_to(ROOT).as_posix(), recovery.sha256(p)) for p in inputs])
 
 
+def comparison_passed(runs):
+    if [r["count"] for r in runs] != [1, 5, 20]:
+        return False
+    for r in runs:
+        if (r["blocked"] or r["duplicates"] or not r["ok"] or r["pages"] != (2 if r["count"] == 20 else 1)
+                or r["common"] < 2 or r["count"] == 1 and not r["projectionAndCancel"]):
+            return False
+        for phase in ("cold", "warm"):
+            sample = r[phase]
+            if (any(sample[k]["n"] != 10 for k in ("query","projection","render"))
+                    or not 0 < sample["query"]["p95"] < 500):
+                return False
+    return True
+
+
+def comparison_check(executable, evidence):
+    # Separate disposable profiles and servers keep each run inside the normal local API quota.
+    runs = [browser(executable, evidence, bench=f"compare-{n}") for n in (1, 5, 20)]
+    return dict(ok=comparison_passed(runs), runs=runs)
+
+
 def phases(mode, executable, evidence):
     from . import release_stress
     if mode == "live":
@@ -240,7 +271,8 @@ def phases(mode, executable, evidence):
     if mode in ("bench", "linked"):
         return browser(executable, evidence, bench=mode)
     tasks = dict(offline=offline, stress=release_stress.check, browser=lambda: browser(executable, evidence),
-                 linked=lambda: browser(executable, evidence, bench="linked"))
+                 linked=lambda: browser(executable, evidence, bench="linked"),
+                 comparison=lambda: comparison_check(executable, evidence))
     if mode != "release":
         return tasks[mode]()
     results = {}
@@ -257,7 +289,7 @@ def phases(mode, executable, evidence):
 
 def main():
     parser = argparse.ArgumentParser(description="QuantPilot 發布驗收")
-    parser.add_argument("mode", choices=("offline","browser","stress","bench","linked","release","live"), default="offline", nargs="?")
+    parser.add_argument("mode", choices=("offline","browser","stress","bench","linked","comparison","release","live"), default="offline", nargs="?")
     parser.add_argument("--browser", default=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
     args = parser.parse_args()
     os.chdir(ROOT)

@@ -327,6 +327,20 @@
           </div>
         </fieldset>
         <p id="lk-note" role="status"></p>
+        <details id="cmp-panel" hidden>
+          <summary>同市場多檔比較　<span class="muted">股票與 ETF · 最多 20 檔</span></summary>
+          <p id="cmp-note"></p>
+          <div class="ws-actions">
+            <label>篩選標的 <input type="search" id="cmp-search" placeholder="代號或名稱"></label>
+            <button type="button" id="cmp-clear" class="secondary">清除加選</button>
+            <button type="button" id="cmp-run">重新比較</button>
+            <button type="button" id="cmp-cancel" class="secondary" disabled>取消</button>
+            <span id="cmp-count"></span>
+          </div>
+          <div id="cmp-list"></div>
+          <p id="cmp-status" role="status"></p>
+          <div id="cmp-result"></div>
+        </details>
         <p>拖曳框選區間，Esc 取消。聚焦圖表後用 ← → 逐日查值，Home / End 至首尾，＋ / − 縮放。缺值顯示 N/A。</p>
         <div id="ws-work" hidden>
           <div class="ws-actions">
@@ -1109,6 +1123,8 @@
         await load(file, "__SRI_LINKSTORE__");
         file = "chartworkspace.js";
         await load(file, "__SRI_CHARTWORKSPACE__");
+        file = "comparison.js";
+        await load(file, "__SRI_COMPARISON__");
         file = "linked.js";
         await load(file, "__SRI_LINKED__");
         file = "chartcenter.js";

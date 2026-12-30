@@ -11,6 +11,9 @@ def release(version, title, *features, pr=None, merged=None, phases=()):
 
 
 RELEASES = (
+    release("2.0.0.beta.12", "V2 同市場多檔比較",
+            ("在圖表中心的研究工作區選擇最多 20 檔同市場股票與 ETF，依共同日期比較還原收盤走勢。", "start"),
+            ("逐檔核對來源、版本與缺日，展開排除日期可找出缺資料的標的。", "data")),
     release("2.0.0.beta.11", "V2 桌機研究工作區",
             ("在圖表中心開啟研究工作區，複製同型圖表，分別設定指標與時間區間。", "start"),
             ("每張圖可全螢幕檢視、核對來源和最後觀測日期，或匯出含比較基準的 CSV 與 PNG。", "start")),

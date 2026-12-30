@@ -61,7 +61,7 @@ def quick():
         subprocess.run(["node", "--check", str(path)], check=True, timeout=20)
     suite = unittest.defaultTestLoader.loadTestsFromNames([
         "tests.test_updates", "tests.test_v2_contracts", "tests.test_release_check", "tests.test_candidate",
-        "tests.test_release_review"])
+        "tests.test_release_review", "tests.test_linked_charts"])
     result = unittest.TextTestRunner().run(suite)
     return dict(ok=result.wasSuccessful() and result.testsRun > 0 and not result.skipped,
                 tests=result.testsRun, scripts=len(scripts), dependencies=len(locked),

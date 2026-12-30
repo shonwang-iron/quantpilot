@@ -17,7 +17,7 @@ ASSETS = Path(__file__).resolve().parent
 APP = "quantpilot.research.ui"
 VERSION = RELEASES[0]["version"]
 PORT = 8765
-FILES = {"chartworkspace.js": "text/javascript", "chartworkspace.css": "text/css", "linkstore.js": "text/javascript", "linked.js": "text/javascript", "linked.css": "text/css",
+FILES = {"comparison.js": "text/javascript", "chartworkspace.js": "text/javascript", "chartworkspace.css": "text/css", "linkstore.js": "text/javascript", "linked.js": "text/javascript", "linked.css": "text/css",
          "vendor/echarts/echarts.min.js": "text/javascript",
          "vendor/lightweight-charts/lightweight-charts.standalone.production.js": "text/javascript",
          **{"vendor/"+lib+"/"+filename+".txt": "text/plain" for lib in ("echarts", "lightweight-charts")
@@ -61,7 +61,7 @@ class Bundle:
         for key, value in self.info.items():
             page = page.replace("__QP_" + key.upper() + "__", value)
         page = page.replace("__QP_RELEASES__", escape(json.dumps(RELEASES, ensure_ascii=False)))
-        for name in ("chartworkspace", "linkstore", "linked", "chartbrief", "desk", "reading", "workflow", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "sources", "imports", "repair", "tasks", "maintenance", "datahealth", "transfer", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "curriculum", "learning", "classroom", "academy", "ui"):
+        for name in ("comparison", "chartworkspace", "linkstore", "linked", "chartbrief", "desk", "reading", "workflow", "completion", "explore", "overview", "validation", "hybrid", "backtest", "events", "tracking", "chartdata", "chartcenter", "decision", "sources", "imports", "repair", "tasks", "maintenance", "datahealth", "transfer", "paper", "lab", "charts", "profiles", "reviewboard", "analytics", "scenario", "quant", "guide", "curriculum", "learning", "classroom", "academy", "ui"):
             sha = hashlib.sha256(self.files[name + ".js"]).digest()
             page = page.replace("__SRI_" + name.upper() + "__", "sha256-" + base64.b64encode(sha).decode())
         for key, name in (("EC", "vendor/echarts/echarts.min.js"),

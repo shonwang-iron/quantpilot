@@ -52,10 +52,11 @@ class Query:
     as_of: datetime | None
     linked: bool = False
     workspace: bool = False
+    comparison: bool = False
 
     @classmethod
     def parse(cls, body):
-        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor", "linked", "workspace"))
+        fields(body, ("symbols", "versions", "range", "interval", "basis", "asOf", "rev", "limit", "cursor", "linked", "workspace", "comparison"))
         workspace = body.get("workspace", False)
         if type(workspace) is not bool or (workspace and (not body.get("linked") or "asOf" in body)):
             raise Problem(field="workspace")
@@ -99,4 +100,9 @@ class Query:
                     raise ValueError
             except (AttributeError, TypeError, ValueError):
                 raise Problem(field="asOf") from None
-        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of, linked, workspace)
+        comparison = body.get("comparison", False)
+        if type(comparison) is not bool or comparison and linked:
+            raise Problem(field="comparison")
+        if comparison and (body["basis"] != "adjusted" or len({s[:2] for s in symbols}) != 1):
+            raise Problem("UNSUPPORTED_BASIS", "comparison")
+        return cls(symbols, versions, a, b, body["basis"], rev, limit, as_of, linked, workspace, comparison)

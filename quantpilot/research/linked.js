@@ -301,7 +301,7 @@ const linkedLab=(()=>{
 
   function mount(rows,source,key,base,name,context){
     const days=rows.map(r=>r.day),views={};
-    let tools;
+    let tools,comparison;
     const store=chartCore.store(days,key,base,Object.keys(panels),(state,event)=>{
       if(event.kind==="CROSSHAIR_MOVED"){
         const day=event.at==null?null:iso(event.at);
@@ -325,6 +325,7 @@ const linkedLab=(()=>{
       field("note").textContent=key+" · "+scope.selectedOptions[0].text+" · "+from+" 至 "+to+
         " · 基準 "+context.benchmark+" · "+context.age;
       tools?.sync();
+      comparison?.sync(from,to);
       field("undo").disabled=!store.undo;field("redo").disabled=!store.redo;
     }
     function apply(group,from,to,origin){
@@ -358,11 +359,11 @@ const linkedLab=(()=>{
     });
     observer=new MutationObserver(()=>{for(const v of Object.values(views))v.draw(rows,true);});
     observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
-    desk={days,key,switchTo(next){
+    desk={days,key,selection:()=>comparison?.selection(),switchTo(next){
       name=next;
       for(const v of Object.values(views))v.switchTo(next,rows);
     },destroy(){
-      tools?.destroy();resize.disconnect();observer.disconnect();store.destroy();
+      comparison?.destroy();tools?.destroy();resize.disconnect();observer.disconnect();store.destroy();
       for(const view of Object.values(views))view.destroy();
       for(const el of field("tools").querySelectorAll("button,select"))el.onclick=el.onchange=null;
     }};
@@ -383,6 +384,8 @@ const linkedLab=(()=>{
     for(const view of Object.values(views))view.draw(rows,true);
     tools=desk.tools=chartWorkspace({views,store,days,rows,panels,apply,fmt,source});
     tools.sync();
+    comparison=marketComparison.mount(key,latestItems(),cache,context.selection);
+    comparison?.sync(field("from").value,field("to").value);
   }
   function clear(){
     desk?.destroy();desk=null;
@@ -398,6 +401,7 @@ const linkedLab=(()=>{
   function refresh(){
     const rev=++generation;
     const layout=desk?.key===field("key").value?desk.tools.documentLayout():null;
+    const selection=layout?desk.selection():null;
     clearTimeout(timer);controller?.abort();clear();
     const item=latestItems().find(i=>i.key===field("key").value);
     if(!item){status("empty","請先建立本機股票或 ETF 研究。");return;}
@@ -419,7 +423,7 @@ const linkedLab=(()=>{
         const today=new Intl.DateTimeFormat("sv-SE",{timeZone:item.key.startsWith("TW-")?"Asia/Taipei":"America/New_York"}).format(new Date());
         const lag=Math.round((Date.parse(today)-Date.parse(lastDay))/86400000);
         const age="行情至 "+lastDay+"（"+(lag<0?"晚於本機日期":lag===0?"今日":"距今 "+lag+" 個日曆日")+"）";
-        const context={key:item.key,benchmark:label,age,date:source.date,source:source.source,zone:source.zone,
+        const context={key:item.key,benchmark:label,selection,age,date:source.date,source:source.source,zone:source.zone,
           version:item.stamp,baseVersion:base?.stamp??item.stamp,baseBasis:other?"還原日線":"快照指數收盤",basis:item.latest.type==="指數"?"原始點位":"還原日線"};
         if(other){
           const prices=new Map(other.rows.map(r=>[r.day,r.close]));

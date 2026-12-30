@@ -95,6 +95,68 @@ class LocalQueries(unittest.TestCase):
         transfer.write_atomic(self.file, document())
         self.assertEqual(self.ask(dict(body, cursor=cursor), 409)["error"]["code"], "SNAPSHOT_CHANGED")
 
+    def test_comparison_restricts_basis_market_type_and_unit(self):
+        body = dict(QUERY, comparison=True, basis="adjusted")
+        self.assertEqual(self.ask(body)["meta"]["basis"], "adjusted")
+        self.ask(dict(body, comparison=1), 400)
+        self.ask(dict(body, linked=True), 400)
+        self.ask(dict(body, basis="raw"), 422)
+        self.ask(dict(body, range={k:v for k,v in QUERY["range"].items() if k!="exchangeZone"},
+                      symbols=[KEY, "US-AAPL"], versions={KEY:STAMP,"US-AAPL":STAMP}), 422)
+        for changes in (dict(type="指數"),dict(currency="USD")):
+            doc = document()
+            doc["asset"] = doc["asset"] | changes
+            transfer.write_atomic(self.file, doc)
+            self.ask(body, 422)
+
+    def test_comparison_missing_day_and_warm_cache_across_pages(self):
+        peer = "TW-0050"
+        folder = self.root / peer / STAMP
+        folder.mkdir(parents=True)
+        (folder/"dashboard.html").touch()
+        doc = document()
+        doc["asset"] = dict(doc["asset"], symbol="0050", type="ETF")
+        del doc["research"]["data"]["prices"][168]
+        transfer.write_atomic(folder/"report.json", doc)
+        body = dict(QUERY, comparison=True, basis="adjusted", symbols=[KEY,peer],
+                    versions={KEY:STAMP,peer:STAMP}, limit=3)
+        prices, missing, seen = {}, [], set()
+        while True:
+            result = self.ask(body)
+            self.assertEqual(result["version"], body["versions"])
+            for bar in result["data"]["bars"]:
+                identity = bar["symbol"], bar["row"][0]
+                self.assertNotIn(identity, prices)
+                prices[identity] = bar["row"][4]
+            missing.extend(result["data"]["missing"])
+            cursor = result["meta"]["nextCursor"]
+            if not cursor:
+                break
+            self.assertNotIn(cursor, seen)
+            seen.add(cursor)
+            body["cursor"] = cursor
+        self.assertIn(["2025-07-31", peer], missing)
+        self.assertNotIn((peer,"2025-07-31"), prices)
+        self.assertEqual(prices[KEY,"2025-07-31"], 200)
+        self.assertEqual(prices[peer,"2025-07-30"], 100)
+        stats = self.server.api_v2.diagnostics.view([])["cache"]
+        self.assertEqual(stats["misses"], 2)
+        self.assertEqual(stats["hits"], 2*len(seen))
+
+    def test_cursor_rejects_changed_evidence_even_if_report_is_cached(self):
+        req = dict(QUERY, linked=True, workspace=True, basis="adjusted", limit=2)
+        page = self.ask(req)
+        source = page["meta"]["sources"][KEY]
+        more = dict(req, cursor=page["meta"]["nextCursor"])
+        next_source = self.ask(more)["meta"]["sources"][KEY]
+        self.assertEqual(source["projection"], next_source["projection"])
+        self.assertNotIn("workspace", next_source)
+        with patch("quantpilot.research.chart_evidence.project", return_value={"events":[]}):
+            self.assertEqual(self.ask(more,409)["error"]["code"], "SNAPSHOT_CHANGED")
+            changed = self.ask(req)["meta"]["sources"][KEY]
+        self.assertEqual(source["sha256"], changed["sha256"])
+        self.assertNotEqual(source["projection"], changed["projection"])
+
     def test_rejections_and_rollback(self):
         for req, code, reason in (
             (dict(QUERY, range={"from":"2025-01-01","toExclusive":"2025-01-01"}),400,"INVALID_RANGE"),

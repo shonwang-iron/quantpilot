@@ -458,6 +458,7 @@ try {
   await call("Page.enable");
   await call("Emulation.setDeviceMetricsOverride",{width:1280,height:800,deviceScaleFactor:1,mobile:false});
   const modules={bench:"./ui_bench.mjs",linked:"./linked_bench.mjs",startup:"./candidate_bench.mjs",budget:"./candidate_bench.mjs"};
+  for(const n of [1,5,20])modules["compare-"+n]="./comparison_bench.mjs";
   if(Object.hasOwn(modules,process.argv[6])){
     const {bench}=await import(modules[process.argv[6]]);
     const result=await bench({ev,call,until,hash,chartPort,capture,requests:()=>requests});

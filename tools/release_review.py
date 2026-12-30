@@ -101,10 +101,12 @@ def check_acceptance(report):
     regression = stages["regression"]
     if any(regression[k] != report[k] for k in ("version", "commit", "suiteDigest", "build")):
         raise ValueError("回歸與候選來源不同")
-    expected = {"offline", "stress", "browser", "linked"}
+    expected = {"offline", "stress", "browser", "linked", "comparison"}
     if (regression["ok"] is not True or set(regression["stages"]) != expected
             or any(r["ok"] is not True for r in regression["stages"].values())):
         raise ValueError("缺少完整回歸紀錄")
+    if not release_check.comparison_passed(regression["stages"]["comparison"]["runs"]):
+        raise ValueError("本機多檔查詢缺少驗收或超出延遲預算")
     summary = baseline.summary(regression)
     if summary["chartViews"] != 19 or regression["stages"]["linked"]["blocked"] != 0:
         raise ValueError("桌機或連動驗收不完整")

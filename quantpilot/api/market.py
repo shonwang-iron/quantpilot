@@ -18,10 +18,12 @@ def snapshot(root, key, stamp, as_of, linked=False, workspace_view=False, diagno
     if as_of and datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc) > as_of:
         raise Problem("SNAPSHOT_CHANGED", "asOf")
     raw = path.read_bytes()
-    report = json.loads(raw)
+    # Re-read and pin every page to the report bytes. On a cache hit a plain
+    # OHLC request does not need to decode the report or rebuild its evidence.
+    report = json.loads(raw) if linked else None
     digest = sha256(raw).hexdigest()
     def build():
-        return workspace.history_snapshot(report, key, technical=linked)
+        return workspace.history_snapshot(report if linked else json.loads(raw), key, technical=linked)
     base = diagnostics.history((digest,key,linked,sessions.VERSION),build) if diagnostics else build()
     if workspace_view:
         from ..research import chart_evidence, technicals
@@ -54,19 +56,24 @@ def query(root, body, secret, diagnostics=None):
     req = Query.parse(body)
     records, sources, hashes, linked = [], {}, {}, {}
     first, end = req.start.isoformat(), req.end.isoformat()
+    calendars = {}
     for key in req.symbols:
         base, hashes[key] = snapshot(root, key, req.versions[key], req.as_of, req.linked, req.workspace, diagnostics)
         asset, region = base["asset"], key[:2]
+        if req.comparison and (asset["type"] not in ("股票", "ETF") or
+                               asset["currency"] != ("TWD" if region == "TW" else "USD")):
+            raise Problem("UNSUPPORTED_BASIS", "comparison")
         if req.workspace and asset["type"] != "指數" and req.basis != "adjusted":
             raise Problem("UNSUPPORTED_BASIS", "basis")
         if asset["type"] == "指數" and req.basis != "raw":
             raise Problem("UNSUPPORTED_BASIS", "basis")
         bars = {r["date"]: r for r in base["rows"] if first <= r["date"] < end}
-        calendar = {day: state for day, state, *_ in sessions.schedule(region)
-                    if first <= day < end and state in ("開市", "半日市")}
+        if region not in calendars:
+            calendars[region] = {day: state for day, state, *_ in sessions.schedule(region)
+                                 if first <= day < end and state in ("開市", "半日市")}
+        calendar = calendars[region]
         for day in sorted(bars.keys() | calendar.keys()):
-            row = market.bar(bars[day], req.basis) if day in bars else None
-            records.append((day, key, calendar.get(day, "未知"), row))
+            records.append((day, key, calendar.get(day, "未知"), bars.get(day)))
         sources[key] = dict(source=base["source"].get("source") or "研究快照日線",
                             date=base["asof"], unit="點" if asset["type"] == "指數" else asset["currency"],
                             zone=ZONES[region], sha256=hashes[key],
@@ -108,7 +115,7 @@ def query(root, body, secret, diagnostics=None):
         if row is None:
             data["missing"].append([day, key])
         else:
-            item = dict(symbol=key, row=row)
+            item = dict(symbol=key, row=market.bar(row, req.basis))
             if req.linked:
                 item["linked"] = linked[key][day]
             data["bars"].append(item)

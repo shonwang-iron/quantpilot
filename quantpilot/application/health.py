@@ -80,7 +80,8 @@ class Diagnostics:
         with self.lock:
             if epoch == self.generation:
                 self.cache[key] = dict(result)
-                if len(self.cache)>8:
+                # Hold one complete 20-symbol batch across cursor pages.
+                if len(self.cache)>20:
                     self.cache.popitem(last=False)
         return result
 

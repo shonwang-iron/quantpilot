@@ -21,6 +21,13 @@ class LinkedCharts(unittest.TestCase):
                 self.assertTrue(path.with_name(doc).read_text(encoding="utf8").strip())
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_local_comparison_intersection_and_pagination(self):
+        code = (ASSETS / "comparison.js").read_text(encoding="utf8")
+        core = (ASSETS / "linkstore.js").read_text(encoding="utf8")
+        checks = Path(__file__).with_name("comparison_checks.js").read_text(encoding="utf8")
+        subprocess.run(["node", "-"], input=(core+code+checks).encode(), check=True, timeout=20)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_chart_state_and_requests(self):
         code = (ASSETS / "linkstore.js").read_text(encoding="utf8")
         checks = Path(__file__).with_name("linked_checks.js").read_text(encoding="utf8")

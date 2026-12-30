@@ -27,9 +27,13 @@ def checks():
     batch = dict(ok=True,cold=dict(count=2,sha256=HASH),warm=dict(count=2,sha256=HASH))
     stress = dict(ok=True,batch=batch,candidates=batch,inputDigest=HASH)
     source = dict(commit=COMMIT,version=VERSION,build="demo",suiteDigest=HASH)
+    metrics = dict(query=dict(n=10,p95=100),projection=dict(n=10,p95=2),render=dict(n=10,p95=20))
+    comparisons = [dict(count=n, pages=2 if n==20 else 1, common=120, cold=metrics, warm=metrics,
+                        duplicates=0, ok=True, blocked=0, projectionAndCancel=n==1) for n in (1,5,20)]
     regression = dict(ok=True,**source,mode="release",schema=1,python="3",sqlite="3",node="24",
                       endCommit=COMMIT,endBuild="demo",endSuiteDigest=HASH,
-                      stages=dict(offline=tests,stress=stress,browser=screen,linked=dict(ok=True,blocked=0)))
+                      stages=dict(offline=tests,stress=stress,browser=screen,linked=dict(ok=True,blocked=0),
+                                  comparison=dict(ok=True,runs=comparisons)))
     probe = dict(probe=dict(reason="ok",status=200,ms=10))
     sample = dict(ok=True,blocked=0,browser="edge",cold=100,warm=100,probes=[probe]*2)
     rounds = [dict(count=size,round=i,digest=HASH,queries=1,longTasks=[],
@@ -79,6 +83,7 @@ class ReviewTests(unittest.TestCase):
                 ("regression.stages.offline.dependencyDifferences", ["drift"]),
                 ("regression.endCommit", "d"*40),
                 ("regression.stages.linked.blocked", 1),
+                ("regression.stages.comparison.runs", []),
                 ("performance.probes", []),
                 ("performance.violations", ["latency"]),
                 ("restore.steps.trial.evidence.trades", "a"*64),
@@ -90,6 +95,20 @@ class ReviewTests(unittest.TestCase):
                 for name in parts:
                     obj = obj[name]
                 obj[key] = value
+                review.check_acceptance(data)
+
+    def test_real_comparison_requires_all_sizes_and_cold_warm_samples(self):
+        for field,value in (("duplicates",1), ("pages",1), ("common",0), ("blocked",1)):
+            data = checks()
+            runs = data["stages"]["regression"]["stages"]["comparison"]["runs"]
+            runs[-1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                review.check_acceptance(data)
+        for phase in ("cold","warm"):
+            data = checks()
+            runs = data["stages"]["regression"]["stages"]["comparison"]["runs"]
+            runs[0][phase]["query"]["p95"] = 500
+            with self.subTest(phase=phase), self.assertRaises(ValueError):
                 review.check_acceptance(data)
 
     def test_verified_copy_offline_record_and_tamper_detection(self):
