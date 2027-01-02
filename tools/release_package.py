@@ -32,7 +32,9 @@ def archive(commit, path):
                 continue
             if not entry.isfile() or (entry.name not in {
                     "LICENSE", "quantpilot/research/tutorials/EP01/EP01-master.mp4",
-                    "quantpilot/research/tutorials/EP01/EP01.zh-TW.vtt"} and Path(entry.name).suffix.lower() not in {
+                    "quantpilot/research/tutorials/EP01/EP01.zh-TW.vtt",
+                    "quantpilot/research/tutorials/EP02/EP02-master.mp4",
+                    "quantpilot/research/tutorials/EP02/EP02.zh-TW.vtt"} and Path(entry.name).suffix.lower() not in {
                     ".md", ".txt", ".py", ".mjs", ".js", ".html", ".css", ".csv", ".json", ".svg", ".jsonl", ".png"}):
                 raise ValueError("未審查的檔案 " + entry.name)
             out.writestr(ZipInfo(entry.name), tree.extractfile(entry).read())

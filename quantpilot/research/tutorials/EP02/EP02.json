@@ -1,0 +1,33 @@
+{
+  "id": "EP02",
+  "title": "建立第一份研究",
+  "version": "take01",
+  "appVersion": "2.0.0.beta.11",
+  "commit": "fdc353900d451f4e3659085d8611ce370ac7dcc1",
+  "durationSeconds": 240,
+  "video": "EP02-master.mp4",
+  "captions": "EP02.zh-TW.vtt",
+  "poster": "EP02-cover.png",
+  "chapters": [
+    {
+      "startSeconds": 0,
+      "title": "讀懂兩個日期"
+    },
+    {
+      "startSeconds": 20,
+      "title": "從研究總覽建立研究"
+    },
+    {
+      "startSeconds": 80,
+      "title": "核對行情日、來源與缺漏"
+    },
+    {
+      "startSeconds": 150,
+      "title": "重讀本機與線上更新"
+    },
+    {
+      "startSeconds": 190,
+      "title": "歷史比較"
+    }
+  ]
+}

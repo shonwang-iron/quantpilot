@@ -13,6 +13,23 @@ from quantpilot.research import providers, ui, ui_bundle
 
 
 class UITests(unittest.TestCase):
+    def test_first_research_lesson(self):
+        base = "/tutorials/EP02/"
+        status, data = self.request("GET", base + "EP02.json")
+        self.assertEqual(status, 200)
+        lesson = json.loads(data)
+        self.assertEqual(lesson["durationSeconds"], 240)
+        self.assertEqual([c["startSeconds"] for c in lesson["chapters"]], [0, 20, 80, 150, 190])
+        self.assertTrue(self.request("GET", base + lesson["captions"])[1].startswith("WEBVTT"))
+        self.assertEqual(self.request("GET", base + "EP01.json")[0], 404)
+        self.assertEqual(self.request("GET", base + "../EP01/EP01.json")[0], 404)
+        self.assertEqual(self.request("GET", "/tutorials/EP03/EP03.json")[0], 404)
+        self.assertEqual(self.request("GET", base + lesson["video"], headers={"Range":"bytes=4-7"}),
+                         (206, "ftyp"))
+        html = self.request("GET", "/")[1]
+        for name in ("overview-tutorial", "guide-research-tutorial"):
+            self.assertEqual(html.count(f'id="{name}"'), 1)
+
     def test_tutorial_entry_points_and_chapters(self):
         status, html = self.request("GET", "/")
         self.assertEqual(status, 200)

@@ -4,12 +4,16 @@ import os
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).parent / "tutorials" / "EP01"
+ROOT = Path(__file__).parent / "tutorials"
 MEDIA = {
-    "/tutorials/EP01/EP01-master.mp4": "video/mp4",
-    "/tutorials/EP01/EP01-cover.png": "image/png",
-    "/tutorials/EP01/EP01.zh-TW.vtt": "text/vtt; charset=utf-8",
-    "/tutorials/EP01/EP01.json": "application/json",
+    f"/tutorials/{episode}/{episode}{suffix}": mime
+    for episode in ("EP01", "EP02")
+    for suffix, mime in (
+        ("-master.mp4", "video/mp4"),
+        ("-cover.png", "image/png"),
+        (".zh-TW.vtt", "text/vtt; charset=utf-8"),
+        (".json", "application/json"),
+    )
 }
 
 
@@ -35,7 +39,7 @@ def serve(handler, path):
     if not mime:
         return handler.send(404, b"", "text/plain")
     try:
-        stream = (ROOT / Path(path).name).open("rb")
+        stream = (ROOT / path.removeprefix("/tutorials/")).open("rb")
     except OSError:
         return handler.send(404, b"", "text/plain")
     with stream:
