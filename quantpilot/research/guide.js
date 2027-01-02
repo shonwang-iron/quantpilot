@@ -165,6 +165,7 @@ function showGuideTopic(index,focus=true){
   $("guide-category").textContent=topic.category;
   $("guide-topic").textContent=topic.title;
   $("guide-summary").textContent=topic.summary;
+  $("guide-research-tutorial").hidden=!["start","overview","archive","compare"].includes(topic.id);
   $("guide-tutorial").hidden=topic.id!=="lab" && topic.id!=="start";
   $("guide-steps").replaceChildren(...topic.steps.map(s=>element("li",s)));
   $("guide-note").textContent=topic.note;
@@ -293,18 +294,28 @@ function openGuide(key,historyMode=false){
 }
 function initTutorial(){
   const dialog=$("tutorial"), player=$("tutorial-player"), chapters=$("tutorial-chapters");
-  const status=$("tutorial-status"), base="/tutorials/EP01/";
+  const status=$("tutorial-status");
+  const clock=t=>String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0");
   let active;
-  async function open(){
+  async function open(episode){
+    const base="/tutorials/"+episode+"/";
+    const research=episode==="EP02";
+    $("tutorial-title").textContent=episode+"　教學影片";
+    $("tutorial-practice").textContent=research?"開啟新增研究":"前往研究工具";
+    $("tutorial-practice").onclick=()=>{
+      dialog.close();
+      followGuide(guideTopics.find(topic=>topic.id===(research?"start":"lab")));
+    };
     const session=new AbortController();
     active=session;
     dialog.showModal();
     status.textContent="正在載入本機教學…";
     try {
-      const response=await fetch(base+"EP01.json",{signal:session.signal});
+      const response=await fetch(base+episode+".json",{signal:session.signal});
       if(!response.ok)throw new Error("missing lesson");
       const lesson=await response.json();
       if(session.signal.aborted)return;
+      $("tutorial-title").textContent=episode+"　"+lesson.title;
       const video=element("video"), track=element("track");
       video.controls=true;
       video.playsInline=true;
@@ -322,13 +333,14 @@ function initTutorial(){
         chapters.replaceChildren();
         status.textContent="無法播放本機影片，請確認檔案完整或改看功能介紹的文字步驟。";
       };
-      status.textContent="合成示範 · 03:00 · 繁中字幕與合成旁白";
+      const scope=research?"公開資料與歷史行情重建":"合成示範";
+      status.textContent=scope+" · "+clock(lesson.durationSeconds)+" · 繁中字幕與合成旁白";
       video.src=base+lesson.video;
       player.append(video);
       for(const {startSeconds:t,title} of lesson.chapters){
         const jump=element("button",undefined,"quiet");
         jump.type="button";
-        jump.append(element("span",String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0")),title);
+        jump.append(element("span",clock(t)),title);
         jump.onclick=()=>{
           video.currentTime=t;
           video.play().catch(()=>{if(!video.error)status.textContent="請按播放鍵繼續。";});
@@ -358,12 +370,9 @@ function initTutorial(){
     chapters.replaceChildren();
   };
   $("tutorial-close").onclick=()=>dialog.close();
-  $("tutorial-practice").onclick=()=>{
-    dialog.close();
-    followGuide(guideTopics.find(topic=>topic.id==="lab"));
-  };
-  $("lab-tutorial").disabled=false;
-  $("lab-tutorial").onclick=$("guide-tutorial").onclick=open;
+  $("lab-tutorial").disabled=$("overview-tutorial").disabled=false;
+  $("lab-tutorial").onclick=$("guide-tutorial").onclick=()=>open("EP01");
+  $("overview-tutorial").onclick=$("guide-research-tutorial").onclick=()=>open("EP02");
 }
 function initGuide(){
   initTutorial();

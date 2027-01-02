@@ -220,6 +220,7 @@ function navigate(scroll=true) {
   const page=pageKey();
   const allowed=researchContext.sync(page);
   $("title").textContent=pages[page];
+  $("overview-tutorial").hidden=page!=="overview";
   readingDesk.sync(allowed?researchContext.value:null,true);
   deskNavigation.mark(page);
   document.querySelectorAll(".view").forEach(v=>v.hidden=!allowed||v.id!==(page==="assistant"?"archive":page));

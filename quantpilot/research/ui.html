@@ -93,7 +93,10 @@
     </header>
     <button type="button" id="to-top" hidden aria-label="回到頂端" title="回到頂端 · Alt + T" aria-keyshortcuts="Alt+T">↑</button>
     <div class="row heading title"><h1 id="title" tabindex="-1">研究總覽</h1>
-      <button id="new-study">＋ 新增研究</button>
+      <div class="row lesson-actions">
+        <button id="overview-tutorial" class="secondary" type="button" aria-haspopup="dialog" disabled hidden>▶  EP02 建立第一份研究 · 4 分鐘</button>
+        <button id="new-study">＋ 新增研究</button>
+      </div>
     </div>
     <p id="active-environment" class="quality-warn" hidden></p>
     <p class="muted" id="context-label" hidden></p>
@@ -879,7 +882,7 @@
     </dialog>
     <dialog id="tutorial" aria-labelledby="tutorial-title">
       <div class="guide-head">
-        <h2 id="tutorial-title">EP01　第一次新聞情緒分析</h2>
+        <h2 id="tutorial-title">教學影片</h2>
         <button type="button" class="quiet" id="tutorial-close" autofocus>關閉</button>
       </div>
       <div class="lesson-layout">
@@ -951,6 +954,7 @@
           <div id="guide-category"></div>
           <h3 id="guide-topic" tabindex="-1"></h3>
           <p id="guide-summary"></p>
+          <button id="guide-research-tutorial" class="secondary" type="button" aria-haspopup="dialog" hidden>▶  EP02 建立第一份研究 · 4 分鐘</button>
           <button id="guide-tutorial" class="secondary" type="button" aria-haspopup="dialog" hidden>▶  EP01 第一次新聞情緒分析 · 3 分鐘</button>
           <ol id="guide-steps"></ol>
           <div class="guide-tip"><strong>使用提醒</strong><p id="guide-note"></p></div>
