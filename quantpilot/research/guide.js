@@ -165,6 +165,7 @@ function showGuideTopic(index,focus=true){
   $("guide-category").textContent=topic.category;
   $("guide-topic").textContent=topic.title;
   $("guide-summary").textContent=topic.summary;
+  $("guide-data-tutorial").hidden=topic.id!=="data";
   $("guide-research-tutorial").hidden=!["start","overview","archive","compare"].includes(topic.id);
   $("guide-tutorial").hidden=topic.id!=="lab" && topic.id!=="start";
   $("guide-steps").replaceChildren(...topic.steps.map(s=>element("li",s)));
@@ -297,14 +298,13 @@ function initTutorial(){
   const status=$("tutorial-status");
   const clock=t=>String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0");
   let active;
-  async function open(episode){
+  async function open(episode,topicId,practiceLabel){
     const base="/tutorials/"+episode+"/";
-    const research=episode==="EP02";
     $("tutorial-title").textContent=episode+"　教學影片";
-    $("tutorial-practice").textContent=research?"開啟新增研究":"前往研究工具";
+    $("tutorial-practice").textContent=practiceLabel;
     $("tutorial-practice").onclick=()=>{
       dialog.close();
-      followGuide(guideTopics.find(topic=>topic.id===(research?"start":"lab")));
+      followGuide(guideTopics.find(topic=>topic.id===topicId));
     };
     const session=new AbortController();
     active=session;
@@ -333,7 +333,7 @@ function initTutorial(){
         chapters.replaceChildren();
         status.textContent="無法播放本機影片，請確認檔案完整或改看功能介紹的文字步驟。";
       };
-      const scope=research?"公開資料與歷史行情重建":"合成示範";
+      const scope=episode==="EP02"?"公開資料與歷史行情重建":"合成示範";
       status.textContent=scope+" · "+clock(lesson.durationSeconds)+" · 繁中字幕與合成旁白";
       video.src=base+lesson.video;
       player.append(video);
@@ -370,9 +370,13 @@ function initTutorial(){
     chapters.replaceChildren();
   };
   $("tutorial-close").onclick=()=>dialog.close();
-  $("lab-tutorial").disabled=$("overview-tutorial").disabled=false;
-  $("lab-tutorial").onclick=$("guide-tutorial").onclick=()=>open("EP01");
-  $("overview-tutorial").onclick=$("guide-research-tutorial").onclick=()=>open("EP02");
+  function bindLesson(button,guideButton,episode,topicId,label){
+    $(button).disabled=false;
+    $(button).onclick=$(guideButton).onclick=()=>open(episode,topicId,label);
+  }
+  bindLesson("lab-tutorial","guide-tutorial","EP01","lab","前往研究工具");
+  bindLesson("overview-tutorial","guide-research-tutorial","EP02","start","開啟新增研究");
+  bindLesson("data-tutorial","guide-data-tutorial","EP03","data","前往資料管理中心");
 }
 function initGuide(){
   initTutorial();

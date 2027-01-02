@@ -844,7 +844,9 @@ body.reading-only{padding-left:0!important}
 .lesson-intro{justify-content:space-between;flex-wrap:wrap}
 .lesson-intro h2{margin:0}
 .title:has(#overview-tutorial:not([hidden])),.lesson-actions{flex-wrap:wrap}
-#guide-research-tutorial,#guide-tutorial{align-self:flex-start;margin:0 0 12px;white-space:normal}
+#dh-form .heading{flex-wrap:wrap;gap:10px}
+#data-tutorial{white-space:normal}
+#guide-data-tutorial,#guide-research-tutorial,#guide-tutorial{align-self:flex-start;margin:0 0 12px;white-space:normal}
 #tutorial{width:min(1180px,95vw);max-height:92vh;padding:0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;overscroll-behavior:contain}
 #tutorial::backdrop{background:#07182bbd}
 #tutorial .guide-head{position:sticky;top:0;z-index:1;background:var(--card)}

@@ -414,7 +414,11 @@
     </div>
     <div id="data" class="view" hidden>
       <form id="dh-form" class="card">
-        <div class="row heading"><h2>資料健檢與補足規劃</h2><strong class="quality-state">本機唯讀 · 不連網</strong></div>
+        <div class="row heading">
+          <h2>資料健檢與補足規劃</h2>
+          <strong class="quality-state">本機唯讀 · 不連網</strong>
+          <button id="data-tutorial" class="secondary" type="button" aria-haspopup="dialog" disabled>▶  EP03 資料管理與缺口檢查 · 4 分鐘</button>
+        </div>
         <div class="lab-grid">
           <label>範圍<select id="dh-scope"><option value="one">單一標的</option><option value="watch">全部自選清單</option><option value="batch">批次代號</option></select></label>
           <label id="dh-single">最新研究<select id="dh-key"></select></label>
@@ -955,6 +959,7 @@
           <h3 id="guide-topic" tabindex="-1"></h3>
           <p id="guide-summary"></p>
           <button id="guide-research-tutorial" class="secondary" type="button" aria-haspopup="dialog" hidden>▶  EP02 建立第一份研究 · 4 分鐘</button>
+          <button id="guide-data-tutorial" class="secondary" type="button" aria-haspopup="dialog" hidden>▶  EP03 資料管理與缺口檢查 · 4 分鐘</button>
           <button id="guide-tutorial" class="secondary" type="button" aria-haspopup="dialog" hidden>▶  EP01 第一次新聞情緒分析 · 3 分鐘</button>
           <ol id="guide-steps"></ol>
           <div class="guide-tip"><strong>使用提醒</strong><p id="guide-note"></p></div>
