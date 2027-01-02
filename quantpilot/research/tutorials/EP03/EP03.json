@@ -1,0 +1,33 @@
+{
+  "id": "EP03",
+  "title": "資料管理與缺口檢查",
+  "version": "take01",
+  "appVersion": "2.0.0.beta.11",
+  "commit": "4762cd7f4be257833045453276896750cc339f8c",
+  "durationSeconds": 240,
+  "video": "EP03-master.mp4",
+  "captions": "EP03.zh-TW.vtt",
+  "poster": "EP03-cover.png",
+  "chapters": [
+    {
+      "startSeconds": 0,
+      "title": "分辨缺漏與休市"
+    },
+    {
+      "startSeconds": 25,
+      "title": "選擇標的與期間"
+    },
+    {
+      "startSeconds": 75,
+      "title": "執行日線健檢"
+    },
+    {
+      "startSeconds": 120,
+      "title": "讀懂缺口、來源與補件條件"
+    },
+    {
+      "startSeconds": 190,
+      "title": "重驗並比對凍結版本"
+    }
+  ]
+}

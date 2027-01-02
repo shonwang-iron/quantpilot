@@ -7,7 +7,7 @@ import re
 ROOT = Path(__file__).parent / "tutorials"
 MEDIA = {
     f"/tutorials/{episode}/{episode}{suffix}": mime
-    for episode in ("EP01", "EP02")
+    for episode in ("EP01", "EP02", "EP03")
     for suffix, mime in (
         ("-master.mp4", "video/mp4"),
         ("-cover.png", "image/png"),

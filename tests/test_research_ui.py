@@ -13,6 +13,21 @@ from quantpilot.research import providers, ui, ui_bundle
 
 
 class UITests(unittest.TestCase):
+    def test_data_health_lesson(self):
+        base = "/tutorials/EP03/"
+        status, data = self.request("GET", base + "EP03.json")
+        self.assertEqual(status, 200)
+        lesson = json.loads(data)
+        self.assertEqual(lesson["title"], "資料管理與缺口檢查")
+        self.assertEqual(lesson["durationSeconds"], 240)
+        self.assertEqual([c["startSeconds"] for c in lesson["chapters"]], [0, 25, 75, 120, 190])
+        self.assertTrue(self.request("GET", base + lesson["captions"])[1].startswith("WEBVTT"))
+        self.assertEqual(self.request("GET", base + lesson["video"], headers={"Range":"bytes=4-7"}),
+                         (206, "ftyp"))
+        html = self.request("GET", "/")[1]
+        for name in ("data-tutorial", "guide-data-tutorial"):
+            self.assertEqual(html.count(f'id="{name}"'), 1)
+
     def test_first_research_lesson(self):
         base = "/tutorials/EP02/"
         status, data = self.request("GET", base + "EP02.json")
@@ -23,7 +38,7 @@ class UITests(unittest.TestCase):
         self.assertTrue(self.request("GET", base + lesson["captions"])[1].startswith("WEBVTT"))
         self.assertEqual(self.request("GET", base + "EP01.json")[0], 404)
         self.assertEqual(self.request("GET", base + "../EP01/EP01.json")[0], 404)
-        self.assertEqual(self.request("GET", "/tutorials/EP03/EP03.json")[0], 404)
+        self.assertEqual(self.request("GET", "/tutorials/EP04/EP04.json")[0], 404)
         self.assertEqual(self.request("GET", base + lesson["video"], headers={"Range":"bytes=4-7"}),
                          (206, "ftyp"))
         html = self.request("GET", "/")[1]
