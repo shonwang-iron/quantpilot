@@ -165,6 +165,7 @@ function showGuideTopic(index,focus=true){
   $("guide-category").textContent=topic.category;
   $("guide-topic").textContent=topic.title;
   $("guide-summary").textContent=topic.summary;
+  $("guide-tutorial").hidden=topic.id!=="lab" && topic.id!=="start";
   $("guide-steps").replaceChildren(...topic.steps.map(s=>element("li",s)));
   $("guide-note").textContent=topic.note;
   $("guide-go").textContent=guideDestination(topic).label;
@@ -290,7 +291,82 @@ function openGuide(key,historyMode=false){
   showGuideTopic(Math.max(0,index),false);
   if(historyMode)$("guide-title").focus({preventScroll:true});
 }
+function initTutorial(){
+  const dialog=$("tutorial"), player=$("tutorial-player"), chapters=$("tutorial-chapters");
+  const status=$("tutorial-status"), base="/tutorials/EP01/";
+  let active;
+  async function open(){
+    const session=new AbortController();
+    active=session;
+    dialog.showModal();
+    status.textContent="正在載入本機教學…";
+    try {
+      const response=await fetch(base+"EP01.json",{signal:session.signal});
+      if(!response.ok)throw new Error("missing lesson");
+      const lesson=await response.json();
+      if(session.signal.aborted)return;
+      const video=element("video"), track=element("track");
+      video.controls=true;
+      video.playsInline=true;
+      video.preload="metadata";
+      video.poster=base+lesson.poster;
+      video.setAttribute("aria-label",lesson.title);
+      track.kind="captions";
+      track.srclang="zh-TW";
+      track.label="繁體中文";
+      track.default=true;
+      track.src=base+lesson.captions;
+      track.onerror=()=>{if(!video.error)status.textContent="字幕未載入，仍可播放影片。";};
+      video.append(track);
+      video.onerror=()=>{
+        chapters.replaceChildren();
+        status.textContent="無法播放本機影片，請確認檔案完整或改看功能介紹的文字步驟。";
+      };
+      status.textContent="合成示範 · 03:00 · 繁中字幕與合成旁白";
+      video.src=base+lesson.video;
+      player.append(video);
+      for(const {startSeconds:t,title} of lesson.chapters){
+        const jump=element("button",undefined,"quiet");
+        jump.type="button";
+        jump.append(element("span",String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0")),title);
+        jump.onclick=()=>{
+          video.currentTime=t;
+          video.play().catch(()=>{if(!video.error)status.textContent="請按播放鍵繼續。";});
+        };
+        chapters.append(jump);
+      }
+      video.ontimeupdate=()=>{
+        lesson.chapters.forEach(({startSeconds:t},i)=>{
+          const current=video.currentTime>=t && video.currentTime<(lesson.chapters[i+1]?.startSeconds??Infinity);
+          chapters.children[i]?.setAttribute("aria-current",String(current));
+        });
+      };
+    } catch(error) {
+      if(!session.signal.aborted)status.textContent="教學檔案無法載入，請改看功能介紹的文字步驟。";
+    }
+  }
+  dialog.onclose=()=>{
+    active.abort();
+    const video=player.querySelector("video");
+    if(video){
+      video.pause();
+      video.onerror=video.ontimeupdate=video.firstElementChild.onerror=null;
+      video.removeAttribute("src");
+      video.load();
+    }
+    player.replaceChildren();
+    chapters.replaceChildren();
+  };
+  $("tutorial-close").onclick=()=>dialog.close();
+  $("tutorial-practice").onclick=()=>{
+    dialog.close();
+    followGuide(guideTopics.find(topic=>topic.id==="lab"));
+  };
+  $("lab-tutorial").disabled=false;
+  $("lab-tutorial").onclick=$("guide-tutorial").onclick=open;
+}
 function initGuide(){
+  initTutorial();
   const dialog=$("guide"),search=$("guide-search"),list=$("guide-list");
   for(const [category] of guideGroups){
     const group=element("div");

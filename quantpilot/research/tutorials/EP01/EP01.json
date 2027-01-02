@@ -1,0 +1,41 @@
+{
+  "id": "EP01",
+  "title": "第一次新聞情緒分析",
+  "version": "take01",
+  "appVersion": "2.0.0.beta.11",
+  "commit": "0cf2772ea97651519fe533864fd8201166994d54",
+  "durationSeconds": 180,
+  "video": "EP01-master.mp4",
+  "captions": "EP01.zh-TW.vtt",
+  "poster": "EP01-cover.png",
+  "chapters": [
+    {
+      "startSeconds": 0,
+      "title": "成果預覽"
+    },
+    {
+      "startSeconds": 12,
+      "title": "啟動本機研究中心"
+    },
+    {
+      "startSeconds": 45,
+      "title": "找到研究工具"
+    },
+    {
+      "startSeconds": 65,
+      "title": "核對三個欄位"
+    },
+    {
+      "startSeconds": 95,
+      "title": "執行分析與分類統計"
+    },
+    {
+      "startSeconds": 120,
+      "title": "對照新聞明細"
+    },
+    {
+      "startSeconds": 160,
+      "title": "暫停練習與下集預告"
+    }
+  ]
+}

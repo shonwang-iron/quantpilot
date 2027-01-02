@@ -13,6 +13,51 @@ from quantpilot.research import providers, ui, ui_bundle
 
 
 class UITests(unittest.TestCase):
+    def test_tutorial_entry_points_and_chapters(self):
+        status, html = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        for name in ("lab-tutorial", "guide-tutorial", "tutorial-player"):
+            self.assertEqual(html.count(f'id="{name}"'), 1, name)
+        self.assertNotIn('src="/tutorials/', html)
+        status, data = self.request("GET", "/tutorials/EP01/EP01.json")
+        self.assertEqual(status, 200)
+        lesson = json.loads(data)
+        self.assertEqual([c["startSeconds"] for c in lesson["chapters"]], [0, 12, 45, 65, 95, 120, 160])
+        with patch.object(ui.tutorials, "ROOT", self.root):
+            self.assertEqual(self.request("GET", "/tutorials/EP01/" + lesson["video"])[0], 404)
+            self.assertEqual(self.request("GET", "/")[0], 200)
+
+    def test_local_tutorial(self):
+        def get(name, **headers):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+            self.addCleanup(conn.close)
+            conn.request("GET", "/tutorials/EP01/" + name, headers=headers)
+            response = conn.getresponse()
+            body = response.read()
+            self.assertEqual(int(response.headers["Content-Length"]), len(body))
+            return response.status, response.headers, body
+
+        video = "EP01-master.mp4"
+        status, headers, body = get(video)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "video/mp4")
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertEqual(body[4:8], b"ftyp")
+        size = len(body)
+        for spec, start, end in [("0-1", 0, 1), ("21-35", 21, 35), ("-32", size-32, size-1),
+                                 (f"{size-4}-", size-4, size-1), (f"{size-4}-{size}", size-4, size-1)]:
+            status, headers, part = get(video, Range="bytes=" + spec)
+            self.assertEqual(status, 206)
+            self.assertEqual(headers["Content-Range"], f"bytes {start}-{end}/{size}")
+            self.assertEqual(part, body[start:end+1])
+        for spec in ("-0", "8-2", f"{size}-", "bad", "0-1,4-6"):
+            status, headers, part = get(video, Range="bytes=" + spec)
+            self.assertEqual((status, headers["Content-Range"], part), (416, f"bytes */{size}", b""))
+        self.assertEqual(get("EP01.zh-TW.vtt")[2][:6], b"WEBVTT")
+        self.assertEqual(get("EP01-cover.png")[1]["Content-Type"], "image/png")
+        self.assertEqual(get("../../ui.py")[0], 404)
+        self.assertEqual(get(video, Host="example.org")[0], 403)
+
     def test_startup_prints_plain_url(self):
         with patch.object(ui, "Server") as server, patch.object(ui.sys, "argv", ["ui", "--no-browser"]), \
                 patch("builtins.print") as output:
