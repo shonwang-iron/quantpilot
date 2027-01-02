@@ -1,7 +1,7 @@
 {
   "id": "EP01",
   "title": "第一次新聞情緒分析",
-  "version": "take02",
+  "version": "take01",
   "appVersion": "2.0.0.beta.11",
   "commit": "0cf2772ea97651519fe533864fd8201166994d54",
   "durationSeconds": 180,
