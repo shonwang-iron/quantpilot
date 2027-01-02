@@ -839,3 +839,24 @@ body.reading-only{padding-left:0!important}
 .etf-history summary{cursor:pointer;font-weight:600;color:var(--accent)}
 .etf-history .chart-controls{margin:12px 0}
 .etf-rows{max-height:280px;overflow:auto}
+
+/* Local video lesson */
+.lesson-intro{justify-content:space-between;flex-wrap:wrap}
+.lesson-intro h2{margin:0}
+#guide-tutorial{align-self:flex-start;margin:0 0 12px;white-space:normal}
+#tutorial{width:min(1180px,95vw);max-height:92vh;padding:0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;overscroll-behavior:contain}
+#tutorial::backdrop{background:#07182bbd}
+#tutorial .guide-head{position:sticky;top:0;z-index:1;background:var(--card)}
+#tutorial-close{flex-shrink:0}
+.lesson-layout{display:grid;grid-template-columns:minmax(0,1fr) 255px;gap:20px;padding:20px}
+.lesson-layout h3{margin:0 0 10px}
+#tutorial-player video{display:block;width:100%;aspect-ratio:16/9;background:#0a2034;border-radius:10px}
+#tutorial-status{color:var(--muted);font-size:.92rem;margin:10px 0 0}
+#tutorial-chapters button{display:flex;align-items:center;gap:10px;width:100%;padding:10px;text-align:left;color:var(--ink);font-size:.92rem;white-space:normal}
+#tutorial-chapters span{color:var(--accent);font-variant-numeric:tabular-nums}
+#tutorial-chapters button[aria-current=true]{background:var(--soft);box-shadow:inset 3px 0 var(--accent)}
+#tutorial-practice{margin-top:14px;width:100%}
+@media(max-width:850px){
+  .lesson-layout{grid-template-columns:minmax(0,1fr);padding:12px}
+  #tutorial .guide-head{padding:10px 12px}
+}

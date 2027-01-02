@@ -29,6 +29,7 @@ from ..api.v2 import LocalAPI
 from ..infra import policy
 from .cli import approve
 from .thesis import latest_stamp
+from . import tutorials
 from .ui_bundle import Bundle, FILES, PORT, existing_service
 
 
@@ -346,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "主機不允許"})
         path = urlsplit(self.path).path
         try:
+            if path.startswith("/tutorials/"):
+                return tutorials.serve(self, path)
             if path == "/favicon.ico":
                 return self.send(204, b"", "image/x-icon")
             if path == "/api/status":

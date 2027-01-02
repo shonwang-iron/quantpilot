@@ -30,7 +30,9 @@ def archive(commit, path):
         for entry in sorted(tree, key=lambda e: e.name):
             if entry.isdir() or entry.name.endswith("/.gitattributes"):
                 continue
-            if not entry.isfile() or (entry.name != "LICENSE" and Path(entry.name).suffix.lower() not in {
+            if not entry.isfile() or (entry.name not in {
+                    "LICENSE", "quantpilot/research/tutorials/EP01/EP01-master.mp4",
+                    "quantpilot/research/tutorials/EP01/EP01.zh-TW.vtt"} and Path(entry.name).suffix.lower() not in {
                     ".md", ".txt", ".py", ".mjs", ".js", ".html", ".css", ".csv", ".json", ".svg", ".jsonl", ".png"}):
                 raise ValueError("未審查的檔案 " + entry.name)
             out.writestr(ZipInfo(entry.name), tree.extractfile(entry).read())
